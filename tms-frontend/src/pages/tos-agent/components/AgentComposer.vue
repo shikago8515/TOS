@@ -69,22 +69,10 @@
         :disabled="busy || !modelValue.trim()"
         @click="submit"
       >
-        {{ submitting ? '提交中…' : '发送' }}
+        {{ submitting ? '发送中…' : '发送' }}
       </button>
     </div>
 
-    <div
-      v-if="submitting && uploadProgress !== null"
-      class="agent-composer__progress"
-      role="progressbar"
-      aria-label="附件上传进度"
-      aria-valuemin="0"
-      aria-valuemax="100"
-      :aria-valuenow="boundedProgress"
-    >
-      <span :style="{ width: `${boundedProgress}%` }" />
-      <strong>{{ boundedProgress }}%</strong>
-    </div>
   </section>
 </template>
 
@@ -103,7 +91,6 @@ const props = defineProps<{
   files: readonly File[]
   disabled: boolean
   submitting: boolean
-  uploadProgress: number | null
 }>()
 
 const emit = defineEmits<{
@@ -118,7 +105,6 @@ const textarea = ref<HTMLTextAreaElement | null>(null)
 const fileError = ref('')
 const composing = ref(false)
 const busy = computed(() => props.disabled || props.submitting)
-const boundedProgress = computed(() => Math.min(100, Math.max(0, Math.round(props.uploadProgress ?? 0))))
 const COMPOSER_MIN_HEIGHT_PX = 56
 const COMPOSER_MAX_HEIGHT_PX = 144
 let mounted = true

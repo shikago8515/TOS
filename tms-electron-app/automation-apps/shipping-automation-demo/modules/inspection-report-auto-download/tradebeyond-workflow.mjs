@@ -46,6 +46,7 @@ const DEFAULT_FAILED_QUEUE_RETRY_DELAY_MS = 750;
 const DEFAULT_FAILED_QUEUE_MAX_ATTEMPTS = 3;
 const DEFAULT_BROWSER_RESTART_ATTEMPTS = 3;
 const DEFAULT_BROWSER_RESTART_DELAY_MS = 1000;
+const DEFAULT_BROWSER_DISCONNECT_DRAIN_DELAY_MS = 3500;
 const DEFAULT_BROWSER_SESSION_REPORT_LIMIT = 24;
 const DEFAULT_WORKER_RECYCLE_REPORT_LIMIT = 8;
 const KNOWN_PREVIEW_VERSION_FALLBACKS = [0, 1, 2];
@@ -1431,11 +1432,24 @@ export async function renderPreparedInspectionReportGroups(options) {
         30_000,
         browserRestartDelayMs * restartBackoffLevel,
       );
+      const browserDisconnectDrainDelayMs = error.browserWasDisconnected
+        ? Math.max(
+          0,
+          Number(
+            options.config?.inspectionReportBrowserDisconnectDrainDelayMs
+              ?? DEFAULT_BROWSER_DISCONNECT_DRAIN_DELAY_MS,
+          ) || 0,
+        )
+        : 0;
+      const browserRecoveryDelayMs = Math.max(
+        effectiveBrowserRestartDelayMs,
+        browserDisconnectDrainDelayMs,
+      );
       setRunProgress(options.activeRun, {
         phase: "恢复隐藏浏览器",
         message: `隐藏 Chromium 意外断开，正在第 ${browserRestartCount} 次自动重建会话；任务会保留已完成 PDF 并持续运行。`,
         browserRestartCount,
-        browserRestartBackoffMs: effectiveBrowserRestartDelayMs,
+        browserRestartBackoffMs: browserRecoveryDelayMs,
         browserRestartThresholdExceeded: consecutiveBrowserRestartCount > maxBrowserRestarts,
         consecutiveBrowserRestartCount,
         browserSessionCount,
@@ -1453,8 +1467,8 @@ export async function renderPreparedInspectionReportGroups(options) {
         madeFileProgress,
         pendingGroupCount: pendingGroups.length,
       });
-      if (effectiveBrowserRestartDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, effectiveBrowserRestartDelayMs));
+      if (browserRecoveryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, browserRecoveryDelayMs));
       }
     }
   }
@@ -1693,6 +1707,11 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                     browser: browserSession.browser,
                   })
                 );
+                // This branch is entered only after the current browser run is
+                // considered terminated. Playwright can briefly continue to
+                // report isConnected() while close propagation is in flight,
+                // so mark it explicitly for the cross-session request drain.
+                interruptedError.browserWasDisconnected = true;
                 setRunProgress(options.activeRun, {
                   currentPoNumber: poNumber,
                   currentReportNumber: report.reportNo,
@@ -1864,7 +1883,7 @@ async function createInspectionReportRenderWorker(options) {
       page,
       processedReportCount: 0,
       routeAuthorization,
-      synchronizedAuthorization: null,
+      synchronizedAuthorization: options.authorization,
       workerIndex: options.workerIndex,
     };
   } catch (error) {
@@ -1982,7 +2001,7 @@ async function replaceInspectionReportRenderWorker(options) {
     options.worker.page = replacement.page;
     options.worker.processedReportCount = 0;
     options.worker.routeAuthorization = replacement.routeAuthorization;
-    options.worker.synchronizedAuthorization = null;
+    options.worker.synchronizedAuthorization = replacement.synchronizedAuthorization;
     options.worker.available = true;
   } catch (replacementError) {
     options.worker.available = false;

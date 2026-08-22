@@ -98,7 +98,7 @@
       aria-label="Factory OC 可编辑数据表"
       @copy="handleCopyEvent"
       @paste="handlePasteEvent"
-      @keydown.delete.prevent="deleteSelectedRows"
+      @keydown="handleGridKeydown"
     >
       <div class="spreadsheet-scroll">
         <table class="spreadsheet-table factory-oc-table">
@@ -133,7 +133,7 @@
               :class="{
                 'is-selected': isSelected(row.key),
                 'is-dirty': row.dirty,
-                'has-errors': attemptedSave && !isBlankRow(row) && validateFactoryOcRow(row, filterOptions.factories).length,
+                'has-errors': attemptedSave && !isBlankFactoryOcRow(row) && validateFactoryOcRow(row, filterOptions.factories).length,
               }"
             >
               <td class="sheet-row-select">
@@ -148,7 +148,9 @@
               <td :class="cellClass(row, 'factoryCode')" @mousedown="startCellSelection(row, 'factoryCode', $event)" @mouseenter="extendCellSelection(row, 'factoryCode')">
                 <ElSelect
                   v-model="row.factoryCode"
+                  clearable
                   filterable
+                  :value-on-clear="''"
                   placeholder="选择工厂"
                   @focus="beginCellEdit(row, 'factoryCode')"
                   @change="handleFactoryChange(row)"
@@ -590,6 +592,7 @@ import { formatPcsInput, parsePcsInput } from '../../features/oc/components/pcsI
 import {
   parseTabularClipboard,
   serializeTabularCells,
+  shouldHandleSpreadsheetClearKey,
   useSpreadsheetRangeSelection,
 } from '../../features/oc/components/useSpreadsheetRangeSelection'
 import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
@@ -597,8 +600,10 @@ import { ensureSpreadsheetDraftRows } from '../../features/oc/components/spreads
 import {
   applyFactoryCapacityBatch,
   buildFactoryCapacityBatchRequest,
+  clearFactoryOcSpreadsheetCell,
   createEmptyFactoryOcRow,
   generateFactoryOcRows,
+  isBlankFactoryOcRow,
   parseFactoryOcClipboard,
   serializeFactoryOcRows,
   toEditableFactoryOcRow,
@@ -606,11 +611,12 @@ import {
   type DeletedFactoryOcVersion,
   type EditableFactoryOcRow,
   type FactoryCapacityBatchMode,
+  type FactoryOcSpreadsheetColumn,
 } from './factoryOcWorkspace'
 import '../../features/oc/oc-page.scss'
 import '../database-all-styles/database-all-styles.scss'
 
-type SortKey = 'factoryCode' | 'factoryName' | 'month' | 'capacity'
+type SortKey = FactoryOcSpreadsheetColumn
 
 interface WorkspaceSnapshot {
   rows: EditableFactoryOcRow[]
@@ -674,7 +680,7 @@ const generationForm = reactive({
 const { appearance, appearanceStyle } = useWorkbookAppearance('tos:oc:factory-oc:appearance')
 
 const activeFilterCount = computed(() => filters.factoryCodes.length + filters.factoryNames.length + filters.months.length + (filters.search.trim() ? 1 : 0))
-const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankRow(row)).length + deletedRows.value.length)
+const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankFactoryOcRow(row)).length + deletedRows.value.length)
 const activeFactories = computed(() => filterOptions.factories.filter((factory) => factory.is_active !== false))
 const allRowsSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selectedKeys.value.includes(row.key)))
 const displayRows = computed(() => {
@@ -802,7 +808,7 @@ function cellClass(row: EditableFactoryOcRow, column: SortKey): Record<string, b
     'spreadsheet-cell': true,
     'is-range-selected': cellRange.isSelected(row.key, column),
     'is-active': activeCell.value?.rowKey === row.key && activeCell.value.column === column,
-    'is-invalid': attemptedSave.value && !isBlankRow(row) && fieldIsInvalid(row, column),
+    'is-invalid': attemptedSave.value && !isBlankFactoryOcRow(row) && fieldIsInvalid(row, column),
   }
 }
 
@@ -824,16 +830,12 @@ function fieldIsInvalid(row: EditableFactoryOcRow, column: SortKey): boolean {
   return errors.includes('OC (pcs)')
 }
 
-function isBlankRow(row: EditableFactoryOcRow): boolean {
-  return !row.factoryCode.trim() && !row.factoryName.trim() && !row.month.trim() && row.capacity === null
-}
-
 function ensureDraftRows(): void {
   ensureSpreadsheetDraftRows(
     rows.value,
     pageSize.value,
     createEmptyFactoryOcRow,
-    isBlankRow,
+    isBlankFactoryOcRow,
   )
 }
 
@@ -988,6 +990,35 @@ function deleteSelectedRows(): void {
   selectedKeys.value = []
   activeCell.value = null
   lastEditToken.value = ''
+}
+
+function clearSelectedCells(): boolean {
+  const selection = cellRange.rangeSlice.value
+  if (!selection) return false
+
+  const hasClearableValue = selection.rows.some((row) => selection.columns.some((column) => {
+    if (column === 'factoryName') return false
+    if (column === 'factoryCode') return Boolean(row.factoryCode || row.factoryName)
+    const value = readCellValue(row, column)
+    return value !== '' && value !== null
+  }))
+  if (!hasClearableValue) return false
+
+  pushHistory()
+  selection.rows.forEach((row) => {
+    selection.columns.forEach((column) => {
+      clearFactoryOcSpreadsheetCell(row, column)
+    })
+  })
+  ensureDraftRows()
+  lastEditToken.value = ''
+  return true
+}
+
+function handleGridKeydown(event: KeyboardEvent): void {
+  if (!shouldHandleSpreadsheetClearKey(event)) return
+  if (!clearSelectedCells()) return
+  event.preventDefault()
 }
 
 async function copySelectedRows(): Promise<void> {
@@ -1223,7 +1254,7 @@ function applyBatchEdit(): void {
 }
 
 async function saveChanges(): Promise<void> {
-  const changedRows = rows.value.filter((row) => row.dirty && !isBlankRow(row))
+  const changedRows = rows.value.filter((row) => row.dirty && !isBlankFactoryOcRow(row))
   if (!changedRows.length && !deletedRows.value.length) {
     ElMessage.info('没有需要保存的更改。')
     return
@@ -1334,7 +1365,7 @@ async function generateMonthRows(): Promise<void> {
   generating.value = true
   try {
     const reservedKeys = await loadAllCapacityKeys()
-    rows.value.filter((row) => !isBlankRow(row)).forEach((row) => {
+    rows.value.filter((row) => !isBlankFactoryOcRow(row)).forEach((row) => {
       reservedKeys.add(`${row.factoryCode.trim().toUpperCase()}/${row.month}`)
     })
     deletedRows.value.forEach((row) => {
@@ -1354,7 +1385,7 @@ async function generateMonthRows(): Promise<void> {
       return
     }
     pushHistory()
-    rows.value = [...result.rows, ...rows.value.filter((row) => !isBlankRow(row))]
+    rows.value = [...result.rows, ...rows.value.filter((row) => !isBlankFactoryOcRow(row))]
     ensureDraftRows()
     selectedKeys.value = result.rows.map((row) => row.key)
     activeCell.value = { rowKey: result.rows[0].key, column: 'capacity' }

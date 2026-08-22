@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { loadAutomationAppInstallDirs } from './automation-app-install-plan.mjs'
+
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..', '..')
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
@@ -16,17 +18,18 @@ await main()
 async function main() {
   const temporaryPaths = []
   const backendRequirementsPath = await createBackendRequirementsPath({ temporaryPaths })
+  const automationAppDirs = await loadAutomationAppInstallDirs(repoRoot)
   const installSteps = [
     command('root:npm-ci', '.', npmBin, ['ci'], npmShell),
     command('frontend:npm-ci', 'tms-frontend', npmBin, ['ci'], npmShell),
     command('electron:npm-ci', 'tms-electron-app', npmBin, ['ci'], npmShell),
-    command(
-      'playwright-console:npm-ci',
-      'tms-electron-app/automation-apps/playwright-console',
+    ...automationAppDirs.map((appDir) => command(
+      `automation:${appDir}:npm-ci`,
+      appDir,
       npmBin,
       ['ci'],
       npmShell,
-    ),
+    )),
     command('backend:pip-install', 'tms-backend', pythonBin, [
       '-m',
       'pip',

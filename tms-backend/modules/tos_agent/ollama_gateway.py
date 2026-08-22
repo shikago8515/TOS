@@ -2,68 +2,42 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
-from typing import Any, Literal, Sequence
+import time
+from typing import Any, Callable, Sequence
 
 import httpx
 
 from .config import TosAgentConfig
+from .model_gateway import (
+    CHAT_RETRY_DELAYS_SECONDS,
+    MODEL_PROTOCOL_MESSAGE,
+    MODEL_UNAVAILABLE_MESSAGE,
+    ModelHealth,
+    ModelMessage,
+    ModelProtocolError,
+    ModelReply,
+    ModelUnavailableError,
+    ToolCall,
+    is_retryable_model_error,
+    normalize_tool_arguments,
+    require_non_negative_int,
+)
 
 
 logger = logging.getLogger(__name__)
-MODEL_UNAVAILABLE_MESSAGE = "AI 模型服务暂时不可用，请稍后重试。"
-MODEL_PROTOCOL_MESSAGE = "AI 模型返回了无法识别的工具参数。"
-
-
-class ModelUnavailableError(RuntimeError):
-    """Ollama 服务无法访问或返回非成功状态。"""
-
-
-class ModelProtocolError(RuntimeError):
-    """Ollama 返回的响应不符合受控调用协议。"""
-
-
-@dataclass(frozen=True)
-class ModelMessage:
-    role: Literal["system", "user", "assistant", "tool"]
-    content: str
-    tool_name: str | None = None
-
-    def to_ollama(self) -> dict[str, str]:
-        message = {"role": self.role, "content": self.content}
-        if self.role == "tool" and self.tool_name:
-            message["name"] = self.tool_name
-        return message
-
-
-@dataclass(frozen=True)
-class ToolCall:
-    name: str
-    arguments: dict[str, object]
-
-
-@dataclass(frozen=True)
-class ModelHealth:
-    reachable: bool
-    version: str
-    model_name: str
-    message: str
-
-
-@dataclass(frozen=True)
-class ModelReply:
-    content: str
-    tool_calls: tuple[ToolCall, ...]
-    total_duration_ms: int
-    prompt_tokens: int
-    completion_tokens: int
 
 
 class OllamaGateway:
-    def __init__(self, config: TosAgentConfig, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        config: TosAgentConfig,
+        client: httpx.Client | None = None,
+        sleeper: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._config = config
         self._client = client or httpx.Client(timeout=config.timeout_seconds)
         self._owns_client = client is None
+        self._sleep = sleeper
 
     def close(self) -> None:
         if self._owns_client:
@@ -106,18 +80,10 @@ class OllamaGateway:
             "think": False,
             "keep_alive": self._config.keep_alive,
             "options": {"temperature": 0, "seed": 0, "num_predict": 384},
-            "messages": [message.to_ollama() for message in messages],
+            "messages": serialize_ollama_messages(messages),
             "tools": list(tools),
         }
-        try:
-            response = self._client.post(self._endpoint("/api/chat"), json=payload)
-            response.raise_for_status()
-        except httpx.HTTPError as error:
-            logger.warning(
-                "TOS Agent 模型调用失败：code=ollama_chat_request_failed error_type=%s",
-                type(error).__name__,
-            )
-            raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE) from error
+        response = self._request_chat(payload)
 
         try:
             return normalize_model_reply(response.json())
@@ -128,8 +94,62 @@ class OllamaGateway:
             )
             raise ModelProtocolError(MODEL_PROTOCOL_MESSAGE) from error
 
+    def _request_chat(self, payload: dict[str, object]) -> httpx.Response:
+        last_error: httpx.HTTPError | None = None
+
+        for attempt_index in range(len(CHAT_RETRY_DELAYS_SECONDS) + 1):
+            try:
+                response = self._client.post(self._endpoint("/api/chat"), json=payload)
+                response.raise_for_status()
+                return response
+            except httpx.HTTPError as error:
+                last_error = error
+                if (
+                    attempt_index >= len(CHAT_RETRY_DELAYS_SECONDS)
+                    or not is_retryable_model_error(error)
+                ):
+                    break
+
+                delay_seconds = CHAT_RETRY_DELAYS_SECONDS[attempt_index]
+                status_code = (
+                    error.response.status_code
+                    if isinstance(error, httpx.HTTPStatusError)
+                    else "none"
+                )
+                logger.warning(
+                    "TOS Agent 模型调用准备重试："
+                    "code=ollama_chat_retry attempt=%s retry_delay_ms=%s "
+                    "error_type=%s status_code=%s",
+                    attempt_index + 1,
+                    int(delay_seconds * 1_000),
+                    type(error).__name__,
+                    status_code,
+                )
+                self._sleep(delay_seconds)
+
+        assert last_error is not None
+        logger.warning(
+            "TOS Agent 模型调用失败：code=ollama_chat_request_failed error_type=%s",
+            type(last_error).__name__,
+        )
+        raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE) from last_error
+
     def _endpoint(self, path: str) -> str:
         return f"{self._config.base_url}{path}"
+
+
+def serialize_ollama_messages(
+    messages: Sequence[ModelMessage],
+) -> list[dict[str, str]]:
+    serialized_messages: list[dict[str, str]] = []
+    for message in messages:
+        if message.role == "assistant" and message.tool_calls:
+            continue
+        serialized_message = {"role": message.role, "content": message.content}
+        if message.role == "tool" and message.tool_name:
+            serialized_message["name"] = message.tool_name
+        serialized_messages.append(serialized_message)
+    return serialized_messages
 
 
 def normalize_model_reply(payload: Any) -> ModelReply:
@@ -171,23 +191,5 @@ def normalize_tool_call(raw_tool_call: Any) -> ToolCall:
     return ToolCall(name=name, arguments=normalize_tool_arguments(function.get("arguments")))
 
 
-def normalize_tool_arguments(raw_arguments: Any) -> dict[str, object]:
-    if isinstance(raw_arguments, dict):
-        return raw_arguments
-    if not isinstance(raw_arguments, str):
-        raise ValueError("tool call arguments are not JSON")
-
-    parsed_arguments = json.loads(raw_arguments)
-    if not isinstance(parsed_arguments, dict):
-        raise ValueError("tool call arguments JSON is not an object")
-    return parsed_arguments
-
-
 def nanoseconds_to_milliseconds(value: Any) -> int:
     return require_non_negative_int(value) // 1_000_000
-
-
-def require_non_negative_int(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError("response metric is invalid")
-    return value

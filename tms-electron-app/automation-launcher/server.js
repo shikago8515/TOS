@@ -8,6 +8,14 @@ const { spawn } = require('child_process')
 const { launchAdidasMaterialsCollector } = require('./adidas-materials-direct')
 const { createLocalAutomationScheduler } = require('./local-scheduler')
 const { createRunObserverEvidenceBridge } = require('./run-observer-evidence')
+
+const TRUSTED_SCHEDULE_ORIGINS = new Set([
+  'https://ai.tomwell.net',
+  'https://ai.tomwell.net:56130',
+  'http://218.240.184.58',
+  'http://172.16.48.208',
+  'http://172.16.8.13',
+])
 const {
   DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
   cancelAutomationRun,
@@ -129,7 +137,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (requestUrl.pathname === '/api/schedules' || requestUrl.pathname.startsWith('/api/schedules/')) {
-      if (!runObserverEvidence.isTrustedOrigin(req.headers.origin)) {
+      if (!isTrustedScheduleOrigin(req.headers.origin)) {
         sendJson(res, 403, { ok: false, code: 'SCHEDULE_ORIGIN_DENIED', message: '当前页面无权管理本机定时任务。' })
         return
       }
@@ -594,6 +602,21 @@ function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Executor-Token, Authorization')
   res.setHeader('Access-Control-Allow-Private-Network', 'true')
+}
+
+function isTrustedScheduleOrigin(value) {
+  const rawOrigin = String(value || '').trim()
+  if (!rawOrigin) return false
+  try {
+    const parsed = new URL(rawOrigin)
+    const hostname = parsed.hostname.toLowerCase()
+    if (hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1') {
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+    }
+    return TRUSTED_SCHEDULE_ORIGINS.has(parsed.origin)
+  } catch (_error) {
+    return false
+  }
 }
 
 function resolveHelperVersion() {

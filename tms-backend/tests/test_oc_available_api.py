@@ -398,8 +398,8 @@ class OcAvailableApiTests(unittest.TestCase):
         self.assertEqual(
             values[1],
             (
+                "Factory",
                 "Month",
-                "Factories",
                 "OC (K pcs)",
                 "Existing Order (K pcs)",
                 "Planned Total (K pcs)",
@@ -408,7 +408,7 @@ class OcAvailableApiTests(unittest.TestCase):
         )
         self.assertEqual(
             values[2],
-            ("2026-09", "F001 - Factory One", 200, 40, 60, 100),
+            ("F001 - Factory One", "2026-09", 200, 40, 60, 100),
         )
 
 

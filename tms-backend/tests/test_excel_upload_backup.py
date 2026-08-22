@@ -3,6 +3,7 @@ import importlib
 import importlib.util
 import inspect
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -233,15 +234,38 @@ class ExcelUploadBackupTests(unittest.TestCase):
                 side_effect=RuntimeError("storage backend detail"),
             ) as store_backup, \
                 patch("utils.file_utils.logger.warning") as log_warning:
-                copy_upload_to_path(
-                    FakeUpload("source.xlsx", b"source bytes"),
-                    str(target_path),
-                    backup_context=context,
-                )
+                with patch.dict(os.environ, {"TOS_EXCEL_UPLOAD_BACKUP_ENABLED": "true"}):
+                    copy_upload_to_path(
+                        FakeUpload("source.xlsx", b"source bytes"),
+                        str(target_path),
+                        backup_context=context,
+                    )
 
             self.assertEqual(target_path.read_bytes(), b"source bytes")
             store_backup.assert_called_once_with(str(target_path), context)
             log_warning.assert_called_once()
+
+    def test_copy_upload_skips_backup_when_flag_is_unset(self) -> None:
+        backup = self._load_backup_module()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = Path(temp_dir) / "source.xlsx"
+            context = backup.ExcelUploadBackupContext(
+                module_id="jane",
+                request_id="req-default-off",
+                file_role="tms",
+                original_filename="source.xlsx",
+            )
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", None)
+                with patch("utils.file_utils.store_excel_upload_backup") as store_backup:
+                    copy_upload_to_path(
+                        FakeUpload("source.xlsx", b"source bytes"),
+                        str(target_path),
+                        backup_context=context,
+                    )
+
+            self.assertEqual(target_path.read_bytes(), b"source bytes")
+            store_backup.assert_not_called()
 
     def test_jessca_save_uploads_tags_excel_files_for_backup(self) -> None:
         backup = self._load_backup_module()

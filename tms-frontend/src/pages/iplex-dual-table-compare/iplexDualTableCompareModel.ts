@@ -80,7 +80,7 @@ export function buildAutoIplexDualTableCompareProcessRequest(
     rcSheetName: rcSheet.name,
     poHeaderRow: poSheet.header_row,
     rcHeaderRow: rcSheet.header_row,
-    poKeyColumn: findRequiredSuggestedColumn(poSheet.headers, 'PO #', {
+    poKeyColumn: findRequiredSuggestedColumn(poSheet.headers, ['PO Number', 'PO #'], {
       fieldLabel: '汇总表 Key 列',
       preferredLetter: 'A',
     }),
@@ -88,19 +88,27 @@ export function buildAutoIplexDualTableCompareProcessRequest(
       fieldLabel: '目标表 Key 列',
       preferredLetter: 'C',
     }),
-    poFourDigitColumn: findRequiredSuggestedColumn(poSheet.headers, 'Adjustment_per_unit', {
-      fieldLabel: '汇总表 4位数值列',
-      preferredLetter: 'AE',
-    }),
+    poFourDigitColumn: findRequiredSuggestedColumn(
+      poSheet.headers,
+      ['Shas Vas Price Per Unit', 'Adjustment_per_unit'],
+      {
+        fieldLabel: '汇总表 4位数值列',
+        preferredLetter: 'AE',
+      },
+    ),
     rcFourDigitColumn: findRequiredSuggestedColumn(rcSheet.headers, 'SHAS PRICE PER UNIT', {
       fieldLabel: '目标表 4位数值列',
       preferredLetter: 'G',
     }),
-    poTwoDigitColumn: findRequiredSuggestedColumn(poSheet.headers, 'Total Adjustment Amount', {
-      fieldLabel: '汇总表 2位数值列',
-      preferredLetter: 'AF',
-      preferLast: true,
-    }),
+    poTwoDigitColumn: findRequiredSuggestedColumn(
+      poSheet.headers,
+      ['Total Adjustments', 'Total Adjustment Amount'],
+      {
+        fieldLabel: '汇总表 2位数值列',
+        preferredLetter: 'AF',
+        preferLast: true,
+      },
+    ),
     rcTwoDigitColumn: findRequiredSuggestedColumn(rcSheet.headers, 'TOTAL ADJUSTMENT', {
       fieldLabel: '目标表 2位数值列',
       preferredLetter: 'J',
@@ -142,40 +150,57 @@ interface SuggestedColumnOptions {
   preferLast?: boolean
 }
 
+type ExpectedHeaderLabels = string | readonly string[]
+
 interface RequiredSuggestedColumnOptions extends SuggestedColumnOptions {
   fieldLabel: string
 }
 
 export function findSuggestedColumn(
   headers: readonly Pick<IplexDualTableHeader, 'index' | 'label' | 'letter'>[],
-  expectedLabel: string,
+  expectedLabels: ExpectedHeaderLabels,
   options: SuggestedColumnOptions = {},
 ): number {
-  const normalizedExpected = normalizeHeaderLabel(expectedLabel)
-  const matchedHeaders = headers.filter((entry) => normalizeHeaderLabel(entry.label) === normalizedExpected)
   const preferredLetter = options.preferredLetter?.trim().toUpperCase()
-  const preferredHeader = preferredLetter
-    ? matchedHeaders.find((entry) => entry.letter.toUpperCase() === preferredLetter)
-    : undefined
-  const header =
-    preferredHeader ??
-    (options.preferLast ? matchedHeaders[matchedHeaders.length - 1] : matchedHeaders[0])
 
-  return header?.index ?? 0
+  for (const expectedLabel of toExpectedHeaderLabels(expectedLabels)) {
+    const normalizedExpected = normalizeHeaderLabel(expectedLabel)
+    const matchedHeaders = headers.filter(
+      (entry) => normalizeHeaderLabel(entry.label) === normalizedExpected,
+    )
+    const preferredHeader = preferredLetter
+      ? matchedHeaders.find((entry) => entry.letter.toUpperCase() === preferredLetter)
+      : undefined
+    const header =
+      preferredHeader ??
+      (options.preferLast ? matchedHeaders[matchedHeaders.length - 1] : matchedHeaders[0])
+
+    if (header) return header.index
+  }
+
+  return 0
 }
 
 function findRequiredSuggestedColumn(
   headers: readonly Pick<IplexDualTableHeader, 'index' | 'label' | 'letter'>[],
-  expectedLabel: string,
+  expectedLabels: ExpectedHeaderLabels,
   options: RequiredSuggestedColumnOptions,
 ): number {
-  const column = findSuggestedColumn(headers, expectedLabel, options)
+  const column = findSuggestedColumn(headers, expectedLabels, options)
   if (column > 0) {
     return column
   }
 
+  const [primaryLabel = '', ...aliases] = toExpectedHeaderLabels(expectedLabels)
+  const expectedDescription = aliases.length > 0
+    ? `${primaryLabel}（兼容 ${aliases.join('、')}）`
+    : primaryLabel
   const preferred = options.preferredLetter ? `${options.preferredLetter} / ` : ''
-  throw new Error(`${options.fieldLabel}：未找到 ${preferred}${expectedLabel}`)
+  throw new Error(`${options.fieldLabel}：未找到 ${preferred}${expectedDescription}`)
+}
+
+function toExpectedHeaderLabels(expectedLabels: ExpectedHeaderLabels): readonly string[] {
+  return typeof expectedLabels === 'string' ? [expectedLabels] : expectedLabels
 }
 
 function normalizeHeaderLabel(label: string): string {

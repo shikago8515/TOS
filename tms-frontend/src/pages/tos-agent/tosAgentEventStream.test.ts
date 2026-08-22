@@ -51,7 +51,7 @@ describe('openAgentEventStream', () => {
     FakeEventSource.instances = []
     vi.mocked(buildBackendEventStreamUrl).mockReset()
     vi.mocked(buildBackendEventStreamUrl).mockResolvedValue(
-      'http://127.0.0.1:8000/api/agent/threads/thread/events',
+      'http://218.240.184.58/tos/desktop-api/api/agent/threads/thread/events',
     )
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.stubGlobal('window', { location: { href: 'http://127.0.0.1:5174/#/agent' } })
@@ -61,17 +61,17 @@ describe('openAgentEventStream', () => {
     vi.unstubAllGlobals()
   })
 
-  it('uses a local encoded stream URL, appends a valid cursor, and registers every named event', async () => {
+  it('uses a remote encoded stream URL, appends a valid cursor, and registers every named event', async () => {
     const onEvent = vi.fn()
     await openAgentEventStream('thread/id', 7, { onEvent })
 
     expect(buildBackendEventStreamUrl).toHaveBeenCalledWith(
       '/api/agent/threads/thread%2Fid/events',
-      'local',
+      'remote',
     )
     const source = FakeEventSource.instances[0]
     expect(source?.url).toBe(
-      'http://127.0.0.1:8000/api/agent/threads/thread/events?after_event_id=7',
+      'http://218.240.184.58/tos/desktop-api/api/agent/threads/thread/events?after_event_id=7',
     )
     expect([...source!.listeners.keys()].sort()).toEqual([...agentEventTypes].sort())
     expect(source?.onmessage).toBeTypeOf('function')

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const appRoot = path.resolve(
-  "tms-electron-app/automation-apps/microsoft-login-n8n-demo"
+const appRoot = fileURLToPath(
+  new URL("../automation-apps/microsoft-login-n8n-demo/", import.meta.url)
 );
 const serverPath = path.join(appRoot, "server.mjs");
 const moduleRoot = path.join(appRoot, "modules", "sap-btp-login");

@@ -66,6 +66,9 @@ test("container patches Task Center request-first fallback without changing the 
   const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(
     pathToFileURL(odataSourcePath).href
   );
+  const { createTicketOwnerLookupDeadlinePage } = await import(
+    pathToFileURL(path.join(path.dirname(sourcePath), "lookup-deadline.mjs")).href
+  );
   const patched = patchTaskCenterSource(original);
   const patchedOData = patchN8nODataSource(originalOData);
   const siblingFieldFillPattern = /    if \(includeProvideFeedbackFields\) \{\r?\n      const sharedFields = requestLookup\.provideFeedbackFields \|\| requestLookup;[\s\S]*?        crd: item\.crd \|\| sharedFields\.crd \|\| "",[\s\S]*?        requestedMot: item\.requestedMot \|\| sharedFields\.requestedMot \|\| "",[\s\S]*?        customerComments: item\.customerComments \|\| sharedFields\.customerComments \|\| "",\r?\n      \}\)\);\r?\n    \}\r?\n/;
@@ -124,6 +127,30 @@ test("container patches Task Center request-first fallback without changing the 
   assert.doesNotMatch(
     patchedOData,
     /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;/
+  );
+  const decisionHelper = patchedOData.match(
+    /async function lookupDecisionRequestItems[\s\S]*?(?=async function lookupDecisionRequestComments)/
+  )?.[0] || "";
+  assert.match(decisionHelper, /"\$expand": "Items"/);
+  assert.doesNotMatch(decisionHelper, /N8N server split decision payload/);
+  const splitDecisionFixture = originalOData.replace(
+    "  const keyPath = `ProcessRequests_Head(guid'${escapeODataString(requestId)}')`;",
+    [
+      "  // N8N server split decision payload: legacy failed experiment",
+      "  const keyPath = `ProcessRequests_Head(guid'${escapeODataString(requestId)}')`;",
+    ].join("\n")
+  );
+  assert.notEqual(splitDecisionFixture, originalOData);
+  const upgradedDecisionOData = patchN8nODataSource(splitDecisionFixture);
+  const upgradedDecisionHelper = upgradedDecisionOData.match(
+    /async function lookupDecisionRequestItems[\s\S]*?(?=async function lookupDecisionRequestComments)/
+  )?.[0] || "";
+  assert.match(upgradedDecisionHelper, /"\$expand": "Items"/);
+  assert.doesNotMatch(upgradedDecisionHelper, /N8N server split decision payload/);
+  assert.match(
+    patchedOData,
+    /if \(requestId\) \{\s*const requestLookup = isReviewMainTask/,
+    "the transport-only fix must preserve the established task-type routing"
   );
   assert.match(
     originalOData,
@@ -217,9 +244,24 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /function n8nResolveODataRequestOrigin/);
   assert.match(patchedOData, /async function n8nResetODataAppShellSession/);
   assert.match(patchedOData, /new URL\(path, requestOrigin \|\| window\.location\.origin\)/);
+  assert.match(
+    patchedOData,
+    /async function n8nODataGetOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?requestTimeoutMs: Math\.max\(1, Math\.min\(DEFAULT_ODATA_REQUEST_TIMEOUT_MS, n8nRemainingODataBudgetMs\(page\)\)\), requestOrigin/,
+    "entity-set page fetch must pass its stable origin into the browser evaluation context"
+  );
+  assert.match(
+    patchedOData,
+    /async function n8nODataGetPathOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?requestTimeoutMs: Math\.max\(1, Math\.min\(DEFAULT_ODATA_REQUEST_TIMEOUT_MS, n8nRemainingODataBudgetMs\(page\)\)\), requestOrigin/,
+    "path page fetch must pass its stable origin into the browser evaluation context"
+  );
+  assert.match(
+    patchedOData,
+    /channel: response\?\.channel \|\| ""/,
+    "archived diagnostics must record which request channel produced each attempt"
+  );
   assert.match(patchedOData, /const url = new URL\(path, stableOrigin\)/);
-  assert.match(patchedOData, /n8nODataGetOnce\(requestPage, basePath, entitySet, params, requestOrigin\)/);
-  assert.match(patchedOData, /n8nODataGetPathOnce\(requestPage, path, params, requestOrigin\)/);
+  assert.match(patchedOData, /n8nODataGetOnce\([\s\S]*?page,[\s\S]*?basePath,[\s\S]*?entitySet/);
+  assert.match(patchedOData, /n8nODataGetPathOnce\([\s\S]*?page,[\s\S]*?path/);
   assert.match(patchedOData, /async function n8nEnsureODataServiceSession/);
   assert.match(patchedOData, /No task child page is opened/);
   assert.match(
@@ -227,7 +269,17 @@ test("container patches Task Center request-first fallback without changing the 
     /status === 0 \|\| status === 408 \|\| status === 425 \|\| status === 429 \|\| status >= 500/,
     "temporary SAP 5xx and throttling responses must retry before fields are treated as absent"
   );
-  assert.match(patchedOData, /attemptIndex < 4/);
+  assert.match(patchedOData, /requestViaPage\(\{ timeoutMs: 30000 \}\)/);
+  assert.match(patchedOData, /N8N server Make Decisions compatibility/);
+  assert.match(patchedOData, /useTaskCenterPageOnly = String\(path \|\| ""\)\.startsWith\(DECISIONS_SERVICE_BASE\)/);
+  assert.match(patchedOData, /useCallerPage: true/);
+  assert.match(patchedOData, /\{ pageOnly: useTaskCenterPageOnly \}/);
+  assert.match(patchedOData, /\? "task-center-page-fetch" : "page-fetch"/);
+  assert.match(patchedOData, /force: true,[\s\S]*?timeoutMs: remainingMs,[\s\S]*?channel: "context-retry"/);
+  assert.match(patchedOData, /Number\(options\?\.timeoutMs\) \|\| 15000/);
+  assert.match(patchedOData, /const n8nODataContextCircuitBreakers = new WeakMap/);
+  assert.match(patchedOData, /n8nResolveBudgetedODataRequestPage/);
+  assert.match(patchedOData, /__tosTicketOwnerLookupRemainingMs/);
   assert.match(patchedOData, /n8nODataGetOnce/);
   assert.match(patchedOData, /n8nODataGetPathOnce/);
   const authHelperPattern =
@@ -236,6 +288,8 @@ test("container patches Task Center request-first fallback without changing the 
   const odataLineEnding = patchedOData.includes("\r\n") ? "\r\n" : "\n";
   assert.match(authHelperSource, /async function odataGet/);
   let requestCount = 0;
+  let contextProbeCount = 0;
+  const contextProbeTimeouts = [];
   const requestOrigins = [];
   const requestPages = [];
   const authHtml = {
@@ -260,19 +314,34 @@ test("container patches Task Center request-first fallback without changing the 
     "n8nODataGetOnce",
     "normalizeText",
     "MAIN_SERVICE_BASE",
+    "createTicketOwnerLookupDeadlinePage",
     `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession, n8nResolveODataRequestPage, n8nResolveODataRequestOrigin };`
   )(async (...args) => {
     requestCount += 1;
     requestPages.push(args[0]);
     requestOrigins.push(args[4]);
     return requestCount <= 2 ? authHtml : jsonResponse;
-  }, (value) => String(value ?? "").trim(), "/main-service/");
+  }, (value) => String(value ?? "").trim(), "/main-service/", createTicketOwnerLookupDeadlinePage);
 
   let appShellPageCount = 0;
   let appShellCloseCount = 0;
   const appShellUrls = [];
   const appShellPages = [];
   const appShellContext = {
+    request: {
+      async get(_url, options) {
+        contextProbeCount += 1;
+        contextProbeTimeouts.push(options?.timeout);
+        if (contextProbeCount <= 2) {
+          throw new Error("context transport timeout");
+        }
+        return {
+          ok: () => true,
+          status: () => 200,
+          text: async () => JSON.stringify(jsonResponse.json),
+        };
+      },
+    },
     async newPage() {
       appShellPageCount += 1;
       let currentUrl = "about:blank";
@@ -309,6 +378,7 @@ test("container patches Task Center request-first fallback without changing the 
   };
   let taskCenterUrl = "https://launchpad.example.test/site#taskcenter-display";
   const appShellPage = {
+    __tosTicketOwnerLookupRemainingMs: 5000,
     context: () => appShellContext,
     url: () => taskCenterUrl,
   };
@@ -335,28 +405,61 @@ test("container patches Task Center request-first fallback without changing the 
     simulatedODataGet(appShellPage, "/main-service/", "ProcessRequest_SubTicket", {}),
     simulatedODataGet(appShellPage, "/main-service/", "ProcessRequest_SubTicket", {}),
   ]);
+  const circuitResponse = await simulatedODataGet(
+    appShellPage,
+    "/main-service/",
+    "ProcessRequest_SubTicket",
+    {}
+  );
   assert.equal(n8nIsODataAuthHtml(authHtml), true);
-  assert.equal(appShellPageCount, 2, "concurrent auth redirects must share one rebuilt App Shell page");
-  assert.equal(appShellCloseCount, 1, "the stale retained App Shell must be closed exactly once");
-  assert.equal(staleAppShellPage.isClosed(), true);
-  assert.equal(n8nResolveODataRequestPage(appShellPage), appShellPages[1]);
-  assert.match(appShellUrls[1], /WorkflowTask-DisplayMyInbox/);
-  assert.doesNotMatch(appShellUrls[1], /ProcessRequest_SubTicket/);
-  assert.equal(requestPages[0], staleAppShellPage);
-  assert.equal(requestPages[1], staleAppShellPage);
-  assert.equal(requestPages[2], appShellPages[1]);
-  assert.equal(requestPages[3], appShellPages[1]);
-  assert.equal(requestCount, 4);
+  assert.equal(appShellPageCount, 1, "request retry must not rebuild or open a ticket page");
+  assert.equal(appShellCloseCount, 0, "the retained App Shell must remain available");
+  assert.equal(staleAppShellPage.isClosed(), false);
+  assert.equal(n8nResolveODataRequestPage(appShellPage), staleAppShellPage);
+  assert.equal(
+    contextProbeCount,
+    4,
+    "the service circuit skips later fast probes while forced final retries still use the remaining budget"
+  );
+  assert.deepEqual(
+    contextProbeTimeouts,
+    [5000, 5000, 5000, 5000],
+    "both the fast probes and final context retries must stay inside the per-ticket budget"
+  );
+  assert.equal(requestPages.length, 3);
+  assert.ok(
+    requestPages.every((requestPage) => (
+      requestPage !== appShellPage
+      && requestPage.context() === appShellContext
+      && Number.isFinite(Number(requestPage.__tosTicketOwnerLookupRemainingMs))
+    )),
+    "page fetch must run in the authenticated App Shell while inheriting the caller's remaining budget"
+  );
+  assert.equal(requestCount, 3);
   assert.deepEqual(
     requestOrigins,
-    Array(4).fill("https://launchpad.example.test"),
+    Array(3).fill("https://launchpad.example.test"),
     "every OData retry must receive a stable absolute origin instead of relying on window.location.origin"
   );
-  assert.deepEqual(simulatedResponses, [jsonResponse, jsonResponse]);
+  assert.deepEqual(simulatedResponses, [
+    {
+      ...jsonResponse,
+      textSnippet: JSON.stringify(jsonResponse.json),
+      channel: "context-retry",
+      error: "",
+    },
+    {
+      ...jsonResponse,
+      textSnippet: JSON.stringify(jsonResponse.json),
+      channel: "context-retry",
+      error: "",
+    },
+  ]);
+  assert.deepEqual(circuitResponse, { ...jsonResponse, channel: "page-fetch" });
   assert.match(
     patchedOData,
-    /try \{[\s\S]*?response = await requestOnce\(\);[\s\S]*?catch \(error\)[\s\S]*?status: 0/,
-    "a rejected page.evaluate call must be converted into a retryable OData response"
+    /response = await requestViaContext\(\);[\s\S]*?response = await requestViaPage\(\{ timeoutMs: 30000 \}\)[\s\S]*?requestViaContext\(\{[\s\S]*?force: true/,
+    "a failed context probe must immediately fall back to the authenticated page fetch"
   );
   assert.match(
     patchedOData,
@@ -370,8 +473,8 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     patchedOData,
-    /const contextResponse = await n8nODataRequestViaContext[\s\S]*?if \(contextResponse\)/,
-    "page.evaluate must remain only as a compatibility fallback"
+    /async \(requestOptions = \{\}\) => n8nODataRequestViaContext[\s\S]*?async \(requestOptions = \{\}\) => \{[\s\S]*?n8nODataGetOnce/,
+    "context and page channels must be explicit and independently retryable"
   );
   const previousAuthlessRetryBlock = [
     "function n8nIsTransientODataResponse(response) {",
@@ -1103,7 +1206,14 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   );
   const incompleteFailures = n8nAppendProvideFeedbackFieldFailures(
     [],
-    [partialProvideFeedbackRow]
+    [partialProvideFeedbackRow],
+    {
+      lookupDiagnostics: [{
+        caseNumber: "10733839",
+        taskType: "Provide Feedback",
+        attempts: [{ kind: "decision-head", ok: true, status: 200 }],
+      }],
+    }
   );
   assert.equal(incompleteFailures.length, 1);
   assert.equal(incompleteFailures[0].ok, false);
@@ -1130,11 +1240,38 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
       "Case Number": "GTS88782-9",
       "Task Type": "Review Sub-Ticket Resolution",
     },
-  ]);
+  ], {
+    lookupDiagnostics: [{
+      caseNumber: "10733839",
+      taskType: "Provide Feedback",
+      attempts: [{ kind: "decision-head", ok: true, status: 200 }],
+    }],
+  });
   assert.equal(mergedIncompleteFailures.length, 1);
   assert.deepEqual(mergedIncompleteFailures[0].missingFields, [
     "Working Number",
     "Factory",
+  ]);
+  const extensionFailures = n8nAppendProvideFeedbackFieldFailures([], [{
+    ...partialProvideFeedbackRow,
+    "Working Number": "RC2703OW005",
+    Factory: "1L8012",
+  }], {
+    lookupDiagnostics: [{
+      caseNumber: "10733839",
+      taskType: "Provide Feedback",
+      attempts: [{
+        kind: "decision-head",
+        ok: false,
+        status: 0,
+        error: "page-fetch: ticket lookup budget exhausted",
+      }],
+    }],
+  });
+  assert.equal(extensionFailures.length, 1);
+  assert.equal(extensionFailures[0].failureCode, "PROVIDE_FEEDBACK_FIELDS_UNAVAILABLE");
+  assert.deepEqual(extensionFailures[0].missingFields, [
+    "Provide Feedback extension fields",
   ]);
   assert.match(
     patched,

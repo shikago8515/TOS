@@ -10,7 +10,7 @@ from urllib.parse import quote, urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from modules.tos_agent.jessca_tool import JesscaExecutionArguments
-from modules.tos_agent.ollama_gateway import (
+from modules.tos_agent.model_gateway import (
     ModelMessage,
     ModelReply,
     ModelUnavailableError,
@@ -127,10 +127,17 @@ def _reply(
     *,
     arguments: Mapping[str, object] | None = None,
     content: str = "",
+    call_id: str | None = None,
 ) -> ModelReply:
     return ModelReply(
         content=content,
-        tool_calls=(ToolCall(name=action, arguments=dict(arguments or {})),),
+        tool_calls=(
+            ToolCall(
+                name=action,
+                arguments=dict(arguments or {}),
+                call_id=call_id,
+            ),
+        ),
         total_duration_ms=1,
         prompt_tokens=1,
         completion_tokens=1,
@@ -185,6 +192,34 @@ class TosAgentOrchestratorTest(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._temporary_directory.cleanup()
+
+    def test_system_instruction_requires_concise_public_answers(self) -> None:
+        model = _ScriptedModel((_reply("respond", arguments={"message": "已完成。"}),))
+
+        outcome = self._orchestrator(model).run(self.context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        system_message = model.calls[0][0][0]
+        self.assertEqual("system", system_message.role)
+        self.assertIn("先给出结论", system_message.content)
+        self.assertIn(
+            "不得在用户可见回答中出现 ask_user、respond、plan_execution",
+            system_message.content,
+        )
+        self.assertIn("使用真实换行", system_message.content)
+
+    def test_internal_protocol_terms_in_public_message_are_rejected_without_leak(self) -> None:
+        leaked_message = "我会先调用 ask_user，再使用 inspect_excel_structure。"
+        model = _ScriptedModel((_reply("respond", arguments={"message": leaked_message}),))
+        events: list[dict[str, object]] = []
+
+        outcome = self._orchestrator(model).run(self.context, events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("unsafe_model_output", outcome.error_code)
+        public_dump = outcome.model_dump_json() + json.dumps(events, ensure_ascii=False)
+        self.assertNotIn("ask_user", public_dump)
+        self.assertNotIn("inspect_excel_structure", public_dump)
 
     def _build_registry(
         self,
@@ -391,8 +426,51 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         outcome = self._orchestrator(model).run(context, self.events.append)
 
         self.assertEqual("responded", outcome.status)
-        self.assertEqual({"call_tool", "ask_user", "respond"}, self._tool_names(model))
+        self.assertEqual(
+            {*READ_ONLY_NAMES, "ask_user", "respond"},
+            self._tool_names(model),
+        )
         self.assertNotIn(JESSCA_PROPOSAL_NAME, self._tool_names(model))
+        tools = {
+            tool["function"]["name"]: tool["function"]
+            for tool in model.calls[0][1]
+        }
+        inspect_parameters = tools["inspect_excel_structure"]["parameters"]
+        self.assertEqual(
+            {"attachment_id"},
+            set(inspect_parameters["properties"]),
+        )
+        self.assertEqual(["attachment_id"], inspect_parameters["required"])
+        self.assertNotIn("anyOf", inspect_parameters)
+        self.assertNotIn("call_tool", self._tool_names(model))
+
+    def test_unexposed_legacy_call_tool_never_reaches_handler(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "call_tool",
+                    arguments={
+                        "tool_name": "classify_business_files",
+                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
+                    },
+                ),
+                _reply("respond", arguments={"message": "已改用公开动作。"}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(
+            self.read_only_context,
+            self.events.append,
+        )
+
+        self.assertEqual("responded", outcome.status)
+        self.assertEqual(0, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual((), outcome.tool_traces)
+        self.assertEqual(
+            1,
+            sum(event["stage"] == "repair_requested" for event in self.events),
+        )
 
     def test_specialized_plan_builds_fixed_confirmation_copy_without_execution(self) -> None:
         context = self._context_with_document_types(
@@ -546,11 +624,9 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
+                    call_id="call-1",
                 ),
                 _reply(
                     "ask_user",
@@ -568,8 +644,12 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertIsInstance(outcome.action, AskUserAction)
         self.assertEqual(1, self.read_only_call_count)
         self.assertEqual(2, len(model.calls))
-        observation_message = model.calls[1][0][-1]
+        assistant_message, observation_message = model.calls[1][0][-2:]
+        self.assertEqual("assistant", assistant_message.role)
+        self.assertEqual("call-1", assistant_message.tool_calls[0].call_id)
+        self.assertEqual("classify_business_files", assistant_message.tool_calls[0].name)
         self.assertEqual("tool", observation_message.role)
+        self.assertEqual("call-1", observation_message.tool_call_id)
         self.assertEqual("classify_business_files", observation_message.tool_name)
         self.assertIsNotNone(self.last_observation)
         self.assertEqual(self.last_observation.to_model_message(), observation_message.content)
@@ -580,19 +660,13 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                     content=hidden_marker,
                 ),
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "inspect_excel_structure",
-                        "arguments": {"attachment_id": ATTACHMENT_ID},
-                    },
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
                 ),
                 _reply("respond", arguments={"message": "只读检查完成。"}),
             )
@@ -639,11 +713,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
                 _reply("respond", arguments={"message": "检查完成。"}),
             )
@@ -673,13 +744,10 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
+                    "classify_business_files",
                     arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {
-                            "attachment_ids": [ATTACHMENT_ID],
-                            "audit_marker": "seed",
-                        },
+                        "attachment_ids": [ATTACHMENT_ID],
+                        "audit_marker": "seed",
                     },
                 ),
                 _reply("respond", arguments={"message": "检查完成。"}),
@@ -707,11 +775,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
             )
         )
@@ -735,18 +800,12 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
             )
         )
@@ -772,11 +831,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
 
     def test_terminal_outcomes_preserve_existing_successful_trace(self) -> None:
         initial_call = _reply(
-            "call_tool",
-            arguments={
-                "tool_name": "classify_business_files",
-                "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-            },
+            "classify_business_files",
+            arguments={"attachment_ids": [ATTACHMENT_ID]},
         )
         terminal_cases = (
             (
@@ -854,6 +910,157 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertEqual("可以先上传发票和参考表。", outcome.message)
         self.assertEqual(0, self.read_only_call_count)
 
+    def test_safe_plain_response_after_successful_read_only_tool_is_accepted(self) -> None:
+        message = "两个 Excel 的结构检查均已完成。"
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content=message),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        self.assertIsInstance(outcome.action, RespondAction)
+        self.assertEqual(message, outcome.message)
+        self.assertEqual(1, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual("succeeded", outcome.tool_traces[0].status)
+
+    def test_plain_response_with_multiple_tool_calls_after_successful_trace_requires_protocol_repair(
+        self,
+    ) -> None:
+        malformed_message = "这段正文不能被采纳。"
+        repaired_message = "结构检查已完成，请查看结果。"
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(
+                    ToolCall(
+                        name="respond",
+                        arguments={"message": malformed_message},
+                    ),
+                    ToolCall(name="ask_user", arguments={}),
+                    content=malformed_message,
+                ),
+                _reply("respond", arguments={"message": repaired_message}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        self.assertEqual(repaired_message, outcome.message)
+        self.assertNotEqual(malformed_message, outcome.message)
+        self.assertEqual(3, len(model.calls))
+        self.assertEqual(1, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual(
+            1,
+            sum(event["stage"] == "repair_requested" for event in self.events),
+        )
+
+    def test_whitespace_plain_response_after_successful_trace_requires_protocol_repair(
+        self,
+    ) -> None:
+        repaired_message = "结构检查已完成，请查看结果。"
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content=" \n\t "),
+                _reply("respond", arguments={"message": repaired_message}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        self.assertEqual(repaired_message, outcome.message)
+        self.assertEqual(3, len(model.calls))
+        self.assertEqual(1, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual(
+            1,
+            sum(event["stage"] == "repair_requested" for event in self.events),
+        )
+
+    def test_initial_plain_response_still_exhausts_protocol_repair(self) -> None:
+        model = _ScriptedModel(
+            (
+                _invalid_reply(content="直接回答。"),
+                _invalid_reply(content="仍然直接回答。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("model_protocol_error", outcome.error_code)
+        self.assertEqual(2, len(model.calls))
+        self.assertEqual((), outcome.tool_traces)
+
+    def test_plain_response_during_argument_repair_is_rejected(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
+                ),
+                _invalid_reply(content="附件已存在，我直接总结。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("model_protocol_error", outcome.error_code)
+        self.assertEqual(0, self.read_only_call_count)
+        self.assertEqual("failed", outcome.tool_traces[0].status)
+
+    def test_plain_response_after_read_only_tool_still_filters_internal_tool_names(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content="我会继续调用 execute_jessca_invoice_check。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("unsafe_model_output", outcome.error_code)
+        self.assertEqual(0, self.execution_call_count)
+
+    def test_plain_response_after_read_only_tool_still_filters_sensitive_text(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content=r"请打开 C:\private\source.xlsx。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("unsafe_model_output", outcome.error_code)
+        self.assertEqual(0, self.execution_call_count)
+
     def test_missing_input_returns_question_and_bounded_options(self) -> None:
         model = _ScriptedModel(
             (
@@ -929,11 +1136,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
             (
                 _invalid_reply(),
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "inspect_excel_structure",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
             )
         )
@@ -962,11 +1166,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "inspect_excel_structure",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
                 _invalid_reply(),
             )
@@ -992,41 +1193,27 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertNotIn("attachment_ids", public_dump)
         self.assertNotIn(ATTACHMENT_ID, public_dump)
 
-    def test_direct_execution_call_is_rejected_without_any_handler(self) -> None:
-        model = _ScriptedModel(
-            (
-                _reply(
-                    "call_tool",
-                    arguments={"tool_name": EXECUTION_NAME, "arguments": {}},
-                ),
-            )
-        )
+    def test_direct_execution_function_never_reaches_any_handler(self) -> None:
+        direct_execution_call = _reply(EXECUTION_NAME, arguments={})
+        model = _ScriptedModel((direct_execution_call, direct_execution_call))
 
         outcome = self._orchestrator(model).run(self.context, self.events.append)
 
         self.assertEqual("failed", outcome.status)
-        self.assertEqual("tool_call_rejected", outcome.error_code)
+        self.assertEqual("model_protocol_error", outcome.error_code)
         self.assertEqual(0, self.execution_call_count)
         self.assertEqual(0, self.read_only_call_count)
-        self.assertIn("tool_traces", outcome.model_dump(mode="json"))
-        self.assertEqual((), outcome.tool_traces)
 
     def test_invalid_read_only_arguments_return_fixed_safe_failure(self) -> None:
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": ["not-an-attachment-id"]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": ["not-an-attachment-id"]},
                 ),
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": ["still-not-an-attachment-id"]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": ["still-not-an-attachment-id"]},
                 ),
             )
         )
@@ -1051,18 +1238,14 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "inspect_excel_structure",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
+                    call_id="invalid-call",
                 ),
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "inspect_excel_structure",
-                        "arguments": {"attachment_id": ATTACHMENT_ID},
-                    },
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                    call_id="valid-call",
                 ),
                 _reply("respond", arguments={"message": "结构检查已完成。"}),
             )
@@ -1079,33 +1262,119 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertEqual("failed", failed_trace.status)
         self.assertEqual({}, dict(failed_trace.normalized_arguments))
         self.assertEqual("succeeded", succeeded_trace.status)
+        initial_messages = model.calls[0][0]
+        repair_messages = model.calls[1][0][len(initial_messages):]
+        self.assertEqual(1, len(repair_messages))
         repair_prompt = model.calls[1][0][-1]
         self.assertEqual("user", repair_prompt.role)
         self.assertEqual(
-            "上一响应的只读工具参数无效。请仅严格匹配所选工具 input_schema，并且一次只引用该工具允许数量的 Attachment ID。",
+            "上一响应的只读工具 inspect_excel_structure 参数无效。"
+            "附件已存在于当前上下文，无需让用户重新上传。"
+            "请重新调用同一个只读工具，并严格按照该工具 schema 提供 attachment_id（单数）；"
+            "不得使用 attachment_ids 或其他字段，也不得猜测 Attachment ID。",
             repair_prompt.content,
         )
-        self.assertNotIn("attachment_ids", repair_prompt.content)
         self.assertNotIn(ATTACHMENT_ID, repair_prompt.content)
         public_dump = outcome.model_dump_json() + json.dumps(self.events, ensure_ascii=False)
         self.assertNotIn("attachment_ids", public_dump)
+
+    def test_direct_read_only_sensitive_arguments_are_rejected_before_handler(self) -> None:
+        secret_marker = "abcdefghijklmnop"
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "classify_business_files",
+                    arguments={"token": secret_marker},
+                ),
+                _reply("respond", arguments={"message": "不应到达。"}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(
+            self.read_only_context,
+            self.events.append,
+        )
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("unsafe_model_output", outcome.error_code)
+        self.assertEqual(0, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        public_dump = outcome.model_dump_json() + json.dumps(
+            self.events,
+            ensure_ascii=False,
+        )
+        self.assertNotIn(secret_marker, public_dump)
+
+    def test_plural_attachment_repair_uses_selected_tool_schema(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "classify_business_files",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _reply(
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
+                ),
+                _reply("respond", arguments={"message": "分类完成。"}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(
+            self.read_only_context,
+            self.events.append,
+        )
+
+        self.assertEqual("responded", outcome.status)
+        repair_prompt = model.calls[1][0][-1]
+        self.assertEqual(
+            "上一响应的只读工具 classify_business_files 参数无效。"
+            "附件已存在于当前上下文，无需让用户重新上传。"
+            "请重新调用同一个只读工具，并严格按照该工具 schema 提供 attachment_ids（复数数组）；"
+            "不得使用 attachment_id 或其他字段，也不得猜测 Attachment ID。",
+            repair_prompt.content,
+        )
+        self.assertNotIn(ATTACHMENT_ID, repair_prompt.content)
+        self.assertEqual(1, self.read_only_call_count)
+
+    def test_argument_repair_cannot_switch_to_sibling_tool(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
+                ),
+                _reply(
+                    "inspect_pdf_document_type",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _reply("respond", arguments={"message": "不应到达。"}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(
+            self.read_only_context,
+            self.events.append,
+        )
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("model_protocol_error", outcome.error_code)
+        self.assertEqual(0, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual(1, len(outcome.tool_traces))
+        self.assertEqual("inspect_excel_structure", outcome.tool_traces[0].tool_name)
+        self.assertEqual("failed", outcome.tool_traces[0].status)
 
     def test_second_tool_arguments_error_uses_shared_repair_budget_and_fails_safely(self) -> None:
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "inspect_excel_structure",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "inspect_excel_structure",
-                        "arguments": {"attachment_ids": [REFERENCE_ID]},
-                    },
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [REFERENCE_ID]},
                 ),
             )
         )
@@ -1140,11 +1409,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         model = _ScriptedModel(
             (
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                    },
+                    "classify_business_files",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
                 ),
             )
         )
@@ -1175,11 +1441,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
                 model = _ScriptedModel(
                     (
                         _reply(
-                            "call_tool",
-                            arguments={
-                                "tool_name": "classify_business_files",
-                                "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                            },
+                            "classify_business_files",
+                            arguments={"attachment_ids": [ATTACHMENT_ID]},
                         ),
                     )
                 )
@@ -1209,11 +1472,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
 
     def test_six_read_only_turns_end_in_fixed_needs_input_without_sleep(self) -> None:
         call = _reply(
-            "call_tool",
-            arguments={
-                "tool_name": "classify_business_files",
-                "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-            },
+            "classify_business_files",
+            arguments={"attachment_ids": [ATTACHMENT_ID]},
         )
         model = _ScriptedModel((call, call, call, call, call, call))
 
@@ -1237,11 +1497,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
                 model = _ScriptedModel(
                     (
                         _reply(
-                            "call_tool",
-                            arguments={
-                                "tool_name": "classify_business_files",
-                                "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-                            },
+                            "classify_business_files",
+                            arguments={"attachment_ids": [ATTACHMENT_ID]},
                         ),
                     )
                 )
@@ -1317,11 +1574,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
             (
                 "token argument",
                 _reply(
-                    "call_tool",
-                    arguments={
-                        "tool_name": "classify_business_files",
-                        "arguments": {"token": "abcdefghijklmnop"},
-                    },
+                    "classify_business_files",
+                    arguments={"token": "abcdefghijklmnop"},
                 ),
                 "abcdefghijklmnop",
             ),
@@ -1517,7 +1771,14 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self._orchestrator(model).run(context, self.events.append)
 
         model_messages = json.dumps(
-            [message.to_ollama() for message in model.calls[0][0]],
+            [
+                {
+                    "role": message.role,
+                    "content": message.content,
+                    "tool_name": message.tool_name,
+                }
+                for message in model.calls[0][0]
+            ],
             ensure_ascii=False,
         )
         self.assertIn("invoice.xlsx", model_messages)
@@ -1593,11 +1854,8 @@ class TosAgentOrchestratorTest(unittest.TestCase):
 
     def test_deadline_after_sixth_read_only_tool_wins_over_turn_limit(self) -> None:
         call = _reply(
-            "call_tool",
-            arguments={
-                "tool_name": "classify_business_files",
-                "arguments": {"attachment_ids": [ATTACHMENT_ID]},
-            },
+            "classify_business_files",
+            arguments={"attachment_ids": [ATTACHMENT_ID]},
         )
         model = _ScriptedModel((call, call, call, call, call, call))
 

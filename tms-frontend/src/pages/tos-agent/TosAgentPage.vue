@@ -47,7 +47,6 @@
           :files="composerFiles"
           :disabled="composerDisabled"
           :submitting="submitting"
-          :upload-progress="uploadProgress"
           @update:files="composerFiles = $event"
           @draft-change="handleDraftChange"
           @submit="submitMessage"
@@ -170,9 +169,8 @@ const confirming = ref(false)
 const cancelling = ref(false)
 const confirmationReady = ref(false)
 const workspaceDragActive = ref(false)
-const uploadProgress = ref<number | null>(null)
 const errorMessage = ref('')
-const connectionStatus = ref('正在连接本地 Agent')
+const connectionStatus = ref('正在连接 TOS Agent')
 const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
 const threadSummaries = ref<readonly AgentThreadSummary[]>(Object.freeze([]))
 const historyLoading = ref(false)
@@ -341,7 +339,7 @@ async function restoreOrCreateThread(): Promise<void> {
   } catch (error) {
     if (disposed || requestId !== initialRequestId) return
     errorMessage.value = normalizeTosAgentError(error)
-    connectionStatus.value = '本地 Agent 暂不可用'
+    connectionStatus.value = '服务器 Agent 暂不可用'
   } finally {
     if (!disposed) loading.value = false
   }
@@ -366,7 +364,7 @@ function applyThread(nextThread: AgentThread): void {
 
 function syncConnectionStatusFromRun(): void {
   const status = currentRun.value?.status
-  connectionStatus.value = status ? runStatusMessages[status] : '本地事件已连接'
+  connectionStatus.value = status ? runStatusMessages[status] : '服务器事件已连接'
 }
 
 async function connectEventStream(threadId: string): Promise<void> {
@@ -455,7 +453,6 @@ async function activateThreadSnapshot(snapshot: AgentThread): Promise<void> {
   submitting.value = false
   confirming.value = false
   cancelling.value = false
-  uploadProgress.value = null
   draft.value = ''
   composerFiles.value = []
   errorMessage.value = ''
@@ -577,16 +574,13 @@ async function submitMessage(payload: SubmitPayload): Promise<void> {
   snapshotCoordinator.invalidateForUserInput()
   const requestId = ++mutationRequestId
   submitting.value = true
-  uploadProgress.value = 0
   errorMessage.value = ''
   try {
     await submitAgentMessage(
       activeThread.threadId,
       payload.content,
       payload.files,
-      (percentage) => {
-        if (acceptThreadMutation(requestId, activeThread.threadId)) uploadProgress.value = percentage
-      },
+      () => {},
     )
     if (!acceptThreadMutation(requestId, activeThread.threadId)) return
     draft.value = ''
@@ -604,7 +598,6 @@ async function submitMessage(payload: SubmitPayload): Promise<void> {
   } finally {
     if (!disposed && requestId === mutationRequestId) {
       submitting.value = false
-      uploadProgress.value = null
     }
   }
 }

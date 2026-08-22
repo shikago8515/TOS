@@ -61,4 +61,15 @@ describe('DatabaseFactoryOcPage source', () => {
     expect(pageSource).toContain('filterable')
     expect(pageSource).toContain('支持部分匹配且不区分大小写')
   })
+
+  it('keeps editor deletion native and exposes safe factory clearing', () => {
+    const factorySelectStart = pageSource.indexOf('v-model="row.factoryCode"')
+    const factorySelectEnd = pageSource.indexOf('</ElSelect>', factorySelectStart)
+    const factorySelectSource = pageSource.slice(factorySelectStart, factorySelectEnd)
+
+    expect(pageSource).toContain('@keydown="handleGridKeydown"')
+    expect(pageSource).not.toContain('@keydown.delete.prevent="deleteSelectedRows"')
+    expect(factorySelectSource).toContain('clearable')
+    expect(factorySelectSource).toContain(':value-on-clear="\'\'"')
+  })
 })

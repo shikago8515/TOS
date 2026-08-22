@@ -4,12 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const projectRoot = path.resolve(".");
+const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const moduleRoot = path.join(
-  projectRoot,
-  "tms-electron-app/automation-apps/microsoft-login-n8n-demo"
+  desktopRoot,
+  "automation-apps/microsoft-login-n8n-demo"
 );
 const runtimeRoot = await mkdtemp(path.join(os.tmpdir(), "sap-btp-artifacts-"));
 process.env.TMS_EXECUTOR_DISABLE_LISTEN = "1";
@@ -19,9 +19,7 @@ const server = await import(
   `${pathToFileURL(path.join(moduleRoot, "server.mjs")).href}?artifact-test=${Date.now()}`
 );
 const requireFromModule = createRequire(path.join(moduleRoot, "package.json"));
-const requireFromDesktop = createRequire(
-  path.join(projectRoot, "tms-electron-app", "package.json")
-);
+const requireFromDesktop = createRequire(path.join(desktopRoot, "package.json"));
 const xlsx = requireFromModule("xlsx");
 const exceljs = requireFromDesktop("exceljs");
 

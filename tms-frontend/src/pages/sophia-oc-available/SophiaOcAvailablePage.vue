@@ -252,19 +252,17 @@
         </ElTable>
 
         <ElTable
-          v-else
-          :data="pagedSummary"
-          row-key="month"
-          class="workbook-data-table"
+          v-else-if="hasSummaryFactorySelection"
+          :data="filteredSummaryRows"
+          :span-method="summarySpanMethod"
+          :row-key="summaryRowKey"
+          class="workbook-data-table oc-summary-table"
           border
           height="100%"
           empty-text="当前筛选条件下暂无汇总数据"
         >
-          <ElTableColumn type="index" :index="tableRowIndex" label="#" width="54" fixed align="center" />
+          <ElTableColumn prop="factoryLabel" label="Factory" min-width="210" fixed align="center" />
           <ElTableColumn prop="month" label="Month" width="130" fixed />
-          <ElTableColumn label="Factories" min-width="280" show-overflow-tooltip>
-            <template #default="scope">{{ formatSummaryFactories(scope.row) }}</template>
-          </ElTableColumn>
           <ElTableColumn label="Factory OC" min-width="140" align="right">
             <template #default="scope">{{ formatQuantityInK(scope.row.capacity_value) }}</template>
           </ElTableColumn>
@@ -280,16 +278,17 @@
             </template>
           </ElTableColumn>
         </ElTable>
+        <ElEmpty v-else description="请先选择需要汇总的工厂" />
       </div>
 
       <OcWorkbookTabs
         active="oc-available"
         :show-selection="false"
-        :total-text="activeView === 'detail' ? `共 ${filteredDetails.length} 行` : `共 ${filteredSummary.length} 行`"
+        :total-text="activeView === 'detail' ? `共 ${filteredDetails.length} 行` : `共 ${filteredSummaryRows.length} 行`"
       />
     </div>
 
-    <div class="workbook-pagination">
+    <div v-if="activeView === 'detail'" class="workbook-pagination">
       <ElPagination
         v-model:current-page="page"
         v-model:page-size="pageSize"
@@ -322,9 +321,15 @@ import OcWorkbookShell from '../../features/oc/components/OcWorkbookShell.vue'
 import OcWorkbookTabs from '../../features/oc/components/OcWorkbookTabs.vue'
 import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
 import { formatQuantityInK } from '../../features/oc/ocFormatters'
-import type { OcDetailRow, OcSortBy, OcSortOrder, OcSummaryRow } from '../../features/oc/ocTypes'
+import type { OcDetailRow, OcSortBy, OcSortOrder } from '../../features/oc/ocTypes'
 import '../database-all-styles/database-all-styles.scss'
 import './oc-available-workbook.scss'
+import {
+  buildOcSummaryDisplayRows,
+  filterOcSummaryDisplayRows,
+  getSummaryFactorySpan,
+  type OcSummaryDisplayRow,
+} from './ocSummaryTable'
 import { useSophiaOcAvailable } from './useSophiaOcAvailable'
 
 const releaseInput = ref<HTMLInputElement | null>(null)
@@ -346,6 +351,7 @@ const {
   packOptions,
   displayPacks,
   matrix,
+  appliedFactoryCodes,
   activeView,
   loading,
   filtersLoading,
@@ -365,7 +371,6 @@ const {
   changeSort,
   exportView,
   importRelease,
-  formatSummaryFactories,
   availableClass,
   warningLabel,
   rowKey,
@@ -401,33 +406,31 @@ const filteredDetails = computed(() => {
   })
 })
 
-const filteredSummary = computed(() => {
-  const term = matrixSearch.value.trim().toLocaleLowerCase()
-  if (!term) return matrix.value.summary
-  return matrix.value.summary.filter((row) => (
-    `${row.month} ${formatSummaryFactories(row)}`.toLocaleLowerCase().includes(term)
-  ))
-})
+const hasSummaryFactorySelection = computed(() => appliedFactoryCodes.value.length > 0)
+const summaryRows = computed(() => buildOcSummaryDisplayRows(
+  matrix.value.details,
+  matrix.value.summary,
+  appliedFactoryCodes.value,
+))
+const filteredSummaryRows = computed(() => filterOcSummaryDisplayRows(
+  summaryRows.value,
+  matrixSearch.value,
+))
 
 const pagedDetails = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return filteredDetails.value.slice(start, start + pageSize.value)
 })
 
-const pagedSummary = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return filteredSummary.value.slice(start, start + pageSize.value)
-})
-
 const activeTotal = computed(() => (
-  activeView.value === 'detail' ? filteredDetails.value.length : filteredSummary.value.length
+  activeView.value === 'detail' ? filteredDetails.value.length : filteredSummaryRows.value.length
 ))
 const canApplySelectedStatus = computed(
   () => canMutateStatus.value && selectedRows.value.length > 0 && selectedBulkPack.value.length > 0,
 )
 const selectedRangeLabel = computed(() => {
-  const count = activeView.value === 'detail' ? filteredDetails.value.length : filteredSummary.value.length
-  return count ? `A1:${activeView.value === 'detail' ? 'H' : 'G'}${count}` : 'A1'
+  const count = activeView.value === 'detail' ? filteredDetails.value.length : filteredSummaryRows.value.length
+  return count ? `A1:${activeView.value === 'detail' ? 'H' : 'F'}${count}` : 'A1'
 })
 
 const sortFieldMap: Record<string, OcSortBy> = {
@@ -455,6 +458,14 @@ function tableRowIndex(index: number): number {
 
 function handlePageSizeChange(): void {
   page.value = 1
+}
+
+function summarySpanMethod({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }): [number, number] {
+  return getSummaryFactorySpan(filteredSummaryRows.value, rowIndex, columnIndex)
+}
+
+function summaryRowKey(row: OcSummaryDisplayRow): string {
+  return `${row.groupKey}-${row.month}`
 }
 
 async function submitFilters(): Promise<void> {
@@ -501,6 +512,10 @@ async function handleReleaseFile(event: Event): Promise<void> {
 }
 
 async function copyCurrentView(): Promise<void> {
+  if (activeView.value === 'summary' && !hasSummaryFactorySelection.value) {
+    ElMessage.info('请先选择需要汇总的工厂。')
+    return
+  }
   const text = activeView.value === 'detail' ? detailClipboardText() : summaryClipboardText()
   try {
     await navigator.clipboard.writeText(text)
@@ -546,16 +561,16 @@ function detailClipboardText(): string {
 
 function summaryClipboardText(): string {
   const headers = [
+    'Factory',
     'Month',
-    'Factories',
     'Factory OC',
     'Existing Order Qtty',
     'Planned Total Order',
     'OC available',
   ]
-  const lines = filteredSummary.value.map((row: OcSummaryRow) => [
+  const lines = filteredSummaryRows.value.map((row) => [
+    row.factoryLabel,
     row.month,
-    formatSummaryFactories(row),
     formatQuantityInK(row.capacity_value),
     formatQuantityInK(row.existing_order_quantity),
     formatQuantityInK(row.planned_total_order),

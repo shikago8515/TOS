@@ -22,6 +22,13 @@ test('full and quick checks include the identity deployment boundary gate', asyn
   assert.match(runChecks, /scripts\/engineering\/identity-deployment-config\.test\.mjs/)
 })
 
+test('electron gate uses recursive discovery and rejects an empty test set', async () => {
+  const runChecks = await readFile(join(repoRoot, 'scripts', 'engineering', 'run-checks.mjs'), 'utf8')
+
+  assert.match(runChecks, /discoverElectronTests/)
+  assert.match(runChecks, /if \(electronTests\.length === 0\)/)
+})
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

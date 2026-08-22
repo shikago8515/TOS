@@ -375,6 +375,11 @@ if [ -f app-version.json ]; then
 fi
 
 rm -rf tms-backend/api tms-backend/data tms-backend/modules tms-backend/scripts tms-backend/templates tms-backend/utils
+rm -f \
+  tms-backend/app_version.py \
+  tms-backend/main.py \
+  tms-backend/backend_launcher.py \
+  tms-backend/requirements.txt
 cp -a "$SRC/tms-backend/api" tms-backend/
 cp -a "$SRC/tms-backend/data" tms-backend/
 cp -a "$SRC/tms-backend/modules" tms-backend/
@@ -400,6 +405,13 @@ cp -a "$SRC/deploy/run-observer.compose.yml" deploy/run-observer.compose.yml
 cp -a "$SRC/deploy/run-observer.env.example" deploy/run-observer.env.example
 
 rm -rf tms-frontend/src tms-frontend/dist
+rm -f \
+  tms-frontend/index.html \
+  tms-frontend/package.json \
+  tms-frontend/package-lock.json \
+  tms-frontend/tsconfig.json \
+  tms-frontend/tsconfig.node.json \
+  tms-frontend/vite.config.ts
 cp -a "$SRC/tms-frontend/src" tms-frontend/
 cp -a "$SRC/tms-frontend/dist" tms-frontend/
 cp -a "$SRC/tms-frontend/index.html" tms-frontend/
@@ -408,6 +420,7 @@ cp -a "$SRC/tms-frontend/package-lock.json" tms-frontend/
 cp -a "$SRC/tms-frontend/tsconfig.json" tms-frontend/
 cp -a "$SRC/tms-frontend/tsconfig.node.json" tms-frontend/
 cp -a "$SRC/tms-frontend/vite.config.ts" tms-frontend/
+rm -f app-version.json
 cp -a "$SRC/app-version.json" ./
 
 BUILD_ARGS=()
@@ -453,9 +466,27 @@ wait_for_command "public TOS portal" verify_public_tos_portal
 wait_for_command "public identity capabilities" verify_public_identity_capabilities
 wait_for_command "public Cloudreve ping" verify_public_cloudreve_ping
 
+load_release_update_write_token() {
+  if [ -n "${TOS_RELEASE_UPDATE_WRITE_TOKEN:-}" ]; then
+    return 0
+  fi
+
+  local container_token=""
+  if container_token="$(sudo docker exec tos-backend printenv TOS_RELEASE_UPDATE_WRITE_TOKEN 2>/dev/null)"; then
+    TOS_RELEASE_UPDATE_WRITE_TOKEN="$container_token"
+  fi
+}
+
+load_release_update_write_token
+
 sync_release_update_record() {
   if ! command -v python3 >/dev/null 2>&1; then
     echo "Warning: python3 not found; skipped release update record sync" >&2
+    return 0
+  fi
+
+  if [ -z "${TOS_RELEASE_UPDATE_WRITE_TOKEN:-}" ]; then
+    echo "Warning: release update write token is not configured; skipped release update record sync" >&2
     return 0
   fi
 
@@ -493,6 +524,11 @@ sync_release_update_record
 sync_release_announcement() {
   if ! command -v python3 >/dev/null 2>&1; then
     echo "Warning: python3 not found; skipped release announcement sync" >&2
+    return 0
+  fi
+
+  if [ -z "${TOS_RELEASE_UPDATE_WRITE_TOKEN:-}" ]; then
+    echo "Warning: release update write token is not configured; skipped release announcement sync" >&2
     return 0
   fi
 

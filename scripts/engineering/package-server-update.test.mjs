@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 
@@ -13,6 +14,48 @@ import {
 } from './package-server-update.mjs'
 
 const execFileAsync = promisify(execFile)
+
+function extractAgentPersistenceValidator(deployScript) {
+  const match = deployScript.match(
+    /# AGENT_PERSISTENCE_VALIDATOR_BEGIN\r?\n([\s\S]*?)\r?\n# AGENT_PERSISTENCE_VALIDATOR_END/,
+  )
+  assert(match, 'Agent persistence validator was not found')
+  return match[1]
+}
+
+function runAgentPersistenceValidator(
+  source,
+  composeConfig,
+  agentPersistenceDataDir = '/srv/tos/backend-data',
+) {
+  return spawnSync('python', ['-c', source], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      AGENT_PERSISTENCE_DATA_DIR: agentPersistenceDataDir,
+      COMPOSE_CONFIG_JSON: JSON.stringify(composeConfig),
+    },
+  })
+}
+
+function isCommandAvailable(command, runCommand = spawnSync) {
+  const probe = runCommand(
+    command,
+    ['-NoProfile', '-NonInteractive', '-Command', '$null'],
+    { stdio: 'ignore' },
+  )
+  return probe.error?.code !== 'ENOENT'
+}
+
+function resolvePowerShellCommand({
+  platform = process.platform,
+  commandAvailable = isCommandAvailable,
+} = {}) {
+  const candidates = platform === 'win32'
+    ? ['pwsh.exe', 'powershell.exe']
+    : ['pwsh']
+  return candidates.find((command) => commandAvailable(command)) ?? null
+}
 
 const gitInfo = {
   remote: 'http://172.16.48.208:3001/luenthai-ai/TOS.git',
@@ -47,20 +90,31 @@ test('server apply script posts release update records after deploy verification
   assert.match(deployScript, /TOS_VERIFY_DELAY:-2/)
   assert.match(deployScript, /wait_for_command "backend API" curl -fsS http:\/\/127\.0\.0\.1:18000\//)
   assert.match(deployScript, /wait_for_command "frontend static site" curl -fsSI http:\/\/127\.0\.0\.1:18080\//)
+  assert.match(deployScript, /load_release_update_write_token\(\) \{/)
+  assert.match(
+    deployScript,
+    /sudo docker exec tos-backend printenv TOS_RELEASE_UPDATE_WRITE_TOKEN/,
+  )
+  assert.match(deployScript, /release update write token is not configured/)
   assert.doesNotMatch(deployScript, /^curl -fsS http:\/\/127\.0\.0\.1:18000\/$/m)
   assert.doesNotMatch(deployScript, /^curl -fsSI http:\/\/127\.0\.0\.1:18080\/$/m)
 
   const backendWaitIndex = deployScript.indexOf(backendWait)
   const frontendWaitIndex = deployScript.indexOf(frontendWait)
+  const loadTokenCallIndex = deployScript.search(/\r?\nload_release_update_write_token\r?\n/)
   const syncCallIndex = deployScript.search(/\r?\nsync_release_update_record\r?\n/)
   const announcementSyncCallIndex = deployScript.search(/\r?\nsync_release_announcement\r?\n/)
 
   assert(backendWaitIndex > -1)
   assert(frontendWaitIndex > -1)
+  assert(loadTokenCallIndex > -1)
   assert(syncCallIndex > -1)
   assert(announcementSyncCallIndex > -1)
   assert(backendWaitIndex < syncCallIndex)
   assert(frontendWaitIndex < syncCallIndex)
+  assert(backendWaitIndex < loadTokenCallIndex)
+  assert(frontendWaitIndex < loadTokenCallIndex)
+  assert(loadTokenCallIndex < syncCallIndex)
   assert(backendWaitIndex < announcementSyncCallIndex)
   assert(frontendWaitIndex < announcementSyncCallIndex)
 })
@@ -71,6 +125,46 @@ test('server apply script replaces backend data files from the package', async (
   assert.match(deployScript, /rm -rf .*tms-backend\/data/)
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/data" tms-backend\//)
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/scripts" tms-backend\//)
+})
+
+test('server apply script removes deploy-owned top-level files after backup and before copy', async () => {
+  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+  const backendBackup = 'cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"'
+  const frontendBackup = 'cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"'
+  const versionBackup = 'cp -a app-version.json "backups/app-version.$DEPLOY_ID.json"'
+  const backendRemove = [
+    'rm -f \\',
+    '  tms-backend/app_version.py \\',
+    '  tms-backend/main.py \\',
+    '  tms-backend/backend_launcher.py \\',
+    '  tms-backend/requirements.txt',
+  ].join('\n')
+  const frontendRemove = [
+    'rm -f \\',
+    '  tms-frontend/index.html \\',
+    '  tms-frontend/package.json \\',
+    '  tms-frontend/package-lock.json \\',
+    '  tms-frontend/tsconfig.json \\',
+    '  tms-frontend/tsconfig.node.json \\',
+    '  tms-frontend/vite.config.ts',
+  ].join('\n')
+  const versionRemove = 'rm -f app-version.json'
+
+  const backendRemoveIndex = deployScript.indexOf(backendRemove)
+  const frontendRemoveIndex = deployScript.indexOf(frontendRemove)
+  const versionRemoveIndex = deployScript.indexOf(versionRemove)
+
+  assert(backendRemoveIndex > deployScript.indexOf(backendBackup))
+  assert(frontendRemoveIndex > deployScript.indexOf(frontendBackup))
+  assert(versionRemoveIndex > deployScript.indexOf(versionBackup))
+  assert(backendRemoveIndex < deployScript.indexOf('cp -a "$SRC/tms-backend/app_version.py" tms-backend/'))
+  assert(frontendRemoveIndex < deployScript.indexOf('cp -a "$SRC/tms-frontend/index.html" tms-frontend/'))
+  assert(versionRemoveIndex < deployScript.indexOf('cp -a "$SRC/app-version.json" ./'))
+
+  assert.doesNotMatch(
+    deployScript,
+    /rm[^\n]*(Dockerfile|nginx\.conf|docker-compose\.tos\.yml|authelia|\.private|\.env|secrets)/,
+  )
 })
 
 test('server apply script uses Docker cache by default with an opt-in no-cache rebuild', async () => {
@@ -269,8 +363,83 @@ test('Gitea main deployment script packages and applies the standard server upda
   assert.match(deployScript, /wait_for_command "frontend static site" curl -fsSI http:\/\/127\.0\.0\.1:18080\//)
 })
 
+test('Beijing deployment rejects missing Agent data directory and mount, and accepts valid compose config', async () => {
+  const deployScript = await readFile(
+    new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
+    'utf8',
+  )
+  const validator = extractAgentPersistenceValidator(deployScript)
+  const missingDataDirectory = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: {},
+        volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(missingDataDirectory.status, 0)
+  assert.match(missingDataDirectory.stderr, /Agent data persistence preflight failed/)
+
+  const missingMount = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [],
+      },
+    },
+  })
+  assert.notEqual(missingMount.status, 0)
+  assert.match(missingMount.stderr, /Agent data persistence preflight failed/)
+
+  const namedVolume = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [{ type: 'volume', source: 'agent-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(namedVolume.status, 0)
+  assert.match(namedVolume.stderr, /Agent data persistence preflight failed/)
+
+  const wrongSource = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [{ type: 'bind', source: '/srv/tos/other-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(wrongSource.status, 0)
+  assert.match(wrongSource.stderr, /Agent data persistence preflight failed/)
+
+  const equivalentNormalizedPath = runAgentPersistenceValidator(
+    validator,
+    {
+      services: {
+        'tos-backend': {
+          environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+          volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+        },
+      },
+    },
+    '/srv/tos/runtime/../backend-data/',
+  )
+  assert.equal(equivalentNormalizedPath.status, 0, equivalentNormalizedPath.stderr)
+
+  const valid = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.equal(valid.status, 0, valid.stderr)
+})
+
 test('local Beijing deployment script packages, uploads, and applies the standard server update archive', async () => {
-  const deployScript = await readFile(new URL('../server/deploy-beijing-from-local.ps1', import.meta.url), 'utf8')
+  const deployScript = await readFile(new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url), 'utf8')
   const deployWrapper = await readFile(new URL('../server/run-deploy-beijing-from-local.mjs', import.meta.url), 'utf8')
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
 
@@ -279,9 +448,19 @@ test('local Beijing deployment script packages, uploads, and applies the standar
     'node scripts/server/run-deploy-beijing-from-local.mjs',
   )
   assert.match(deployWrapper, /spawn\(/)
-  assert.match(deployWrapper, /deploy-beijing-from-local\.ps1/)
+  assert.match(deployWrapper, /spawnSync\('where\.exe', \['pwsh\.exe'\]/)
+  assert.match(deployWrapper, /pwshLookup\.status === 0 \? 'pwsh\.exe' : 'powershell\.exe'/)
+  assert.match(deployWrapper, /deploy-beijing-from-local\.ps1\.txt/)
+  assert.match(deployWrapper, /readFileSync\(deployScriptPath, 'utf8'\)/)
+  assert.match(deployWrapper, /function parseDeployArguments\(args\)/)
+  assert.match(deployWrapper, /Unknown deployment argument/)
+  assert.match(deployWrapper, /\$deployParameters\[\$property\.Name\] = \$property\.Value/)
+  assert.match(deployWrapper, /'-NoProfile'/)
+  assert.match(deployWrapper, /\[Console\]::In\.ReadToEnd\(\)/)
+  assert.match(deployWrapper, /TOS_DEPLOY_REPO_ROOT/)
   assert.match(deployWrapper, /stdio: \['pipe', 'inherit', 'inherit'\]/)
-  assert.match(deployWrapper, /child\.stdin\.on\('error'/)
+  assert.match(deployWrapper, /child\.stdin\.end\(deployScriptSource\)/)
+  assert.match(deployScript, /\$env:TOS_DEPLOY_REPO_ROOT/)
   assert.match(deployScript, /"fetch", "gitea", "main", "--prune"/)
   assert.match(deployScript, /"merge", "--ff-only", "gitea\/main"/)
   assert.match(deployScript, /"run", "test:server-package"/)
@@ -305,7 +484,6 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /http:\/\/127\.0\.0\.1\/tos\/desktop-api\/health/)
   assert.match(deployScript, /http:\/\/127\.0\.0\.1\/tos\//)
   assert.match(deployScript, /\$normalizedInputText = \$InputText -replace "`r`n\?", "`n"/)
-  assert.match(deployScript, /New-TemporaryFile/)
   assert.match(deployScript, /function Invoke-RemoteBashScript/)
   assert.match(deployScript, /\$scriptFilePath = \[System\.IO\.Path\]::GetFullPath\(\$scriptFile\.FullName\)/)
   assert.match(deployScript, /\$tempRoot = \[System\.IO\.Path\]::GetFullPath\(\[System\.IO\.Path\]::GetTempPath\(\)\)/)
@@ -324,6 +502,102 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.doesNotMatch(deployScript, /\$InputText \| & \$File @Arguments/)
   assert.doesNotMatch(deployScript, /deploy-to-beijing\.sh/)
   assert.doesNotMatch(deployScript, /git pull/)
+})
+
+test('PowerShell runtime resolution returns null when pwsh is unavailable on Linux', () => {
+  const powershell = resolvePowerShellCommand({
+    platform: 'linux',
+    commandAvailable: () => false,
+  })
+
+  assert.equal(powershell, null)
+})
+
+test('PowerShell availability only rejects a missing executable', () => {
+  assert.equal(isCommandAvailable('pwsh', () => ({
+    error: { code: 'ENOENT' },
+  })), false)
+  assert.equal(isCommandAvailable('pwsh', () => ({
+    status: 1,
+  })), true)
+})
+
+test('PowerShell runtime resolution prefers pwsh and falls back on Windows', () => {
+  assert.equal(resolvePowerShellCommand({
+    platform: 'win32',
+    commandAvailable: (command) => command === 'pwsh.exe',
+  }), 'pwsh.exe')
+  assert.equal(resolvePowerShellCommand({
+    platform: 'win32',
+    commandAvailable: (command) => command === 'powershell.exe',
+  }), 'powershell.exe')
+})
+
+test('Beijing deployment temp files work through the Node to PowerShell boundary', async (testContext) => {
+  const powershell = resolvePowerShellCommand()
+  if (!powershell) {
+    testContext.skip('PowerShell runtime is not available on this platform.')
+    return
+  }
+
+  const deployScriptPath = fileURLToPath(
+    new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
+  )
+  const runtimeCheck = String.raw`
+$tokens = $null
+$parseErrors = $null
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile(
+  $env:TOS_DEPLOY_SCRIPT_PATH,
+  [ref]$tokens,
+  [ref]$parseErrors
+)
+if ($parseErrors.Count -gt 0) {
+  throw "Deployment script could not be parsed."
+}
+
+$functionAst = $scriptAst.Find({
+  param($node)
+  $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq "New-Utf8NoBomTemporaryFile"
+}, $true)
+if ($null -eq $functionAst) {
+  throw "Temporary file helper was not found."
+}
+
+Invoke-Expression $functionAst.Extent.Text
+$inputText = [string]::Concat("line1", [char]13, [char]10, "line2")
+$expectedText = [string]::Concat("line1", [char]10, "line2")
+$temporaryFile = New-Utf8NoBomTemporaryFile -InputText $inputText
+try {
+  $content = [System.IO.File]::ReadAllText($temporaryFile.FullName)
+  if ($content -ne $expectedText) {
+    throw "Temporary file content was not normalized."
+  }
+
+  $bytes = [System.IO.File]::ReadAllBytes($temporaryFile.FullName)
+  if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+    throw "Temporary file contains a UTF-8 BOM."
+  }
+
+  Write-Output "TEMP_FILE_OK"
+} finally {
+  Remove-Item -LiteralPath $temporaryFile.FullName -Force
+}
+`
+
+  const { stdout, stderr } = await execFileAsync(
+    powershell,
+    ['-NoProfile', '-Command', runtimeCheck],
+    {
+      env: {
+        ...process.env,
+        TOS_DEPLOY_SCRIPT_PATH: deployScriptPath,
+      },
+    },
+  )
+
+  assert.match(stdout, /TEMP_FILE_OK/)
+  assert.equal(stderr.trim(), '')
 })
 
 test('server package frontend build uses the real npm CLI instead of local npm shims', async () => {

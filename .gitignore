@@ -80,6 +80,7 @@ outputs/
 tmp/
 backups/
 .codex-tmp/
+.codex-hot-update/
 .tmp-btp-media/
 .remote-audit/
 .local-helper-test/

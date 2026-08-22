@@ -65,7 +65,7 @@ npm run preview
 
 - 基础、主数据与 Excel/PDF 处理：`/`、`/database/factories`、`/database/all-styles`、`/database/delay-report`、`/database/factory-oc`、`/jessca`、`/jessca/tc-inv-template`、`/jessca/packing-goods-description-check`、`/sophia-tina`、`/sophia/oc-available`、`/jane`、`/jane/finished-goods-merge`、`/jane-bom-summary`、`/jane-bom-compare`、`/jane-outbound-compare`、`/eric`、`/jason/pdf-reorder`、`/jason/result-set-excel`、`/draft-packing-compare`、`/tms-finance-internal-reconciliation`、`/tms-finance-work-sales`、`/iplex/dual-table-compare`、`/excel-template-mapper-test`。
 - Jessica 浏览器自动化：`/web-automation/scenarios/shipping-automation`、`/web-automation/scenarios/xinlongtai-shipping-automation`、`/web-automation/scenarios/tc-inv-automation`、`/web-automation/scenarios/xo-tc-inv-automation`、`/web-automation/scenarios/po-auto-download`、`/web-automation/scenarios/packing-list-auto-download`、`/web-automation/scenarios/inspection-report-auto-download`、`/web-automation/scenarios/packing-list-dispatch-automation`、`/web-automation/scenarios/dispatch-automation`。
-- 其他浏览器自动化和工具：`/web-automation`、`/jane-sap`、`/jane-infornexus`、`/eric-infornexus`、`/adidas-materials`、`/automation-templates`、`/settings`。
+- 其他浏览器自动化和工具：`/agent`、`/web-automation`、`/jane-sap`、`/jane-infornexus`、`/eric-infornexus`、`/adidas-materials`、`/automation-templates`、`/settings`。
 
 系统和辅助路由由 `src/app/router.ts` 维护，不一定出现在侧边栏模块清单中：
 
@@ -79,7 +79,7 @@ npm run preview
 
 OC 主数据页面位于 `src/pages/database-all-styles/` 和 `src/pages/database-factory-oc/`，计算页面位于 `src/pages/sophia-oc-available/`；三者通过 `src/features/oc/` 共享类型、API client、数量格式化和工作台样式。All Styles 使用 Excel 式可编辑工作台，支持批量保存、撤销/重做、复制粘贴、多选筛选及 Factory Code 自动回填 Factory；FC Month 与 FC Qty (pcs) 均可留空。Factory OC 和 Release Order Quantity 的输入及数据库值均以件为单位；OC Available 页面转换为千件（`K pcs`）并最多显示三位小数。
 
-Delay Report 位于 `src/pages/database-delay-report/`，使用独立的 `/api/delay-reports/*` 持久化台账。页面沿用 All Styles 的 Excel 式工作台，固定展示 `Delay 汇总表` 的 24 个目标字段；导入向导支持选择 Sheet、表头行、来源列映射、预览校验、追加/更新/跳过重复数据和保存映射方案。
+Delay Report 位于 `src/pages/database-delay-report/`，使用独立的 `/api/delay-reports/*` 持久化台账。页面沿用 All Styles 的 Excel 式工作台，复用工作簿工具栏、表格、筛选和分页交互，固定展示 `Delay 汇总表` 的 24 个目标字段。导入抽屉复用 `src/shared/ui/FileUploadBox.vue`，点击选择和拖放使用同一文件校验；五步导入继续支持选择 Sheet、表头行、来源列映射、预览校验、追加/更新/跳过重复数据和保存映射方案。
 
 Eric Infornexus 的 canonical 侧边栏入口是 `/#/eric-infornexus`，复用 `src/pages/infornexus-auto-add/`；Jane released Bulk 的 canonical 侧边栏入口是 `/#/jane-infornexus`，复用 `src/pages/shipping-automation-2/`。`/#/web-automation/scenarios/infornexus-auto-add` 和 `/#/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护，不作为新功能扩展入口。
 
@@ -87,20 +87,18 @@ Jessica 自动化页面按业务拥有独立源码目录：`src/pages/po-auto-do
 
 浏览器开发模式默认使用 Hybrid：共享数据接口连接服务器后端，本机执行与处理接口连接本机 FastAPI `http://127.0.0.1:8000`。只有显式运行 `npm run dev:local` 时才是全本机后端联调；只有 `npm run dev:server` 或部署在 `/tos` 路径下时才是全量服务器后端。
 
-## Jessca Agent 本地试点
+## TOS Agent 服务器工作台
 
-本地验证入口为 `/#/jessca/agent`，只通过页面级 `jesscaAgentApi.ts` 调用本机
-`/api/agent/jessca/*`。页面不会保存确认令牌；用户必须先检查固定动作
-`jessca_invoice_check` 与已选文件，再确认执行。刷新后只能重新生成计划，不能恢复令牌。
+TOS Agent 的 canonical 入口是 `/#/agent`，页面、组件、模型、API client 和 SSE client 位于 `src/pages/tos-agent/`。旧 `/#/jessca/agent` 只兼容重定向到当前入口，不再维护独立的 Jessca Agent 页面或侧边栏模块。
 
-后端未启用、模型不可用或计划失败时，页面提供 `/#/jessca` 回退；原 Invoice 核对页面仍是
-正式支持路径。请只使用 `tms-backend/tests/fixtures/jessca_agent/README.md` 约定的合成样本
-进行本地 PoC 验证，不上传真实业务文件。
+页面统一通过服务器 `/api/agent/*` 提供持续会话、历史对话切换、会话区拖放 Excel/PDF、SSE 状态更新、冻结计划确认、任务取消和结果下载。本地 Vite、Electron 和服务器网页使用同一个服务器 backend target；对话、附件、会话历史和结果文件都会发送并保存到服务器。Agent 回答先转换为安全、简洁的业务展示，不直接渲染原始 Markdown、转义字符、内部工具名或后端异常。附件支持 `.xls`、`.xlsx`、`.xlsm` 和 `.pdf`，前端保持最多 20 个文件的交互门禁，后端继续执行文件大小、文件名和路径安全校验。
 
-前端专项检查：
+当前只有 Jessca 发票核对接入副作用执行能力。只读文件识别可以在分析阶段运行，实际执行必须先展示冻结计划，再通过后端一次性 confirmation challenge 由用户确认；前端不持久化 confirmation token，也不得绕过后端状态机直接调用业务处理模块。服务器 Agent 不可用或用户需要确定性人工流程时，继续使用 `/#/jessca`。
+
+浏览器验证应使用私有或合成材料；真实模型地址、账号、凭据、业务附件路径和评估报告不得写入仓库。前端专项检查：
 
 ```powershell
-npx vitest run src/pages/jessca-agent/jesscaAgentPageSource.test.ts src/pages/jessca-agent/jesscaAgentApi.test.ts src/pages/jessca-agent/jesscaAgentModel.test.ts src/domain/moduleCatalog.test.ts src/app/router.test.ts
+npm run test -- src/pages/tos-agent src/shared/api/backendClient.test.ts src/domain/moduleCatalog.test.ts src/app/router.test.ts
 ```
 
 ## 迁移规则

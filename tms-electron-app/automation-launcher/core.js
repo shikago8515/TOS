@@ -6,17 +6,18 @@ const os = require('os')
 const path = require('path')
 const { execFile, spawn } = require('child_process')
 
-const DEFAULT_AUTOMATION_MODULE_MANIFEST_URL = 'https://ai.tomwell.net:56130/api/system/config/automation-modules'
+const DEFAULT_AUTOMATION_MODULE_MANIFEST_URL = 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules'
 const TRUSTED_AUTOMATION_MODULE_MANIFEST_ORIGINS = new Set([
   'https://ai.tomwell.net:56130',
   'http://218.240.184.58',
   'http://172.16.48.208',
   'http://172.16.8.13',
 ])
-const AUTOMATION_MODULE_MANIFEST_PATH = '/api/system/config/automation-modules'
+const AUTOMATION_MODULE_MANIFEST_PATH = '/tos/desktop-api/api/system/config/automation-modules'
+const LEGACY_AUTOMATION_MODULE_MANIFEST_PATH = '/api/system/config/automation-modules'
 const TRUSTED_AUTOMATION_MODULE_MANIFEST_PATHS = new Set([
   AUTOMATION_MODULE_MANIFEST_PATH,
-  `/tos/desktop-api${AUTOMATION_MODULE_MANIFEST_PATH}`,
+  LEGACY_AUTOMATION_MODULE_MANIFEST_PATH,
 ])
 const AUTOMATION_MODULE_CACHE_DIR = 'automation-module-cache'
 const launchPromisesByProcessMap = new WeakMap()

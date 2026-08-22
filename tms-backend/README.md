@@ -23,6 +23,8 @@ python -m compileall .
 
 上述 unittest 入口会加载 `tests/__init__.py` 并设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`，普通本地测试不需要本机 MinIO；真实历史归档请在服务器或受控集成环境中配置归档接口、MinIO 和 MySQL 后单独验证。
 
+普通本地、桌面和 unittest 环境默认不启用 Excel 上传备份，不会连接本机 MinIO/MySQL。服务器如需保存上传审计文件，必须在服务器私有环境中显式设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；备份失败不阻断当前 Excel 处理。
+
 日常工程检查优先从仓库根目录运行：
 
 ```powershell
@@ -34,15 +36,15 @@ npm run check:backend
 | Area | API router | Processing / storage module |
 | --- | --- | --- |
 | Jessca | `api/jessca_api.py` | `modules/jessca_module.py` |
-| TOS Agent local PoC | `api/tos_agent_api.py` (`/api/agent/*`) | `modules/tos_agent/` |
+| TOS Agent | `api/tos_agent_api.py` (`/api/agent/*`) | `modules/tos_agent/` |
 | Jessca TC INV Template | `api/jessca_api.py` | `modules/jessca_tc_inv_template_module.py` |
 | Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
 | OC Master Data | `api/oc_master_data_api.py` | `modules/oc_master_data_module.py`, `utils/oc_store.py` |
 | OC Available | `api/oc_available_api.py` | `modules/oc_available_module.py`, `utils/oc_store.py` |
 | Delay Report | `api/delay_report_api.py` | `modules/delay_report_module.py`, `utils/delay_report_store.py` |
-| Jane | `api/jane_api.py` | `modules/jane_module.py` |
-| Jane Finished Goods Merge | `api/jane_finished_goods_merge_api.py` | `modules/jane_finished_goods_merge_module.py` |
+| Jane | `api/jane_api.py` | `modules/jane_module.py`, `modules/jane_workbook_compare_module.py` |
+| Jane Finished Goods Merge | `api/jane_finished_goods_merge_api.py` | `modules/jane_finished_goods_merge_module.py`, `modules/jane_workbook_compare_module.py` |
 | Jane BOM Summary | `api/jane_bom_summary_api.py` | `modules/jane_bom_summary_module.py` |
 | Jane PRODUCTION Compare | `api/jane_bom_compare_api.py` | `modules/jane_bom_compare_module.py` |
 | Jane Outbound Compare | `api/jane_outbound_compare_api.py` | `modules/jane_outbound_compare_module.py` |
@@ -66,17 +68,36 @@ npm run check:backend
 | System Config / Downloads | `api/system_config_api.py` | `utils/settings.py`, `utils/minio_storage.py`, `utils/automation_module_manifest.py` |
 | Release Updates | `api/release_updates_api.py` | `utils/mysql_store.py` |
 
-## TOS Agent 本地 PoC
+## TOS Agent 运行与本地专项验证
 
-TOS Agent 仅用于本机试点并默认关闭。私有环境必须在本机设置
-`TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 和 `TOS_AGENT_ENABLED=true`；不得把真实模型地址、
-账号、凭据、场景清单或业务文件路径写入仓库。关闭或移除 `TOS_AGENT_ENABLED` 后，Agent API
-固定按功能关闭处理，不创建运行资源，也不回退到远程服务。
+日常 Vite、Electron 和服务器网页客户端统一使用已配置的服务器 Agent runtime。本模块自身继续默认关闭；服务器部署或本地专项验证都必须在对应私有环境启用。默认 Provider 仍为 Ollama；服务器必须显式选择 OpenAI-compatible Provider，当前模型 ID 为 `qwen3.5:9b`。
+
+| 环境变量 | 默认值 / 要求 | 说明 |
+| --- | --- | --- |
+| `TOS_AGENT_ENABLED` | `false` | 只有私有运行环境确认就绪后才设为 `true`。 |
+| `TOS_AGENT_PROVIDER` | `ollama` | 可选 `ollama` 或 `openai-compatible`；服务器显式使用后者。 |
+| `TOS_AGENT_BASE_URL` | Provider 私有基址 | Ollama 只接受服务根地址；OpenAI-compatible 可使用带路径前缀的基址。 |
+| `TOS_AGENT_MODEL` | `qwen3.5:9b` | 健康检查要求模型服务返回完全相同的模型 ID。 |
+| `TOS_AGENT_API_KEY` | 空 | OpenAI-compatible 服务需要认证时使用；不得提交或打印。 |
+
+真实模型地址、API Key、账号、文件内容、场景清单和业务文件路径不得写入仓库或日志。关闭或移除 `TOS_AGENT_ENABLED` 后，该后端实例的 Agent API 固定按功能关闭处理，不创建运行资源，也不回退到其他服务。
+
+模型聊天请求遇到瞬时 `ConnectError` 或 HTTP `502/503/504` 时会按 `0.25s`、`0.75s` 最多重试两次；超时、其他 HTTP 状态和模型协议错误不重试。持续故障仍使用固定脱敏错误结束当前 Run，不会重复执行业务工具。
 
 `GET /api/agent/threads?limit=50` 仅返回最近会话的 `threadId`、`title`、`updatedAt` 和
 `latestRunStatus`，不包含消息、附件、运行详情或确认凭据。
 
-从仓库根目录启动本地联调：
+当前 `/api/agent/*` 契约包括：
+
+- `POST /threads`、`GET /threads`、`GET /threads/{thread_id}`：创建、列出和恢复持续会话。
+- `POST /threads/{thread_id}/messages`：提交自然语言消息及 Excel/PDF 附件并创建分析 Run。
+- `GET /threads/{thread_id}/events`：通过 SSE 返回会话事件，支持 query cursor 和 `Last-Event-ID` 恢复。
+- `POST /runs/{run_id}/confirmation-challenge`、`POST /runs/{run_id}/confirm`：为冻结计划签发一次性 challenge 并确认执行。
+- `POST /runs/{run_id}/cancel`、`GET /artifacts/{artifact_id}/download`：取消当前 Run 和下载受控结果文件。
+
+工具注册表只允许 `classify_business_files`、`inspect_excel_structure`、`inspect_pdf_document_type`、`preview_jessca_requirements` 四个只读工具，以及必须经过确认的 `execute_jessca_invoice_check`。模型只能选择和填充工具参数，不能直接调用 Jessca adapter 或绕过后端状态机产生业务副作用。附件只接受 `.xls`、`.xlsx`、`.xlsm`、`.pdf`，最多 20 个、单文件最大 20 MiB、单次提交最大 100 MiB；文件检查观测不得返回原始正文、内部路径或 traceback。
+
+只有进行模型兼容性或 evaluator 专项验证时，才从仓库根目录启动本地 runtime：
 
 ```powershell
 $env:TOS_AGENT_ENABLED='true'
@@ -99,19 +120,19 @@ python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest
 ```powershell
 cd tms-backend
 python -W error -m unittest tests.test_tos_agent_evaluator -v
-python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
+python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_openai_compatible tests.test_tos_agent_model_gateway_factory tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
 python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py
 ```
 
-该 PoC 的本地回退方式是关闭 feature flag，并删除本地试验 worktree/branch；不需要服务器或
-发行包操作。原 `/#/jessca` 与既有 `/api/jessca/*` 不受影响。
+当前 validation 功能的回退方式是关闭 feature flag；不需要服务器或发行包操作。原 `/#/jessca`
+与既有 `/api/jessca/*` 不受影响。
 
 ## API Compatibility
 
 - Automation module hot updates use `/api/system/config/automation-modules` and `/api/system/config/automation-modules/{module_id}/download`; the manifest and zip packages are stored in MinIO under the downloads bucket.
 - Jessca TC INV 生成 TMS Invoice 使用 `/api/jessca/tc-inv-template/process`，结果仍通过 `/api/jessca/download/{filename}` 下载。
 - Jessca Packing List Goods Description 检测使用 `/api/jessca/packing-goods-description-check/process` 和 `/api/jessca/packing-goods-description-check/download/{filename}`。
-- Jane 成品表合并使用 `/api/jane-finished-goods-merge/process` 和 `/api/jane-finished-goods-merge/download/{filename}`，处理历史 module id 为 `excel-jane-finished-goods-merge`。
+- Jane 成品表合并使用 `/api/jane-finished-goods-merge/process` 和 `/api/jane-finished-goods-merge/download/{filename}`，处理历史 module id 为 `excel-jane-finished-goods-merge`。成品表生成和合并的上传字段、API 响应及下载 URL 保持不变；两种流程只在最终工作簿中新增或覆盖 `PO_Text_Compare` 和 `Details_Compare`。
 - Jason 的 canonical API prefix 是 `/api/jason/pdf-reorder/*`。
 - 旧 `/api/it-invoice-pdf-reorder/*` 和 legacy `/api/preview-invoice`、`/api/preview-po`、`/api/extract-numbers`、`/api/process` 继续保留兼容。
 - Jason Result Set Excel 的 API prefix 是 `/api/jason/result-set-excel/*`。
@@ -130,6 +151,15 @@ python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
 - OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖工厂主数据、All Styles 和 Factory OC 的 CRUD、两代事务型批量保存契约、工厂字典、多选筛选项、汇总、`.xlsx` 导入、模板及导出；All Styles 的 FC Month 与 FC Qty (pcs) 可同时为空。OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、Season/Pack 筛选、矩阵计算、Y/N 单格与批量覆盖、revision 和明细/汇总导出。
 - Delay Report API prefix 是 `/api/delay-reports/*`，覆盖长期台账查询、事务型批量保存、筛选项、导出、Excel 检查/预览/提交和映射方案管理；上传会话使用临时不透明 token，提交前必须先完成无错误预览。
+
+## Jane 成品表共享核对
+
+- `modules/jane_workbook_compare_module.py` 同时服务成品表生成与成品表合并。生成流程以用户上传文件的 `Result Set` 为来源，合并流程以原成品表和新下单部分表的全部款号明细为来源。
+- 明细按规范化后的 `PO Number + PO Line Item #` 唯一键逐行比较，不做数量汇总匹配；Sheet 名称作为 `Working Sheet` 字段参与核对，但不属于唯一键。
+- 每次处理先删除旧同名核对 Sheet，再覆盖生成唯一一份 `PO_Text_Compare` 和 `Details_Compare`。状态包括 `OK`、`DIFFERENT`、`MISSING_IN_SOURCE`、`MISSING_IN_OUTPUT`、`DUPLICATE_KEY`。
+- `Details_Compare` 按可见业务字段生成 `Source - <字段名>` / `Generated - <字段名>` 成对列。字段差异只标记对应值单元格，缺失或重复键只标记唯一键、状态和备注等关键诊断单元格，不整行着色。
+- 核对异常只进入结果工作簿和统计日志，不阻断主业务结果生成。`Summary`、`Sheet1`、`错误信息`、`PO_Text_Compare`、`Details_Compare` 都不参与款号明细提取，带旧核对 Sheet 的工作簿可以继续作为下一次合并输入。
+- 专项验证命令：`python -m unittest tests.test_jane_workbook_compare_module tests.test_jane_module tests.test_jane_finished_goods_merge_module tests.test_jane_finished_goods_merge_api -v`。
 
 ## Delay Report
 

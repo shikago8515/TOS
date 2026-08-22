@@ -283,7 +283,7 @@ automation-helper/payloads/<payload-sha256>/TOS-Automation-Helper-Payload.zip
 
 不要直接替换 Docker volume 下的 `part.*` 文件。MinIO 大对象由 metadata 和分片组成，必须通过 MinIO API、`mc cp` 或后端上传辅助流程写入。
 
-Excel 处理模块的原始上传文件会备份到 `tos-upload-backups` bucket，业务元数据统一写入 MySQL `tos_activity_files` 表。该 bucket 只作为审计追溯用途，不对前端暴露公开下载入口；服务器上应配置 180 天自动清理：
+需要保存 Excel 原始上传审计文件时设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`，并确认服务器 MinIO/MySQL 可用；未设置时后端不会尝试上传备份。启用后，原始上传文件备份到 `tos-upload-backups` bucket，业务元数据统一写入 MySQL `tos_activity_files` 表。该 bucket 只作为审计追溯用途，不对前端暴露公开下载入口；服务器上应配置 180 天自动清理：
 
 ```bash
 mc ilm rule add ALIAS/tos-upload-backups --expire-days 180
@@ -403,11 +403,65 @@ TOS_GITEA_REMOTE_URL=ssh://git@gitea-tos/luenthai-ai/TOS.git bash ~/TOS-source/s
 TOS_SOURCE_DIR=/home/obito_li/TOS-source TOS_DEPLOY_ROOT=/home/obito_li/TOS bash ~/TOS-source/scripts/server/deploy-gitea-main.sh
 ```
 
+## TOS Agent 私有模型配置
+
+TOS Agent 的服务器配置只保存在 `/home/obito_li/TOS/.env` 和服务器专用 `docker-compose.tos.yml`，两者都由部署流程保留，不进入 Git 或发布包。默认代码仍关闭 Agent 并使用 Ollama Provider；服务器确认模型控制平面可用后，私有 `.env` 应配置以下键：
+
+| 变量 | 服务器要求 |
+| --- | --- |
+| `TOS_AGENT_ENABLED` | 启用时为 `true`，紧急回退时改为 `false`。 |
+| `TOS_AGENT_PROVIDER` | 显式使用 `openai-compatible`。 |
+| `TOS_AGENT_BASE_URL` | 填写服务器可达的私有模型基址，不写入终端输出或部署记录。 |
+| `TOS_AGENT_MODEL` | 使用 `qwen3.5:9b`。 |
+| `TOS_AGENT_API_KEY` | 仅在模型服务要求认证时填写；不得输出、提交或复制到命令行参数。 |
+
+使用 `sudoedit /home/obito_li/TOS/.env` 在服务器内填写值，并限制权限：
+
+```bash
+sudo chmod 600 /home/obito_li/TOS/.env
+sudo stat -c '%a %n' /home/obito_li/TOS/.env
+```
+
+服务器专用 Compose 的 `tos-backend.environment` 只声明变量注入，不写真实值：
+
+```yaml
+services:
+  tos-backend:
+    environment:
+      TOS_AGENT_ENABLED: ${TOS_AGENT_ENABLED:-false}
+      TOS_AGENT_PROVIDER: ${TOS_AGENT_PROVIDER:-ollama}
+      TOS_AGENT_BASE_URL: ${TOS_AGENT_BASE_URL:-http://127.0.0.1:11434}
+      TOS_AGENT_MODEL: ${TOS_AGENT_MODEL:-qwen3.5:9b}
+      TOS_AGENT_API_KEY: ${TOS_AGENT_API_KEY:-}
+```
+
+更新私有环境后只重建后端容器，不重启前端、认证服务或模型控制平面：
+
+```bash
+cd /home/obito_li/TOS
+sudo docker compose -f docker-compose.tos.yml up -d --no-deps --force-recreate tos-backend
+sudo docker compose -f docker-compose.tos.yml ps tos-backend
+```
+
+先用不含业务数据的接口确认 Agent 已启用，再在页面新建无附件测试会话并发送不含公司信息的简单能力询问，确认不再出现模型服务 `503`：
+
+```bash
+curl -fsS "http://127.0.0.1:18000/api/agent/threads?limit=1" > /dev/null
+```
+
+不要使用会打印容器完整环境变量的排障命令。应用日志只允许出现脱敏错误 code、异常类型和 HTTP 状态，不得出现模型基址、API Key、用户输入或文件内容。上线前必须确认用户输入、附件分析结果、工具观察和对话上下文发送到模型服务的数据边界符合公司内部要求。
+
+需要立即回退时，只在私有 `.env` 中把 `TOS_AGENT_ENABLED` 改为 `false`，然后按上面的命令仅重建 `tos-backend`。回退不会停止共享模型服务，也不会删除已有 Agent 会话或附件；`/api/agent/*` 将固定返回功能未启用的 `503`。
+
 ## 北京测试服务器手动包部署
 
 北京测试服务器不能访问 LT 内网 Gitea，也不能从公司测试服务器稳定接收 SSH 推送。北京部署不使用一键 SSH 上传脚本，不在北京服务器 `~/TOS` 里执行 `git pull`，也不要把整仓源码覆盖到 `~/TOS`。
 
 固定流程是：本机 PowerShell 从最新 Gitea `main` 生成标准服务器包，通过本机 `scp` 上传到北京服务器 `~/TOS-source/release/server/`，再自动 SSH 到北京服务器执行包内 `deploy/apply-server-update.sh`。脚本只上传标准 `.tar.gz` 包，不把整仓源码覆盖到 `~/TOS`。
+
+北京服务器必须在私有 `/home/tosadmin/TOS/.env` 中配置 `TOS_RELEASE_UPDATE_WRITE_TOKEN`，并在服务器专用 `docker-compose.tos.yml` 的 `tos-backend.environment` 中使用 `${TOS_RELEASE_UPDATE_WRITE_TOKEN}` 注入同名变量。`.env` 权限保持 `600`，令牌只在服务器生成和保存，不写入仓库、命令参数或部署日志。包内 `apply-server-update.sh` 会在后端健康检查通过后从运行中的 `tos-backend` 容器读取该令牌到内存，用于同步版本记录和更新公告；未配置时跳过写入并输出非阻断警告。
+
+`tos-backend` 必须设置 `TMS_BACKEND_DATA_DIR=/app/backend-data`，并把宿主机 `./backend-data` bind mount 到 `/app/backend-data`。部署脚本在上传包和重建容器前检查这两个条件，部署后检查实际容器；缺少任一条件时部署失败。修改私有 Compose 前先做时间戳备份，配置与备份均不得进入 Git。
 
 本机一键打包、上传并部署：
 
@@ -418,6 +472,8 @@ $env:TOS_IDENTITY_PUBLIC_BASE_URL = "https://tos.example.internal/tos/identity-a
 $env:TOS_CLOUDREVE_PUBLIC_BASE_URL = "https://cloud.tos.example.internal/tos/cloudreve/"
 npm run server:deploy:beijing
 ```
+
+Windows 包装器会优先选择 PATH 中的 `pwsh.exe`，未安装 PowerShell 7 时自动回退到 `powershell.exe`。部署源码固定保存在 `scripts/server/deploy-beijing-from-local.ps1.txt`，由 Node 对命令参数做 allowlist 校验后通过 stdin 交给 `-NoProfile -NonInteractive` PowerShell 执行，避免本机端点防护延迟删除仓库中的可执行 `.ps1`；不要直接把该文件改回 `.ps1`。脚本内容仍保持 PowerShell 5.1 兼容。
 
 如需先预演本地检查和远端动作，不上传、不部署：
 
@@ -445,6 +501,8 @@ RemoteDeployDir=/home/tosadmin/TOS
 - 在北京服务器复制该包到 `/home/tosadmin/TOS/.deploy_uploads/`，解压到 `.deploy_uploads/work/<deployId>/`，再执行包内 `deploy/apply-server-update.sh`。
 - 把三个非敏感公开 URL 从当前 PowerShell 进程安全传给远端应用脚本；部署后执行 Docker
   Compose、本地后端/前端/Java readiness 与三个 HTTPS 公开入口门禁。
+- 部署后验证 Docker Compose、`http://127.0.0.1/tos/` 和 `http://127.0.0.1/tos/desktop-api/health`。
+- 确认部署日志没有 `failed to sync release update record` 或 `failed to sync release announcement`，并通过公开 GET 接口核对当前版本记录与公告；不得为排错打印 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 的值。
 
 本机手动生成包备用：
 

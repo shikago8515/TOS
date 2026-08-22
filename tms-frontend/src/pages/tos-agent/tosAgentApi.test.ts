@@ -51,7 +51,7 @@ describe('tosAgentApi', () => {
     vi.mocked(requestBackendJson).mockReset()
   })
 
-  it('uses the version-checked local JSON API for thread creation and encoded recovery', async () => {
+  it('uses the version-checked remote JSON API for thread creation and encoded recovery', async () => {
     vi.mocked(requestBackendJson).mockResolvedValue({})
 
     await createAgentThread('发票核对')
@@ -62,18 +62,18 @@ describe('tosAgentApi', () => {
         method: 'POST',
         path: '/api/agent/threads',
         body: { title: '发票核对' },
-        backendTarget: 'local',
+        backendTarget: 'remote',
         requireRuntimeVersion: true,
       },
       {
         path: '/api/agent/threads/thread%2Fid%20with%20space',
-        backendTarget: 'local',
+        backendTarget: 'remote',
         requireRuntimeVersion: true,
       },
     ])
   })
 
-  it('lists thread summaries through the version-checked local backend client', async () => {
+  it('lists thread summaries through the version-checked remote backend client', async () => {
     vi.mocked(requestBackendJson).mockResolvedValueOnce([{
       threadId: 'd'.repeat(32),
       title: '核对发票',
@@ -85,7 +85,7 @@ describe('tosAgentApi', () => {
 
     expect(requestBackendJson).toHaveBeenCalledWith({
       path: '/api/agent/threads?limit=25',
-      backendTarget: 'local',
+      backendTarget: 'remote',
       requireRuntimeVersion: true,
     })
     expect(result[0]?.title).toBe('核对发票')
@@ -100,7 +100,7 @@ describe('tosAgentApi', () => {
     },
   )
 
-  it('submits content and repeated files to the local runtime while retaining upload progress', async () => {
+  it('submits content and repeated files to the remote runtime while retaining upload progress', async () => {
     vi.mocked(postFormData).mockResolvedValue({ messageId: 'c', runId: 'a', status: 'analyzing' })
     const firstFile = new File(['invoice'], 'invoice.xlsx')
     const secondFile = new File(['reference'], 'reference.xlsx')
@@ -112,7 +112,7 @@ describe('tosAgentApi', () => {
     expect(request).toMatchObject({
       path: '/api/agent/threads/thread%2Fid/messages',
       onProgress,
-      backendTarget: 'local',
+      backendTarget: 'remote',
       requireRuntimeVersion: true,
     })
     expect(request?.formData.get('content')).toBe('请核对附件')
@@ -142,14 +142,14 @@ describe('tosAgentApi', () => {
       {
         method: 'POST',
         path: '/api/agent/runs/run%2Fid/confirmation-challenge',
-        backendTarget: 'local',
+        backendTarget: 'remote',
         requireRuntimeVersion: true,
       },
       {
         method: 'POST',
         path: `/api/agent/runs/${runId}/confirm`,
         body: { planVersion: 3, confirmationToken: 'one-time-token' },
-        backendTarget: 'local',
+        backendTarget: 'remote',
         requireRuntimeVersion: true,
       },
     ])
@@ -173,24 +173,26 @@ describe('tosAgentApi', () => {
     expect(requestBackendJson).not.toHaveBeenCalled()
   })
 
-  it('uses encoded local endpoints for cancellation and trusted artifact downloads', async () => {
+  it('uses encoded remote endpoints for cancellation and trusted artifact downloads', async () => {
     vi.mocked(requestBackendJson).mockResolvedValue({})
-    vi.mocked(buildBackendDownloadUrl).mockResolvedValue('http://127.0.0.1:8000/result.xlsx')
+    vi.mocked(buildBackendDownloadUrl).mockResolvedValue(
+      'http://218.240.184.58/tos/desktop-api/result.xlsx',
+    )
 
     await cancelAgentRun('run/id')
     await expect(buildAgentArtifactUrl('artifact/id')).resolves.toBe(
-      'http://127.0.0.1:8000/result.xlsx',
+      'http://218.240.184.58/tos/desktop-api/result.xlsx',
     )
 
     expect(requestBackendJson).toHaveBeenCalledWith({
       method: 'POST',
       path: '/api/agent/runs/run%2Fid/cancel',
-      backendTarget: 'local',
+      backendTarget: 'remote',
       requireRuntimeVersion: true,
     })
     expect(buildBackendDownloadUrl).toHaveBeenCalledWith(
       '/api/agent/artifacts/artifact%2Fid/download',
-      'local',
+      'remote',
     )
   })
 

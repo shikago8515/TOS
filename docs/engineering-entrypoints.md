@@ -6,16 +6,16 @@
 
 | 命令 | 覆盖范围 | 会运行 |
 | --- | --- | --- |
-| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、FastAPI `unittest`、Java identity tests、Electron script tests |
+| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、FastAPI `unittest`、Java identity tests、Electron 与自动化应用测试 |
 | `npm run check:frontend` | 前端完整检查 | `npm run lint`、`npm run typecheck`、`npm run test`、`npm run build` |
 | `npm run check:backend` | 后端完整检查 | `python -m unittest discover -s tests -t . -v`、`python -m compileall .` |
 | `npm run check:identity` | Java 身份服务检查 | `mvn -f tms-identity-service/pom.xml test` |
-| `npm run check:electron` | Electron 脚本测试 | 自动发现 `tms-electron-app/scripts/*.test.js` 并运行 `node --test` |
+| `npm run check:electron` | Electron 与自动化测试 | 递归发现 `tms-electron-app/scripts` 和 `tms-electron-app/automation-apps` 下受支持的 JS/MJS 测试并运行 `node --test` |
 | `npm run check:changed:dry-run` | 变更范围检查预览 | 基于 `gitea/main...HEAD`、staged、working tree 和 untracked 文件打印建议检查，不执行命令 |
 | `npm run check:changed` | 变更范围检查 | 执行 `check:changed:dry-run` 建议的最小检查集；能映射到专项门禁时不升级到 `npm run check:quick` |
 | `npm run check:backend-version` | 本地后端版本哨兵 | 检查本机 `127.0.0.1:8000` 返回版本是否与 `app-version.json` 一致 |
-| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、FastAPI 后端完整检查、Java 身份服务测试、Electron 脚本测试 |
-| `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、Playwright console 的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
+| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、FastAPI 后端完整检查、Java 身份服务测试、Electron 与自动化应用测试 |
+| `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、注册表内全部自动化应用的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
 | `npm run test:server-package` | 服务器包脚本测试 | `node --test scripts/engineering/package-server-update.test.mjs` |
 | `npm run eval:jessca-agent -- --base-url http://127.0.0.1:8000 --runs 20` | 历史 Jessca Agent 合成评估入口 | 仅保留旧 PoC 工程入口事实；当前通用 TOS Agent 验收使用下方 Python evaluator，不使用此命令 |
 | `npm run release:dry-run` | 自动发布预演 | 运行 `semantic-release --dry-run`，预览版本计算、CHANGELOG 和 release notes 生成 |
@@ -53,6 +53,8 @@
 - `npm run check:quick` 若超过 12-15 分钟或长时间无新输出，应先确认当前测试、进程栈和网络重试，不直接判断为死锁，也不移除安全、契约、发布、部署关键测试。
 - 项目后端检查入口通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。真实历史归档只在显式配置服务器归档接口或受控 MinIO/MySQL 集成环境时验证。
 
+`npm run check:electron` 递归执行 `tms-electron-app/scripts` 与 `tms-electron-app/automation-apps` 下的 `.test.js`、`.test.mjs`，并排除依赖、构建和运行数据目录。指定真实 Chrome 集成测试在系统未安装 Google Chrome 时会显示明确的 skip 原因；普通契约和单元测试不得因此跳过。
+
 ## 开发入口
 
 日常前端开发默认使用 Hybrid 模式：`npm run dev:frontend` 与 `npm run dev:frontend:hybrid` 等价，用于“服务器共享数据接口 + 本地执行接口”的混合场景，具体分流规则见 `docs/development-hybrid-backend.md`。纯本地后端联调必须显式使用 `npm run dev:frontend:local`，连接 `http://127.0.0.1:8000`；远程服务器联调必须显式使用 `npm run dev:frontend:server`，该模式才会读取 `tms-frontend/.env.server` 的公开 `VITE_BACKEND_URL`。这些模式都占用 `http://127.0.0.1:5174`，同一时间只能运行一种模式；切换模式前先停止旧 Vite 进程。
@@ -82,12 +84,18 @@
 - 发布、打包、更新清单和安装包校验仍按 `tms-electron-app/README.md` 与 `AGENTS.md` 的发布敏感规则单独执行。
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
 - 标准服务器包包含 `tms-identity-service` 源码和 `deploy/tos-identity/` 运维模板。应用脚本要求服务器私有 Compose 必须定义 `tos-identity`，并要求部署进程提供 portal、identity、独立 Cloudreve 的三个 HTTPS 公开 URL；本地 readiness 与三个公开探针全部通过后才报告成功。首次上线需先按 `deploy/tos-identity/README.md` 配置私有环境变量、Redis、SMTP、Nginx、DNS 和 HTTPS。
+- Windows 上的 `server:deploy:beijing` 包装器优先使用 PATH 中可用的 `pwsh.exe`，未安装 PowerShell 7 时回退到 `powershell.exe`。部署源码以非可执行 `.ps1.txt` 保存，由 Node 校验参数后通过 stdin 交给非交互 PowerShell，避免端点防护删除仓库源文件；脚本本身继续保持 PowerShell 5.1 兼容。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。
 
-## TOS Agent 本地联调与评估
+## TOS Agent 服务器客户端与本地专项评估
 
-真实模型配置只保存在本机私有环境中，必需变量名为 `TOS_AGENT_BASE_URL` 和
-`TOS_AGENT_MODEL`。启用并启动纯本地联调：
+日常 Vite、Electron 和服务器网页客户端统一使用服务器 `/api/agent/*`，不要求本机安装模型或设置 `TOS_AGENT_ENABLED`。以下环境变量和命令只用于开发者显式启动本地 Agent runtime 做模型兼容性与 evaluator 专项验证。
+
+本地专项验证的真实模型配置只保存在本机私有环境中。模型配置变量为
+`TOS_AGENT_PROVIDER`、`TOS_AGENT_BASE_URL` 和 `TOS_AGENT_MODEL`；默认 Provider 是
+`ollama`，验证带 API 前缀的 OpenAI-compatible 服务时必须显式设置
+`TOS_AGENT_PROVIDER=openai-compatible`。模型服务要求认证时再通过私有环境设置可选的
+`TOS_AGENT_API_KEY`，不得写入仓库、日志或命令示例。启用并启动纯本地 runtime：
 
 ```powershell
 $env:TOS_AGENT_ENABLED='true'
@@ -104,7 +112,7 @@ npm run dev:frontend:local
 cd tms-backend
 python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest.json> --runs 20 --output <ignored-local-report.json>
 python -W error -m unittest tests.test_tos_agent_evaluator -v
-python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
+python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_openai_compatible tests.test_tos_agent_model_gateway_factory tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
 python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py
 ```
 
@@ -126,7 +134,7 @@ PoC 的本地回退是关闭 feature flag，并删除本地试验 worktree/branc
 - 本地缓存落后服务器时运行 `npm run release:updates:pull`；先用 `npm run release:updates:dry-run` 检查合并结果。
 - 手动写入服务器前先运行 `npm run release:updates:push:dry-run` 检查当前 commit 将生成的记录；不要依赖 `npm run release:updates:push -- --dry-run` 这类参数透传。
 - commit/merge 自动记录通过 `.githooks` 调用 `scripts/release_update_sync.py`，默认从 `TOS_RELEASE_UPDATES_API_URL` 或 `tms-frontend/.env.server` 解析服务器 `/api/release-updates`，不得提交数据库账号或写入 token；该 hook 只作为辅助记录或预览，不作为正式版本发布事实来源。
-- `POST /api/release-updates` 可由服务器环境变量 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 保护；`GET /api/release-updates` 必须保持公开读取，避免版本页不可用。
+- `POST /api/release-updates` 与 `POST /api/release-announcements` 由服务器环境变量 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 保护；`GET /api/release-updates` 与公告读取接口必须保持公开读取，避免版本页不可用。服务器私有 `.env` 保存令牌，服务器专用 Compose 将同名变量注入 `tos-backend`；`apply-server-update.sh` 只从已启动容器读取令牌到内存并且不得输出令牌值。缺少令牌时写接口保持 fail closed，部署只记录非阻断警告。
 - `semantic-release` 只在 Gitea `main` push 后由 `.gitea/workflows/tos-check.yml` 运行；发布环境使用 Gitea Actions 内置 `GITEA_TOKEN`，并同步暴露为 `TOS_GITEA_TOKEN`。`main` 作为 `beta.3` prerelease 分支，`stable` 仅作为 semantic-release 要求的稳定 release branch；发布基线以当前最新 `v*` release tag、`app-version.json` 和 `releaseManifest.json` 为准，不在文档中固定历史 bootstrap tag。
 - 普通功能、修复和文档清理不要手工维护 `releaseNotes.json` 或运行 `version:bump`；当前版本说明和 release manifest 由 `semantic-release` 根据 Conventional Commits 写入，服务器包生成前会校验版本一致，并在 manifest 存在时优先用它生成部署记录。
 - 功能分支版本落后 Gitea `main` 时先同步主线；只有用户明确指定产品版本并提供可核验 release 元数据时才运行 `version:set`。执行后必须检查 Electron/helper/registry/automation app 等全部随包元数据的 diff。

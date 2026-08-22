@@ -1,3 +1,160 @@
+## [1.0.0-beta.3.166](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.165...v1.0.0-beta.3.166) (2026-08-21)
+
+### Reverts
+
+* Revert "fix: 打包时展开 pnpm 依赖链接" ([0a6a48b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0a6a48b69397163b6f5370c06702ad4246eae9ae))
+
+## [1.0.0-beta.3.165](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.164...v1.0.0-beta.3.165) (2026-08-21)
+
+### Bug Fixes
+
+* 打包时展开 pnpm 依赖链接 ([f2d1fbb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f2d1fbb0e5f89d194ffe3c504276f406568d96fd))
+
+## [1.0.0-beta.3.164](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.163...v1.0.0-beta.3.164) (2026-08-21)
+
+### Features
+
+* 新增本机浏览器自动化定时任务 ([5a6f01b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5a6f01b2b1f493a58f6766bc7ec5fb732426aaf9))
+
+### Bug Fixes
+
+* 补充定时任务本机请求边界 ([c348fbc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c348fbce284f68be86aa353ce25e48e285b781d5))
+
+## [1.0.0-beta.3.163](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.162...v1.0.0-beta.3.163) (2026-08-21)
+
+### Bug Fixes
+
+* 修复 TC INV 多明细汇总区错位 ([df8d27f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/df8d27f751b97399209d43b99207c95f4cdab410))
+* 补齐验货报告筛选文案翻译 ([7876430](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7876430a8172a1d20cbecfdc6f8bf2436b87b85d))
+
+## [1.0.0-beta.3.162](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.161...v1.0.0-beta.3.162) (2026-08-20)
+
+### Bug Fixes
+
+* 允许只读分析安全返回普通文本 ([35cc752](http://172.16.48.208:3001/luenthai-ai/TOS/commit/35cc752879998411e3a4ab521c5de3d8640cd670))
+* 持久化服务器 Agent 运行数据 ([0cc069f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0cc069f22361ed0f33b849f6acc2bb2a88f0265c))
+* 校验 Agent 数据持久化挂载 ([5118b02](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5118b02aa34031ee3fe7d316f555c2dd67adc5e0))
+* 规范化 Agent 数据持久化路径 ([9de73b8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9de73b8178276f6a224daf3baf60e74813f443e3))
+
+## [1.0.0-beta.3.161](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.160...v1.0.0-beta.3.161) (2026-08-20)
+
+### Bug Fixes
+
+* 修复 TOS Agent 附件只读分析调用 ([5392a58](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5392a58e1e6d4415e492638f315aee6681a73d98))
+
+## [1.0.0-beta.3.160](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.159...v1.0.0-beta.3.160) (2026-08-20)
+
+### Bug Fixes
+
+* 强制Agent返回受控模型动作 ([635f9ce](http://172.16.48.208:3001/luenthai-ai/TOS/commit/635f9ce0c9c384d8de691e36a33f671065fe5f08))
+
+## [1.0.0-beta.3.159](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.158...v1.0.0-beta.3.159) (2026-08-20)
+
+### Features
+
+* 按配置创建TOS Agent模型网关 ([edd364d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/edd364d7dcbf097b4e7b3ae21d7b73d7d2b95867))
+* 支持OpenAI兼容模型接口 ([2b15aeb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2b15aeba656d4551725f4c53e83610117c23ee3e))
+* 添加TOS Agent模型提供方配置 ([1afe22b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1afe22b9264e75ec9302309be19055fa2f5a7b1c))
+
+### Bug Fixes
+
+* 关联Agent多轮工具调用 ([1c2a7af](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1c2a7af18ff4bb39482d3b6db462a20d16659a85))
+* 加固Agent模型地址解码校验 ([ee93832](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee93832df4d457f1bba15111265b53d77d04d8a0))
+
+## [1.0.0-beta.3.158](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.157...v1.0.0-beta.3.158) (2026-08-20)
+
+### Bug Fixes
+
+* 兼容不同所有者的服务器部署文件 ([6034015](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6034015832a15324b67130761119a881bf347d93))
+
+## [1.0.0-beta.3.157](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.156...v1.0.0-beta.3.157) (2026-08-20)
+
+### Bug Fixes
+
+* 修复北京部署脚本兼容性 ([7a12842](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a12842470c221f36f7f13352599cfd62159eda2))
+* 修复发布记录同步令牌配置 ([0895bfd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0895bfdc72fd468ff3bd548ee7d28e7e1aa05449))
+* 稳定北京部署 PowerShell 入口 ([3cc4175](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3cc41758f514a21f7648ef4210346d0e77d2e472))
+* 避免端点防护删除部署脚本 ([dbcc82d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dbcc82dc2dde221aed0f03e59f82f1f34e1e3662))
+
+## [1.0.0-beta.3.156](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.155...v1.0.0-beta.3.156) (2026-08-20)
+
+### Bug Fixes
+
+* 修复首批质量门禁问题 ([ae39837](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ae39837272b12bf1e25c5bde4f8947f3dd65db8d))
+
+## [1.0.0-beta.3.155](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.154...v1.0.0-beta.3.155) (2026-08-19)
+
+### Features
+
+* 完善 OC 表格编辑与汇总 ([7603e54](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7603e54eb3a250dc22497675118afa16c2eb8e3c))
+
+## [1.0.0-beta.3.154](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.153...v1.0.0-beta.3.154) (2026-08-19)
+
+### Bug Fixes
+
+* 修复自动化模块热更新地址校验 ([a1400d6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a1400d6da382d979e3e116bb28edf4eeaa76d3b4))
+
+## [1.0.0-beta.3.153](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.152...v1.0.0-beta.3.153) (2026-08-19)
+
+### Bug Fixes
+
+* 兼容 iPlex 汇总表新字段标题 ([1808b1f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1808b1fe063dca69d576592d5446910695a97482))
+* 增强Agent模型请求瞬时故障重试 ([782f878](http://172.16.48.208:3001/luenthai-ai/TOS/commit/782f878d83bf9a53a5c2258649d3c230aa4fb7e9))
+
+## [1.0.0-beta.3.152](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.151...v1.0.0-beta.3.152) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** use Task Center page for decision reads ([baf5c5b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/baf5c5bf428626c210dbd1d1b7248ad09170c408))
+
+## [1.0.0-beta.3.151](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.150...v1.0.0-beta.3.151) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** split decision head and item requests ([59da314](http://172.16.48.208:3001/luenthai-ai/TOS/commit/59da3147304a4d1f28270d6260f3c5705c836492))
+
+## [1.0.0-beta.3.150](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.149...v1.0.0-beta.3.150) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** reserve OData budget for context retry ([7a28821](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a288218015b88abceb63815d0ad25060c75e554))
+
+## [1.0.0-beta.3.149](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.148...v1.0.0-beta.3.149) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** run fallback in authenticated app shell ([2f4575e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2f4575e1dc1d786b5593cc7d47682bacf3737199))
+
+## [1.0.0-beta.3.148](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.147...v1.0.0-beta.3.148) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** pass request origin into page fetch ([6627410](http://172.16.48.208:3001/luenthai-ai/TOS/commit/66274100bd74ca90ade4646255e71c5c3a3d738c))
+
+## [1.0.0-beta.3.147](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.146...v1.0.0-beta.3.147) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** fall back from stalled server requests ([415b6d9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/415b6d92e113f044468a32a30936510bbe3ba24e))
+
+## [1.0.0-beta.3.146](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.145...v1.0.0-beta.3.146) (2026-08-19)
+
+### Bug Fixes
+
+* 统一 TOS Agent 服务器后端 ([152ae8b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/152ae8bf2011e25582c51815ef07f218ff6f17e9))
+
+## [1.0.0-beta.3.145](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.144...v1.0.0-beta.3.145) (2026-08-19)
+
+### Bug Fixes
+
+* 兼容 iPlex 汇总表 PO Number 字段 ([46612bd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/46612bdbf5ea2dd26c36f4a9a721577ef34d3cfb))
+
+## [1.0.0-beta.3.144](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.143...v1.0.0-beta.3.144) (2026-08-18)
+
+### Features
+
+* 优化 TOS Agent 回答展示 ([b70c40a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b70c40a4dfba82668b419f21d794f511f441e2f7))
+
 ## [1.0.0-beta.3.143](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.142...v1.0.0-beta.3.143) (2026-08-18)
 
 ### Features

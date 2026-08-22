@@ -261,7 +261,6 @@ describe('AgentComposer', () => {
           files: [],
           disabled: false,
           submitting: submitting.value,
-          uploadProgress: null,
           onSubmit: (payload: { content: string; files: File[] }) => {
             submitted.push(payload)
             submitting.value = true
@@ -319,7 +318,6 @@ describe('AgentComposer', () => {
           files: [],
           disabled: false,
           submitting: false,
-          uploadProgress: null,
           'onUpdate:modelValue': (value: string) => { draft.value = value },
         })
       },
@@ -350,7 +348,6 @@ describe('AgentComposer', () => {
           files: files.value,
           disabled: false,
           submitting: false,
-          uploadProgress: null,
           'onUpdate:modelValue': (value: string) => { draft.value = value },
           'onUpdate:files': (value: File[]) => { files.value = value },
           onSubmit: (payload: { content: string; files: File[] }) => submitted.push(payload),
@@ -384,13 +381,12 @@ describe('AgentComposer', () => {
     expect(submitted[0]?.files[0]).toBe(invoice)
   })
 
-  it('enforces twenty files and disables every input while upload progress is visible', async () => {
+  it('enforces twenty files and disables every input while sending without showing upload progress', async () => {
     mount(AgentComposer, {
       modelValue: '核对附件',
       files: [],
       disabled: false,
       submitting: true,
-      uploadProgress: 35,
     })
     expect(document.querySelector<HTMLTextAreaElement>('[aria-label="任务目标"]')?.disabled).toBe(true)
     const fileInput = document.querySelector<HTMLInputElement>('#tos-agent-file-input')
@@ -399,7 +395,8 @@ describe('AgentComposer', () => {
     expect(dropzone?.getAttribute('aria-disabled')).toBe('true')
     expect(dropzone?.getAttribute('tabindex')).toBe('-1')
     expect(document.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')?.disabled).toBe(true)
-    expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('35')
+    expect(document.querySelector('[role="progressbar"]')).toBeNull()
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')?.textContent).toContain('发送中…')
 
     mountedApps.forEach((app) => app.unmount())
     mountedApps = []
@@ -409,7 +406,6 @@ describe('AgentComposer', () => {
       files: [],
       disabled: false,
       submitting: false,
-      uploadProgress: null,
     })
     dropFiles(
       document.querySelector('[data-testid="agent-dropzone"]') as Element,
@@ -475,6 +471,19 @@ describe('AgentConversationPane', () => {
     expect(document.body.textContent).not.toContain('raw tool output')
     expect(document.body.textContent).toContain('Agent 正在分析公开材料')
     expect(document.body.textContent).not.toContain('思维链')
+  })
+
+  it('将 Agent 回答安全整理为段落和列表', () => {
+    mount(AgentConversationPane, {
+      messages: [messageFixture('assistant', '结论：完成。\\n\\n**下一步**\n1. 下载结果\n2. 核对字段')],
+      attachments: [],
+      run: null,
+      threadId,
+    })
+
+    expect(document.querySelectorAll('.agent-message__content li')).toHaveLength(2)
+    expect(document.body.textContent).toContain('结论：完成。')
+    expect(document.body.textContent).not.toContain('**下一步**')
   })
 
   it('shows concise goal examples for an empty conversation', () => {
@@ -794,6 +803,41 @@ describe('AgentWorkspaceSidebar', () => {
 })
 
 describe('TosAgentPage lifecycle', () => {
+  it('uses server-aware copy after the Agent event stream is connected', async () => {
+    mount(TosAgentPage)
+    await waitUntil(
+      () => document.body.textContent?.includes('服务器事件已连接') === true,
+      'server Agent connected status was not shown',
+    )
+
+    expect(document.body.textContent).not.toContain('本地事件已连接')
+  })
+
+  it('uses server-aware copy while the initial Agent connection is pending', async () => {
+    const pendingThread = deferred<AgentThread>()
+    apiMocks.createAgentThread.mockImplementationOnce(() => pendingThread.promise)
+
+    mount(TosAgentPage)
+    await flushUi()
+
+    expect(document.body.textContent).toContain('正在连接 TOS Agent')
+    expect(document.body.textContent).not.toContain('正在连接本地 Agent')
+  })
+
+  it('shows a server Agent unavailable status when initialization fails', async () => {
+    apiMocks.createAgentThread.mockRejectedValueOnce(
+      new Error('TOS Agent 当前不可用，请稍后重试。'),
+    )
+
+    mount(TosAgentPage)
+    await waitUntil(
+      () => document.body.textContent?.includes('服务器 Agent 暂不可用') === true,
+      'server Agent unavailable status was not shown',
+    )
+
+    expect(document.body.textContent).not.toContain('本地 Agent 暂不可用')
+  })
+
   it('loads history independently and keeps private history failures out of the page error', async () => {
     apiMocks.createAgentThread.mockResolvedValueOnce(threadFixture(null))
     apiMocks.listAgentThreads.mockRejectedValueOnce(new Error('C:\\private\\agent.db Bearer secret'))
@@ -1225,7 +1269,7 @@ describe('TosAgentPage lifecycle', () => {
     expect((document.querySelector('[aria-label="任务目标"]') as HTMLTextAreaElement).value).toBe('新的本地草稿')
   })
 
-  it('keeps upload progress visible until acceptance, clears the draft, then refreshes', async () => {
+  it('keeps submission protected until acceptance, clears the draft, then refreshes', async () => {
     const accepted = deferred<{ messageId: string; runId: string; status: TaskRunStatus }>()
     apiMocks.createAgentThread.mockResolvedValueOnce(threadFixture(null))
     apiMocks.submitAgentMessage.mockImplementation(
@@ -1241,7 +1285,9 @@ describe('TosAgentPage lifecycle', () => {
     await flushUi()
     click(document.querySelector('[aria-label="发送消息"]') as Element)
     await flushUi()
-    expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('42')
+    expect(document.querySelector('[role="progressbar"]')).toBeNull()
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')?.textContent).toContain('发送中…')
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')?.disabled).toBe(true)
     expect(textarea.value).toBe('请核对附件')
 
     accepted.resolve({ messageId, runId, status: 'analyzing' })

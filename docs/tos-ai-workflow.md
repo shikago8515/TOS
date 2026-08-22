@@ -301,6 +301,8 @@ curl -s http://127.0.0.1:18000/
 curl -I http://127.0.0.1:18080/
 ```
 
+启用 TOS Agent 时，还必须验证 `tos-backend` 容器的 `TMS_BACKEND_DATA_DIR` 为 `/app/backend-data`，且实际 mount 包含 `/app/backend-data`；重启 `tos-backend` 后，新建会话前确认既有 Agent 会话仍存在。
+
 最后打开线上页面，按 `Ctrl + F5` 强制刷新，确认系统设置里的版本号等于发布版本。
 
 ## 8. 回滚

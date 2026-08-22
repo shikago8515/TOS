@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
 
-const modulePath = path.resolve(
-  "tms-electron-app/automation-apps/microsoft-login-n8n-demo/shared/po-decision-viewport-batch.mjs"
+const viewport = await import(
+  new URL(
+    "../automation-apps/microsoft-login-n8n-demo/shared/po-decision-viewport-batch.mjs",
+    import.meta.url,
+  )
 );
-const viewport = await import(pathToFileURL(modulePath).href);
 
 test("PO Decision viewport groups at most ten visible parent rows", () => {
   const entries = buildEntries(24);

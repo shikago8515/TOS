@@ -50,4 +50,15 @@ describe('IplexDualTableComparePage source', () => {
     expect(pageSource).toContain('核对异常列表')
     expect(pageSource).not.toContain('只显示差值不为 0 或未匹配的 RC 行。')
   })
+
+  it('describes canonical summary headers and legacy aliases', () => {
+    const pageSource = readPageSource()
+
+    expect(pageSource).toContain('PO Number（兼容 PO #）')
+    expect(pageSource).not.toContain('汇总表的 PO #、Adjustment_per_unit')
+    expect(pageSource).toContain('Shas Vas Price Per Unit（兼容 Adjustment_per_unit）')
+    expect(pageSource).not.toContain('、Adjustment_per_unit、')
+    expect(pageSource).toContain('Total Adjustments（兼容 Total Adjustment Amount）')
+    expect(pageSource).not.toContain('、Total Adjustment Amount，以及')
+  })
 })

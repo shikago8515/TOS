@@ -27,6 +27,16 @@ export interface EditableAllStyleRow {
   sourceCount: number
 }
 
+export type AllStyleSpreadsheetColumn =
+  | 'pack'
+  | 'season'
+  | 'workingNumber'
+  | 'factoryCode'
+  | 'factoryName'
+  | 'merch'
+  | 'fcMonth'
+  | 'fcQuantity'
+
 const clipboardHeaders = [
   'Pack',
   'Season',
@@ -112,6 +122,49 @@ export function createEmptyAllStyleRow(): EditableAllStyleRow {
     readonly: false,
     sourceCount: 1,
   }
+}
+
+export function isBlankAllStyleRow(row: EditableAllStyleRow): boolean {
+  return !row.pack.trim()
+    && !row.season.trim()
+    && !row.workingNumber.trim()
+    && !row.factoryCode.trim()
+    && !row.merch.trim()
+    && !row.fcMonth.trim()
+    && row.fcQuantity === null
+}
+
+export function clearAllStyleSpreadsheetCell(
+  row: EditableAllStyleRow,
+  column: AllStyleSpreadsheetColumn,
+): boolean {
+  if (row.readonly || column === 'factoryName') return false
+
+  if (column === 'factoryCode') {
+    if (!row.factoryCode && !row.factoryName) return false
+    row.factoryCode = ''
+    row.factoryName = ''
+  } else if (column === 'fcQuantity') {
+    if (row.fcQuantity === null) return false
+    row.fcQuantity = null
+  } else if (column === 'pack') {
+    if (!row.pack) return false
+    row.pack = ''
+  } else if (column === 'season') {
+    if (!row.season) return false
+    row.season = ''
+  } else if (column === 'workingNumber') {
+    if (!row.workingNumber) return false
+    row.workingNumber = ''
+  } else if (column === 'merch') {
+    if (!row.merch) return false
+    row.merch = ''
+  } else {
+    if (!row.fcMonth) return false
+    row.fcMonth = ''
+  }
+  row.dirty = true
+  return true
 }
 
 export function toBatchItem(row: EditableAllStyleRow): AllStyleBatchItem {

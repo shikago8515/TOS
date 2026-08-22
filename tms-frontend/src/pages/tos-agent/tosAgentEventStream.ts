@@ -1,6 +1,7 @@
 import { buildBackendEventStreamUrl } from '../../shared/api/backendClient'
 import type { AgentEvent } from './tosAgentModel'
 import { agentEventTypes, parseAgentEvent } from './tosAgentModel'
+import { tosAgentBackendTarget } from './tosAgentBackend'
 
 export interface AgentEventHandlers {
   readonly onEvent: (event: AgentEvent) => void
@@ -25,7 +26,7 @@ export async function openAgentEventStream(
   try {
     streamUrl = await buildBackendEventStreamUrl(
       `/api/agent/threads/${encodeURIComponent(threadId)}/events`,
-      'local',
+      tosAgentBackendTarget,
     )
   } catch {
     throw new Error(eventConnectionErrorMessage)

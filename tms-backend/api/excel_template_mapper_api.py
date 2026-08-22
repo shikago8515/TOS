@@ -52,6 +52,7 @@ from utils.excel_upload_backup import (
 from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
+    excel_upload_backup_enabled,
     resolve_download_path,
     sanitize_output_logs,
     sanitize_output_reference,
@@ -134,8 +135,7 @@ def _smart_upload_backup(
     file_path: Path,
     original_filename: str,
 ) -> str | None:
-    raw_enabled = os.environ.get("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", "true")
-    if raw_enabled.strip().lower() in {"0", "false", "no", "off", "disabled"}:
+    if not excel_upload_backup_enabled():
         return None
     try:
         excel_smart_archive_outbox.enqueue_source(

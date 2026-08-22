@@ -20,6 +20,8 @@ export interface EditableFactoryOcRow {
   isNew: boolean
 }
 
+export type FactoryOcSpreadsheetColumn = 'factoryCode' | 'factoryName' | 'month' | 'capacity'
+
 const clipboardHeaders = ['Factory Code', 'Factory', 'Month', 'OC (pcs)']
 let localRowSequence = 0
 
@@ -34,6 +36,33 @@ export function createEmptyFactoryOcRow(): EditableFactoryOcRow {
     dirty: true,
     isNew: true,
   }
+}
+
+export function isBlankFactoryOcRow(row: EditableFactoryOcRow): boolean {
+  return !row.factoryCode.trim()
+    && !row.factoryName.trim()
+    && !row.month.trim()
+    && row.capacity === null
+}
+
+export function clearFactoryOcSpreadsheetCell(
+  row: EditableFactoryOcRow,
+  column: FactoryOcSpreadsheetColumn,
+): boolean {
+  if (column === 'factoryName') return false
+  if (column === 'factoryCode') {
+    if (!row.factoryCode && !row.factoryName) return false
+    row.factoryCode = ''
+    row.factoryName = ''
+  } else if (column === 'capacity') {
+    if (row.capacity === null) return false
+    row.capacity = null
+  } else {
+    if (!row.month) return false
+    row.month = ''
+  }
+  row.dirty = true
+  return true
 }
 
 export function toEditableFactoryOcRow(record: FactoryCapacityRecord): EditableFactoryOcRow {

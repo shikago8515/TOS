@@ -1,37 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.143",
-  "tag": "v1.0.0-beta.3.143",
-  "gitSha": "cec2b9022fcf444e57686f7bacaca06dfc38442f",
-  "releaseDate": "2026-08-18",
+  "version": "1.0.0-beta.3.166",
+  "tag": "v1.0.0-beta.3.166",
+  "gitSha": "4bdabc7a6805838ae944249da24e3300da5b2be9",
+  "releaseDate": "2026-08-21",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.143",
-    "date": "2026-08-18",
-    "noticeId": "2026-08-18-v1.0.0-beta.3.143",
-    "showPopup": true,
-    "added": [
-      "添加 Delay Report 数据台账",
-      "添加Jane成品表核对功能"
+    "version": "1.0.0-beta.3.166",
+    "date": "2026-08-21",
+    "noticeId": "2026-08-21-v1.0.0-beta.3.166",
+    "showPopup": false,
+    "added": [],
+    "improved": [
+      "发布 1.0.0-beta.3.166"
     ],
-    "improved": [],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.143",
-    "version": "1.0.0-beta.3.143",
-    "releaseDate": "2026-08-18",
-    "showPopup": true,
-    "level": "feature",
+    "noticeId": "v1.0.0-beta.3.166",
+    "version": "1.0.0-beta.3.166",
+    "releaseDate": "2026-08-21",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "优化",
+        "icon": "activity",
         "items": [
-          "添加 Delay Report 数据台账",
-          "添加Jane成品表核对功能"
+          "发布 1.0.0-beta.3.166"
         ]
       }
     ]

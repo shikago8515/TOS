@@ -260,6 +260,236 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.166",
+    "version": "1.0.0-beta.3.166",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.166",
+    "description": "Release v1.0.0-beta.3.166. Channel: beta.3. Commit: 4bdabc7a6805838ae944249da24e3300da5b2be9. Release notes: 发布 1.0.0-beta.3.166."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.165",
+    "version": "1.0.0-beta.3.165",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.165",
+    "description": "Release v1.0.0-beta.3.165. Channel: beta.3. Commit: 7ae3fa78ab837402be9fbc98cbf6f6be688d0876. Release notes: 打包时展开 pnpm 依赖链接."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.164",
+    "version": "1.0.0-beta.3.164",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.164",
+    "description": "Release v1.0.0-beta.3.164. Channel: beta.3. Commit: c348fbce284f68be86aa353ce25e48e285b781d5. Release notes: 新增本机浏览器自动化定时任务；补充定时任务本机请求边界."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.163",
+    "version": "1.0.0-beta.3.163",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.163",
+    "description": "Release v1.0.0-beta.3.163. Channel: beta.3. Commit: 7876430a8172a1d20cbecfdc6f8bf2436b87b85d. Release notes: 补齐验货报告筛选文案翻译；修复 TC INV 多明细汇总区错位."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.162",
+    "version": "1.0.0-beta.3.162",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.162",
+    "description": "Release v1.0.0-beta.3.162. Channel: beta.3. Commit: 3843f338a04050de0b48a9d403ec8b274a903f63. Release notes: 规范化 Agent 数据持久化路径；校验 Agent 数据持久化挂载；持久化服务器 Agent 运行数据."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.161",
+    "version": "1.0.0-beta.3.161",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.161",
+    "description": "Release v1.0.0-beta.3.161. Channel: beta.3. Commit: 5392a58e1e6d4415e492638f315aee6681a73d98. Release notes: 修复 TOS Agent 附件只读分析调用."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.160",
+    "version": "1.0.0-beta.3.160",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.160",
+    "description": "Release v1.0.0-beta.3.160. Channel: beta.3. Commit: 635f9ce0c9c384d8de691e36a33f671065fe5f08. Release notes: 强制Agent返回受控模型动作."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.159",
+    "version": "1.0.0-beta.3.159",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.159",
+    "description": "Release v1.0.0-beta.3.159. Channel: beta.3. Commit: 4ef9aa213d20ebde565d00703dc3945595171f17. Release notes: 按配置创建TOS Agent模型网关；支持OpenAI兼容模型接口；添加TOS Agent模型提供方配置."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.158",
+    "version": "1.0.0-beta.3.158",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.158",
+    "description": "Release v1.0.0-beta.3.158. Channel: beta.3. Commit: ba627896bd21d45540df99702266bfebebfde1c2. Release notes: 兼容不同所有者的服务器部署文件."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.157",
+    "version": "1.0.0-beta.3.157",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.157",
+    "description": "Release v1.0.0-beta.3.157. Channel: beta.3. Commit: 59a94e1de1d80b312c401697e50af759c588f08f. Release notes: 避免端点防护删除部署脚本；稳定北京部署 PowerShell 入口；修复发布记录同步令牌配置."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.156",
+    "version": "1.0.0-beta.3.156",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.156",
+    "description": "Release v1.0.0-beta.3.156. Channel: beta.3. Commit: ae39837272b12bf1e25c5bde4f8947f3dd65db8d. Release notes: 修复首批质量门禁问题."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.155",
+    "version": "1.0.0-beta.3.155",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.155",
+    "description": "Release v1.0.0-beta.3.155. Channel: beta.3. Commit: 1c4a4a86417e834915b0e6d15fe4b75f8dd013ff. Release notes: 完善 OC 表格编辑与汇总."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.154",
+    "version": "1.0.0-beta.3.154",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.154",
+    "description": "Release v1.0.0-beta.3.154. Channel: beta.3. Commit: a1400d6da382d979e3e116bb28edf4eeaa76d3b4. Release notes: 修复自动化模块热更新地址校验."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.153",
+    "version": "1.0.0-beta.3.153",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.153",
+    "description": "Release v1.0.0-beta.3.153. Channel: beta.3. Commit: dcd449116082c4758c0cfbfa2a4b01465e3a2b71. Release notes: bootstrap Make Decisions before ticket reads；兼容 iPlex 汇总表新字段标题；增强Agent模型请求瞬时故障重试."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.152",
+    "version": "1.0.0-beta.3.152",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.152",
+    "description": "Release v1.0.0-beta.3.152. Channel: beta.3. Commit: baf5c5bf428626c210dbd1d1b7248ad09170c408. Release notes: use Task Center page for decision reads."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.151",
+    "version": "1.0.0-beta.3.151",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.151",
+    "description": "Release v1.0.0-beta.3.151. Channel: beta.3. Commit: 59da3147304a4d1f28270d6260f3c5705c836492. Release notes: split decision head and item requests."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.150",
+    "version": "1.0.0-beta.3.150",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.150",
+    "description": "Release v1.0.0-beta.3.150. Channel: beta.3. Commit: 7a288218015b88abceb63815d0ad25060c75e554. Release notes: reserve OData budget for context retry."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.149",
+    "version": "1.0.0-beta.3.149",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.149",
+    "description": "Release v1.0.0-beta.3.149. Channel: beta.3. Commit: 2f4575e1dc1d786b5593cc7d47682bacf3737199. Release notes: run fallback in authenticated app shell."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.148",
+    "version": "1.0.0-beta.3.148",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.148",
+    "description": "Release v1.0.0-beta.3.148. Channel: beta.3. Commit: 66274100bd74ca90ade4646255e71c5c3a3d738c. Release notes: pass request origin into page fetch."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.147",
+    "version": "1.0.0-beta.3.147",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.147",
+    "description": "Release v1.0.0-beta.3.147. Channel: beta.3. Commit: 415b6d92e113f044468a32a30936510bbe3ba24e. Release notes: fall back from stalled server requests."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.146",
+    "version": "1.0.0-beta.3.146",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.146",
+    "description": "Release v1.0.0-beta.3.146. Channel: beta.3. Commit: 152ae8bf2011e25582c51815ef07f218ff6f17e9. Release notes: 统一 TOS Agent 服务器后端."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.145",
+    "version": "1.0.0-beta.3.145",
+    "releaseDate": "2026-08-19",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.145",
+    "description": "Release v1.0.0-beta.3.145. Channel: beta.3. Commit: 46612bdbf5ea2dd26c36f4a9a721577ef34d3cfb. Release notes: 兼容 iPlex 汇总表 PO Number 字段."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.144",
+    "version": "1.0.0-beta.3.144",
+    "releaseDate": "2026-08-18",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.144",
+    "description": "Release v1.0.0-beta.3.144. Channel: beta.3. Commit: b70c40a4dfba82668b419f21d794f511f441e2f7. Release notes: 优化 TOS Agent 回答展示."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.143",
     "version": "1.0.0-beta.3.143",
     "releaseDate": "2026-08-18",

@@ -134,6 +134,7 @@ function createHarness(overrides: {
       duplicate: false,
     }))),
     confirm: vi.fn(overrides.confirm ?? (async () => true)),
+    notifyError: vi.fn(),
   }
   const model = useSophiaOcAvailable({
     api: {
@@ -145,6 +146,7 @@ function createHarness(overrides: {
       importRelease: calls.importRelease,
     },
     confirmStatusChange: ({ cellCount }) => calls.confirm(cellCount),
+    notifyError: calls.notifyError,
     scheduler: overrides.scheduler,
     isDocumentVisible: overrides.isVisible,
     currentYear: overrides.currentYear,
@@ -302,6 +304,41 @@ describe('useSophiaOcAvailable', () => {
 
     await model.exportView('detail')
     expect(calls.exportMatrix).toHaveBeenCalledWith(sortedQuery, 'detail')
+  })
+
+  it('requires an explicit Factory selection before exporting the summary', async () => {
+    const { model, calls } = createHarness()
+    await model.initialize()
+
+    await model.exportView('summary')
+    expect(calls.exportMatrix).not.toHaveBeenCalled()
+    expect(calls.notifyError).toHaveBeenCalledWith('请先选择需要汇总的工厂。')
+
+    model.selectedFactoryCodes.value = ['F001', 'F002']
+    await model.exportView('summary')
+    expect(calls.exportMatrix).toHaveBeenCalledWith(
+      expect.objectContaining({ factoryCodes: ['F001', 'F002'] }),
+      'summary',
+    )
+  })
+
+  it('publishes Factory selection only after its matrix query succeeds', async () => {
+    const pending = deferred<OcMatrixResponse>()
+    const { model } = createHarness({
+      getMatrix: vi.fn()
+        .mockResolvedValueOnce(matrix)
+        .mockImplementationOnce(() => pending.promise),
+    })
+    await model.initialize()
+    expect(model.appliedFactoryCodes.value).toEqual([])
+
+    model.selectedFactoryCodes.value = ['F001', 'F002']
+    const reload = model.loadMatrix()
+    expect(model.appliedFactoryCodes.value).toEqual([])
+    pending.resolve(matrix)
+    await reload
+
+    expect(model.appliedFactoryCodes.value).toEqual(['F001', 'F002'])
   })
 
   it('ignores stale matrix and filter responses that resolve out of order', async () => {
