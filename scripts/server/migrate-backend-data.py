@@ -53,6 +53,52 @@ ATTEMPT_RECORD_KEYS = {
 }
 ATTEMPT_ID_PATTERN = re.compile(r"[a-f0-9]{32}\Z")
 WRITE_PROBE_NAME = ".tos-backend-migration-write-probe"
+WRITE_PROBE_SCRIPT = """import os
+
+directory_descriptor = None
+file_descriptor = None
+created = False
+try:
+    directory_descriptor = os.open(
+        "/probe", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    )
+    file_descriptor = os.open(
+        ".tos-backend-migration-write-probe",
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+        dir_fd=directory_descriptor,
+    )
+    created = True
+    payload = b"TOS_BACKEND_MIGRATION_PROBE\\n"
+    written = 0
+    while written < len(payload):
+        count = os.write(file_descriptor, payload[written:])
+        if count <= 0:
+            raise OSError
+        written += count
+    os.fsync(file_descriptor)
+    os.close(file_descriptor)
+    file_descriptor = None
+    os.unlink(
+        ".tos-backend-migration-write-probe", dir_fd=directory_descriptor
+    )
+    created = False
+    os.fsync(directory_descriptor)
+finally:
+    if file_descriptor is not None:
+        os.close(file_descriptor)
+    if created and directory_descriptor is not None:
+        try:
+            os.unlink(
+                ".tos-backend-migration-write-probe",
+                dir_fd=directory_descriptor,
+            )
+            os.fsync(directory_descriptor)
+        except OSError:
+            pass
+    if directory_descriptor is not None:
+        os.close(directory_descriptor)
+"""
 PUBLISH_MANIFEST_MAX_BYTES = 8192
 PUBLISH_MANIFEST_KEYS = {
     "migration_id",
@@ -115,6 +161,8 @@ import os
 import stat
 
 open_descriptors = set()
+owner_uid = os.geteuid()
+owner_gid = os.getegid()
 
 def close_descriptor(descriptor):
     if descriptor in open_descriptors:
@@ -127,6 +175,9 @@ try:
     for root in ("/app/data", "/app/uploads"):
         root_descriptor = os.open(root, root_flags)
         open_descriptors.add(root_descriptor)
+        root_stat = os.fstat(root_descriptor)
+        if (root_stat.st_uid, root_stat.st_gid) != (owner_uid, owner_gid):
+            raise RuntimeError
         stack.append(root_descriptor)
     total_bytes = 0
     file_count = 0
@@ -141,6 +192,8 @@ try:
                     )
                     open_descriptors.add(child_descriptor)
                     child_stat = os.fstat(child_descriptor)
+                    if (child_stat.st_uid, child_stat.st_gid) != (owner_uid, owner_gid):
+                        raise RuntimeError
                     if stat.S_ISDIR(child_stat.st_mode):
                         stack.append(child_descriptor)
                     elif stat.S_ISREG(child_stat.st_mode):
@@ -162,8 +215,8 @@ finally:
 
 print(json.dumps({
     "file_count": file_count,
-    "owner_gid": os.getegid(),
-    "owner_uid": os.geteuid(),
+    "owner_gid": owner_gid,
+    "owner_uid": owner_uid,
     "total_bytes": total_bytes,
 }, sort_keys=True))
 """
@@ -1213,8 +1266,13 @@ def _copy_container_data(destination_root: Path, run_command: RunCommand) -> Non
         (UPLOADS_CONTAINER_SOURCE, "uploads"),
     ):
         destination = destination_root / directory_name
-        destination.mkdir(parents=True, exist_ok=False)
-        _run_docker_command(["docker", "cp", container_source, str(destination)], run_command)
+        if destination.exists() or destination.is_symlink():
+            raise MigrationStateError(CLI_FAILURE_MESSAGE)
+        _run_docker_command(
+            ["docker", "cp", "--archive", container_source, str(destination)],
+            run_command,
+        )
+        _assert_real_publish_directory(destination)
 
 
 def copy_backend_data(root: Path, migration_id: str, run_command: RunCommand) -> dict[str, TreeDigest]:
@@ -2372,37 +2430,59 @@ def _write_probe_as_current_user(directory: Path) -> None:
             os.close(directory_descriptor)
 
 
-def _run_write_probe(directory: Path, owner_uid: int, owner_gid: int) -> None:
-    if os.name == "nt" or not hasattr(os, "geteuid"):
+def _run_write_probe(
+    directory: Path,
+    owner_uid: int,
+    owner_gid: int,
+    image_id: str,
+    run_command: RunCommand | None,
+) -> None:
+    if os.name == "nt":
         _write_probe_as_current_user(directory)
         return
-    effective_uid = os.geteuid()
-    effective_gid = os.getegid()
-    if (effective_uid, effective_gid) == (owner_uid, owner_gid):
-        _write_probe_as_current_user(directory)
-        return
-    if effective_uid != 0 or not all(
-        hasattr(os, capability)
-        for capability in ("fork", "waitpid", "setgid", "setuid")
-    ):
+    if run_command is None or not _phase_value_is_safe(image_id):
         raise MigrationStateError(CLI_FAILURE_MESSAGE)
-    child_pid = os.fork()
-    if child_pid == 0:
-        try:
-            if hasattr(os, "setgroups"):
-                os.setgroups([])
-            os.setgid(owner_gid)
-            os.setuid(owner_uid)
-            _write_probe_as_current_user(directory)
-        except BaseException:
-            os._exit(2)
-        os._exit(0)
     try:
-        waited_pid, status_code = os.waitpid(child_pid, 0)
+        metadata = directory.lstat()
+        resolved_directory = directory.resolve(strict=True)
     except OSError as error:
         raise MigrationStateError(CLI_FAILURE_MESSAGE) from error
-    if waited_pid != child_pid or status_code != 0:
+    if (
+        stat.S_ISLNK(metadata.st_mode)
+        or not stat.S_ISDIR(metadata.st_mode)
+        or directory != resolved_directory
+    ):
         raise MigrationStateError(CLI_FAILURE_MESSAGE)
+    mount_source = str(resolved_directory)
+    if any(character in mount_source for character in (",", "\r", "\n", "\0")):
+        raise MigrationStateError(CLI_FAILURE_MESSAGE)
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--pull",
+        "never",
+        "--user",
+        f"{owner_uid}:{owner_gid}",
+        "--mount",
+        f"type=bind,source={mount_source},target=/probe",
+        "--entrypoint",
+        "python",
+        image_id,
+        "-c",
+        WRITE_PROBE_SCRIPT,
+    ]
+    try:
+        _run_docker_command(command, run_command)
+    except MigrationStateError as error:
+        raise MigrationStateError(CLI_FAILURE_MESSAGE) from error
 
 
 def _publish_manifest_payload(
@@ -2568,6 +2648,7 @@ def _validate_final_publish_state(
     attempt_record: dict[str, object],
     phase_record: dict[str, str],
     capacity_snapshot: CapacitySnapshot,
+    run_command: RunCommand,
 ) -> dict[str, TreeDigest]:
     final_digest = _digest_pair(resolved_root / "data")
     merged_digest = _recorded_digest_pair(attempt_record, "merged")
@@ -2595,10 +2676,18 @@ def _validate_final_publish_state(
         uploads_target, capacity_snapshot.owner_uid, capacity_snapshot.owner_gid
     )
     _run_write_probe(
-        backend_target, capacity_snapshot.owner_uid, capacity_snapshot.owner_gid
+        backend_target,
+        capacity_snapshot.owner_uid,
+        capacity_snapshot.owner_gid,
+        phase_record["image_id"],
+        run_command,
     )
     _run_write_probe(
-        uploads_target, capacity_snapshot.owner_uid, capacity_snapshot.owner_gid
+        uploads_target,
+        capacity_snapshot.owner_uid,
+        capacity_snapshot.owner_gid,
+        phase_record["image_id"],
+        run_command,
     )
     _assert_recorded_tree(
         verification_root, _recorded_digest_pair(attempt_record, "verification")
@@ -2633,6 +2722,7 @@ def publish_staged_directories(
     root: Path,
     migration_id: str,
     rename_path: RenamePath,
+    run_command: RunCommand | None = None,
 ) -> None:
     """以两个受控 rename 发布目录，并在第二步失败时补偿第一步。"""
     _validate_migration_id(migration_id)
@@ -2676,11 +2766,6 @@ def publish_staged_directories(
         verification_root / "backend",
         verification_root / "uploads",
     ):
-        _set_recursive_owner(
-            migration_tree,
-            capacity_snapshot.owner_uid,
-            capacity_snapshot.owner_gid,
-        )
         _assert_recursive_owner(
             migration_tree,
             capacity_snapshot.owner_uid,
@@ -2862,11 +2947,15 @@ def publish_staged_directories(
             backend_target,
             capacity_snapshot.owner_uid,
             capacity_snapshot.owner_gid,
+            phase_record["image_id"],
+            run_command,
         )
         _run_write_probe(
             uploads_target,
             capacity_snapshot.owner_uid,
             capacity_snapshot.owner_gid,
+            phase_record["image_id"],
+            run_command,
         )
         if _digest_pair(backend_target.parent) != final_digest:
             raise MigrationStateError(CLI_FAILURE_MESSAGE)
@@ -3008,6 +3097,7 @@ def verify_and_publish_backend_data(
             attempt_record,
             phase_record,
             capacity_snapshot,
+            run_command,
         )
         if attempt_phase == "final_uncommitted":
             _replace_attempt_record(
@@ -3029,6 +3119,7 @@ def verify_and_publish_backend_data(
             attempt_record,
             phase_record,
             capacity_snapshot,
+            run_command,
         )
         phase_record = _write_phase_record(
             resolved_root, migration_id, phase_record, "published"
@@ -3180,6 +3271,7 @@ def verify_and_publish_backend_data(
         resolved_root,
         migration_id,
         _default_rename_path,
+        run_command,
     )
     return _digest_pair(resolved_root / "data")
 

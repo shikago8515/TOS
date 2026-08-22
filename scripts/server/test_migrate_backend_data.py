@@ -197,6 +197,11 @@ class BackendDataMigrationTests(unittest.TestCase):
         )
         return stack
 
+    def _copy_command_parts(self, command: list[str]) -> tuple[str, Path]:
+        self.assertEqual(command[:3], ["docker", "cp", "--archive"])
+        self.assertEqual(len(command), 5)
+        return command[3], Path(command[4])
+
     def _prepare_staging_data(self, *, migration_id: str = "migration-001") -> Path:
         staging_root = self.root / "state" / "migrations" / migration_id / "staging"
         (staging_root / "backend").mkdir(parents=True)
@@ -889,10 +894,30 @@ class BackendDataMigrationTests(unittest.TestCase):
             20: [],
         }
         descriptor_stats = {
-            10: SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_size=0),
-            11: SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_size=0),
-            12: SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_size=7),
-            20: SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_size=0),
+            10: SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o700,
+                st_size=0,
+                st_uid=12001,
+                st_gid=12002,
+            ),
+            11: SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o700,
+                st_size=0,
+                st_uid=12001,
+                st_gid=12002,
+            ),
+            12: SimpleNamespace(
+                st_mode=stat.S_IFREG | 0o600,
+                st_size=7,
+                st_uid=12001,
+                st_gid=12002,
+            ),
+            20: SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o700,
+                st_size=0,
+                st_uid=12001,
+                st_gid=12002,
+            ),
         }
 
         def fake_open(path: object, flags: int, *, dir_fd: int | None = None) -> int:
@@ -953,6 +978,88 @@ class BackendDataMigrationTests(unittest.TestCase):
         self.assertTrue(all(call[2] is not None for call in open_calls[2:]))
         self.assertTrue(open_calls[0][1] & fake_os.O_DIRECTORY)
         self.assertTrue(all(call[1] & fake_os.O_NOFOLLOW for call in open_calls))
+
+    def test_source_usage_script_rejects_owner_mismatch_and_closes_every_fd(self) -> None:
+        class FakeEntry:
+            name = "unsafe.txt"
+
+        class FakeScandir:
+            def __init__(self, entries: list[FakeEntry]) -> None:
+                self.entries = entries
+
+            def __enter__(self) -> "FakeScandir":
+                return self
+
+            def __exit__(self, *_: object) -> None:
+                return None
+
+            def __iter__(self) -> object:
+                return iter(self.entries)
+
+        closed_fds: list[int] = []
+        descriptor_entries = {10: [FakeEntry()], 20: []}
+        descriptor_stats = {
+            10: SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o700,
+                st_size=0,
+                st_uid=12001,
+                st_gid=12002,
+            ),
+            12: SimpleNamespace(
+                st_mode=stat.S_IFREG | 0o600,
+                st_size=7,
+                st_uid=99999,
+                st_gid=12002,
+            ),
+            20: SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o700,
+                st_size=0,
+                st_uid=12001,
+                st_gid=12002,
+            ),
+        }
+
+        def fake_open(path: object, _flags: int, *, dir_fd: int | None = None) -> int:
+            descriptors = {
+                ("/app/data", None): 10,
+                ("/app/uploads", None): 20,
+                ("unsafe.txt", 10): 12,
+            }
+            return descriptors[(path, dir_fd)]
+
+        fake_os = SimpleNamespace(
+            O_RDONLY=0,
+            O_DIRECTORY=1,
+            O_NOFOLLOW=2,
+            O_NONBLOCK=4,
+            open=fake_open,
+            scandir=lambda descriptor: FakeScandir(descriptor_entries[descriptor]),
+            fstat=lambda descriptor: descriptor_stats[descriptor],
+            close=lambda descriptor: closed_fds.append(descriptor),
+            geteuid=lambda: 12001,
+            getegid=lambda: 12002,
+        )
+        original_import = builtins.__import__
+
+        def fake_import(name: str, *args: object, **kwargs: object) -> object:
+            if name == "os":
+                return fake_os
+            return original_import(name, *args, **kwargs)
+
+        script_builtins = dict(vars(builtins))
+        script_builtins["__import__"] = fake_import
+        output = io.StringIO()
+        caught_exit: SystemExit | None = None
+        with contextlib.redirect_stdout(output):
+            try:
+                exec(MIGRATION_MODULE.SOURCE_USAGE_SCRIPT, {"__builtins__": script_builtins})
+            except SystemExit as error:
+                caught_exit = error
+
+        self.assertIsNotNone(caught_exit)
+        self.assertEqual(caught_exit.code, 1)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(set(closed_fds), {10, 12, 20})
 
     def test_stopped_inventory_rejects_malformed_capacity_without_leaking_content(self) -> None:
         capacity_path = self._prepare_capacity_state(payload={})
@@ -1097,6 +1204,30 @@ class BackendDataMigrationTests(unittest.TestCase):
             [["docker", "inspect", "--format", "{{.State.Running}}", "tos-backend"]],
         )
 
+    def test_copy_uses_archive_mode_and_requires_absent_destination_leaves(self) -> None:
+        destination_root = self.root / "copy-contract"
+        destination_root.mkdir()
+        commands: list[list[str]] = []
+
+        def run_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+            commands.append(command)
+            self.assertEqual(command[:3], ["docker", "cp", "--archive"])
+            destination = Path(command[4])
+            self.assertFalse(destination.exists())
+            destination.mkdir()
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        MIGRATION_MODULE._copy_container_data(destination_root, run_command)
+
+        self.assertEqual(
+            [command[3] for command in commands],
+            ["tos-backend:/app/data/.", "tos-backend:/app/uploads/."],
+        )
+        self.assertEqual(
+            [Path(command[4]).name for command in commands],
+            ["backend", "uploads"],
+        )
+
     def test_stopped_container_copies_only_fixed_container_sources(self) -> None:
         self._prepare_capacity_state()
         container_data = self.root / "container-data"
@@ -1112,7 +1243,7 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
-            source, destination = command[2], Path(command[3])
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
@@ -1125,7 +1256,7 @@ class BackendDataMigrationTests(unittest.TestCase):
 
         copy_commands = [command for command in commands if command[:2] == ["docker", "cp"]]
         self.assertEqual(
-            [command[2] for command in copy_commands],
+            [command[3] for command in copy_commands],
             ["tos-backend:/app/data/.", "tos-backend:/app/uploads/."],
         )
         self.assertEqual(len(copy_commands), 2)
@@ -1152,7 +1283,7 @@ class BackendDataMigrationTests(unittest.TestCase):
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
             first_copy_count += 1
-            destination = Path(command[3])
+            _, destination = self._copy_command_parts(command)
             if first_copy_count == 1:
                 shutil.copytree(container_data, destination, dirs_exist_ok=True)
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
@@ -1166,11 +1297,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -1211,9 +1343,10 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            _, destination = self._copy_command_parts(command)
             copy_count += 1
             if copy_count == 1:
-                shutil.copytree(container_data, Path(command[3]), dirs_exist_ok=True)
+                shutil.copytree(container_data, destination, dirs_exist_ok=True)
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="private failure")
 
@@ -1229,11 +1362,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with mock.patch.object(
@@ -1262,9 +1396,10 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            _, destination = self._copy_command_parts(command)
             copy_count += 1
             if copy_count == 1:
-                shutil.copytree(container_data, Path(command[3]), dirs_exist_ok=True)
+                shutil.copytree(container_data, destination, dirs_exist_ok=True)
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="private failure")
 
@@ -1311,11 +1446,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -1424,7 +1560,7 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
-            source, destination = command[2], Path(command[3])
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
@@ -1457,11 +1593,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -1529,11 +1666,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with mock.patch.object(
@@ -1615,11 +1753,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with mock.patch.object(
@@ -1665,11 +1804,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -1786,11 +1926,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": staging_root / "backend",
                 "tos-backend:/app/uploads/.": staging_root / "uploads",
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         caught_error: Exception | None = None
@@ -1878,7 +2019,7 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
-            destination = Path(command[3])
+            _, destination = self._copy_command_parts(command)
             destination.mkdir(parents=True, exist_ok=True)
             copy_count += 1
             destination.joinpath("content.bin").write_bytes(str(copy_count).encode("ascii"))
@@ -2319,11 +2460,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": staging_root / "backend",
                 "tos-backend:/app/uploads/.": staging_root / "uploads",
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=0):
@@ -2359,11 +2501,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -2418,11 +2561,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -2459,104 +2603,10 @@ class BackendDataMigrationTests(unittest.TestCase):
         self.assertTrue((self.root / "data" / "backend").is_dir())
         self.assertTrue((self.root / "data" / "uploads").is_dir())
 
-    def test_recursive_owner_update_uses_verified_descriptors_for_root_and_every_entry(self) -> None:
-        tree = self.root / "owner-tree"
-        (tree / "nested").mkdir(parents=True)
-        (tree / "nested" / "payload.bin").write_bytes(b"payload")
-        manifest = MIGRATION_MODULE._scan_upload_tree(tree)
-        descriptor_by_path = {
-            Path("nested"): 102,
-            Path("nested/payload.bin"): 103,
-        }
-        owners = {101: (0, 0), 102: (0, 0), 103: (0, 0)}
-        closed: list[int] = []
-        fchown_calls: list[tuple[int, int, int]] = []
-
-        def fake_fstat(descriptor: int) -> object:
-            uid, gid = owners[descriptor]
-            return SimpleNamespace(st_uid=uid, st_gid=gid)
-
-        def fake_fchown(descriptor: int, uid: int, gid: int) -> None:
-            fchown_calls.append((descriptor, uid, gid))
-            owners[descriptor] = (uid, gid)
-
-        def open_entry(
-            _root: Path,
-            _root_manifest: object,
-            relative_path: Path,
-            _expected: object,
-        ) -> tuple[int, int]:
-            descriptor = descriptor_by_path[relative_path]
-            return descriptor + 1000, descriptor
-
-        with mock.patch.object(MIGRATION_MODULE.os, "name", "posix"):
-            with mock.patch.object(
-                MIGRATION_MODULE,
-                "_scan_upload_tree",
-                return_value=manifest,
-            ):
-                with mock.patch.object(
-                    MIGRATION_MODULE,
-                    "_open_verified_root",
-                    return_value=101,
-                ):
-                    with mock.patch.object(
-                        MIGRATION_MODULE,
-                        "_open_verified_anchored_entry",
-                        side_effect=open_entry,
-                    ):
-                        with mock.patch.object(
-                            MIGRATION_MODULE.os,
-                            "fstat",
-                            side_effect=fake_fstat,
-                        ):
-                            with mock.patch.object(
-                                MIGRATION_MODULE.os,
-                                "fchown",
-                                create=True,
-                                side_effect=fake_fchown,
-                            ):
-                                with mock.patch.object(
-                                    MIGRATION_MODULE.os,
-                                    "close",
-                                    side_effect=lambda descriptor: closed.append(descriptor),
-                                ):
-                                    with mock.patch.object(
-                                        MIGRATION_MODULE,
-                                        "_assert_anchored_tree_manifest",
-                                    ) as assert_manifest:
-                                        getattr(
-                                            MIGRATION_MODULE,
-                                            "_set_recursive_owner",
-                                            lambda *_args: None,
-                                        )(
-                                            tree,
-                                            12001,
-                                            12002,
-                                        )
-
-        self.assertEqual(
-            fchown_calls,
-            [
-                (101, 12001, 12002),
-                (102, 12001, 12002),
-                (103, 12001, 12002),
-            ],
-        )
-        self.assertEqual(set(closed), {101, 102, 103, 1102, 1103})
-        assert_manifest.assert_called_once_with(tree, manifest)
-
-    def test_recursive_owner_update_failure_stops_before_first_publish_rename(self) -> None:
+    def test_publish_validates_owner_without_attempting_host_owner_mutation(self) -> None:
         self._prepare_verifying_phase_state()
         staging_root = self._prepare_staging_data()
         rename_calls: list[tuple[Path, Path]] = []
-        owner_update_calls = 0
-
-        def fail_second_owner_update(*_args: object) -> None:
-            nonlocal owner_update_calls
-            owner_update_calls += 1
-            if owner_update_calls == 2:
-                raise MigrationStateError("Migration action failed safely.")
 
         def rename_path(source: Path, destination: Path) -> None:
             rename_calls.append((source, destination))
@@ -2565,8 +2615,104 @@ class BackendDataMigrationTests(unittest.TestCase):
         with mock.patch.object(
             MIGRATION_MODULE,
             "_set_recursive_owner",
+            side_effect=AssertionError("host owner mutation is forbidden"),
+        ):
+            with mock.patch.object(MIGRATION_MODULE, "_run_write_probe"):
+                publish_staged_directories(
+                    self.root,
+                    "migration-001",
+                    rename_path,
+                )
+
+        self.assertEqual(len(rename_calls), 2)
+        self.assertFalse((staging_root / "backend").exists())
+        self.assertFalse((staging_root / "uploads").exists())
+        self.assertTrue((self.root / "data" / "backend").is_dir())
+        self.assertTrue((self.root / "data" / "uploads").is_dir())
+
+    def test_posix_write_probe_uses_isolated_docker_container_with_frozen_identity(self) -> None:
+        probe_directory = self.root / "probe-contract"
+        probe_directory.mkdir()
+        image_id = "sha256:" + ("a" * 64)
+        commands: list[list[str]] = []
+
+        def run_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        with mock.patch.object(MIGRATION_MODULE.os, "name", "posix"):
+            MIGRATION_MODULE._run_write_probe(
+                probe_directory,
+                12001,
+                12002,
+                image_id,
+                run_command,
+            )
+
+        self.assertEqual(len(commands), 1)
+        command = commands[0]
+        self.assertEqual(command[:2], ["docker", "run"])
+        self.assertIn("--rm", command)
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertIn("--read-only", command)
+        self.assertEqual(command[command.index("--cap-drop") + 1], "ALL")
+        self.assertEqual(command[command.index("--pull") + 1], "never")
+        self.assertEqual(command[command.index("--user") + 1], "12001:12002")
+        mount_value = command[command.index("--mount") + 1]
+        self.assertEqual(
+            mount_value,
+            f"type=bind,source={probe_directory.resolve()},target=/probe",
+        )
+        self.assertEqual(command[command.index("--entrypoint") + 1], "python")
+        self.assertIn(image_id, command)
+        self.assertIn(MIGRATION_MODULE.WRITE_PROBE_SCRIPT, command)
+
+    def test_posix_write_probe_docker_failure_is_sanitized_and_fail_closed(self) -> None:
+        probe_directory = self.root / "probe-failure"
+        probe_directory.mkdir()
+
+        def run_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(
+                command,
+                125,
+                stdout="private output",
+                stderr="private docker error",
+            )
+
+        with mock.patch.object(MIGRATION_MODULE.os, "name", "posix"):
+            with self.assertRaisesRegex(
+                MigrationStateError,
+                "^Migration action failed safely\\.$",
+            ):
+                MIGRATION_MODULE._run_write_probe(
+                    probe_directory,
+                    0,
+                    0,
+                    "sha256:" + ("b" * 64),
+                    run_command,
+                )
+
+    def test_recursive_owner_validation_failure_stops_before_first_publish_rename(self) -> None:
+        self._prepare_verifying_phase_state()
+        staging_root = self._prepare_staging_data()
+        rename_calls: list[tuple[Path, Path]] = []
+        owner_validation_calls = 0
+
+        def fail_second_owner_validation(*_args: object) -> None:
+            nonlocal owner_validation_calls
+            owner_validation_calls += 1
+            if owner_validation_calls == 2:
+                raise MigrationStateError("Migration action failed safely.")
+
+        def rename_path(source: Path, destination: Path) -> None:
+            rename_calls.append((source, destination))
+            source.rename(destination)
+
+        with mock.patch.object(
+            MIGRATION_MODULE,
+            "_assert_recursive_owner",
             create=True,
-            side_effect=fail_second_owner_update,
+            side_effect=fail_second_owner_validation,
         ):
             with self.assertRaisesRegex(
                 MigrationStateError,
@@ -2578,7 +2724,7 @@ class BackendDataMigrationTests(unittest.TestCase):
                     rename_path,
                 )
 
-        self.assertEqual(owner_update_calls, 2)
+        self.assertEqual(owner_validation_calls, 2)
         self.assertEqual(rename_calls, [])
         self.assertTrue((staging_root / "backend").is_dir())
         self.assertTrue((staging_root / "uploads").is_dir())
@@ -2602,11 +2748,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -2639,11 +2786,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": container_data,
                 "tos-backend:/app/uploads/.": container_uploads,
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=10):
@@ -2996,11 +3144,12 @@ class BackendDataMigrationTests(unittest.TestCase):
             if command[:2] == ["docker", "inspect"]:
                 stdout = "false\n" if command[3] == "{{.State.Running}}" else "container-001\n"
                 return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+            source, destination = self._copy_command_parts(command)
             source_directory = {
                 "tos-backend:/app/data/.": staging_root / "backend",
                 "tos-backend:/app/uploads/.": staging_root / "uploads",
-            }[command[2]]
-            shutil.copytree(source_directory, Path(command[3]), dirs_exist_ok=True)
+            }[source]
+            shutil.copytree(source_directory, destination, dirs_exist_ok=True)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with self._capacity_patches(free_bytes=1_073_741_824, free_inodes=0):
