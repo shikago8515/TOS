@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -607,6 +608,72 @@ class RunbookExecutableContractTests(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=False,
+        )
+
+    def test_tool_preparation_archive_validator_hashes_tools_while_archive_is_open(
+        self,
+    ) -> None:
+        section = migration_section(self).split(
+            "### 2. 创建受限工具和状态目录", 1
+        )[1].split(
+            "### 3. 在线只读 inventory、容量、SQLite 和运行基线", 1
+        )[0]
+        match = re.search(
+            r'python3 - "\$TOS_ARCHIVE" "\$TOS_EXPECTED_COMMIT" <<\'PY\'\r?\n'
+            r"(?P<code>.*?)\r?\nPY",
+            section,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        assert match is not None
+
+        with tempfile.TemporaryDirectory() as temporary_root:
+            root = Path(temporary_root)
+            deploy = root / "deploy"
+            deploy.mkdir()
+            tools = {
+                "deploy/migrate-backend-data.py": b"print('migrate')\n",
+                "deploy/validate-backend-persistence.py": b"print('validate')\n",
+            }
+            manifest = {
+                "kind": "tos-server-update",
+                "gitCommit": "f" * 40,
+                "migrationTools": [
+                    {
+                        "path": path,
+                        "sha256": hashlib.sha256(payload).hexdigest(),
+                    }
+                    for path, payload in tools.items()
+                ],
+            }
+            (deploy / "manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            for path, payload in tools.items():
+                target = root / path
+                target.write_bytes(payload)
+
+            archive_path = root / "update.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                archive.add(deploy, arcname="deploy")
+
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    match.group("code"),
+                    str(archive_path),
+                    manifest["gitCommit"],
+                ],
+                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            completed.stderr.decode(errors="replace"),
         )
 
     def test_archive_hash_requires_independent_anchor_sidecar_and_live_bytes(self) -> None:

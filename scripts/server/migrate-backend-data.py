@@ -3191,7 +3191,10 @@ def _assert_same_filesystem(source_root: Path, target_parent: Path) -> None:
 
 
 def _subprocess_run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, check=False, text=True, capture_output=True)
+    if not command or command[0] != "docker":
+        raise MigrationStateError(CLI_FAILURE_MESSAGE)
+    cli_command = list(command) if os.name == "nt" else ["sudo", "-n", "--", *command]
+    return subprocess.run(cli_command, check=False, text=True, capture_output=True)
 
 
 def main() -> int:

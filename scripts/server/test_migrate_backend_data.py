@@ -398,6 +398,113 @@ class BackendDataMigrationTests(unittest.TestCase):
                 self.assertNotIn(secret_option, error_output.getvalue())
                 self.assertNotIn(str(self.root), error_output.getvalue())
 
+    def test_cli_subprocess_uses_noninteractive_sudo_for_docker_on_posix(self) -> None:
+        command = ["docker", "inspect", "--format", "{{.Id}}", "tos-backend"]
+        completed = subprocess.CompletedProcess(command, 0, stdout="id\n", stderr="")
+
+        with (
+            mock.patch.object(MIGRATION_MODULE.os, "name", "posix"),
+            mock.patch.object(
+                MIGRATION_MODULE.subprocess,
+                "run",
+                return_value=completed,
+            ) as run,
+        ):
+            result = MIGRATION_MODULE._subprocess_run(command)
+
+        self.assertIs(result, completed)
+        run.assert_called_once_with(
+            ["sudo", "-n", "--", *command],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_cli_subprocess_keeps_direct_docker_on_windows(self) -> None:
+        command = ["docker", "inspect", "--format", "{{.Id}}", "tos-backend"]
+        completed = subprocess.CompletedProcess(command, 0, stdout="id\n", stderr="")
+
+        with (
+            mock.patch.object(MIGRATION_MODULE.os, "name", "nt"),
+            mock.patch.object(
+                MIGRATION_MODULE.subprocess,
+                "run",
+                return_value=completed,
+            ) as run,
+        ):
+            result = MIGRATION_MODULE._subprocess_run(command)
+
+        self.assertIs(result, completed)
+        run.assert_called_once_with(
+            command,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_cli_subprocess_rejects_commands_outside_fixed_docker_boundary(
+        self,
+    ) -> None:
+        for command in ([], ["python", "-c", "private-value"]):
+            with self.subTest(command=command):
+                with mock.patch.object(MIGRATION_MODULE.subprocess, "run") as run:
+                    with self.assertRaises(MigrationStateError):
+                        MIGRATION_MODULE._subprocess_run(command)
+                run.assert_not_called()
+
+    def test_posix_sudo_docker_failure_is_sanitized_by_cli(self) -> None:
+        output = io.StringIO()
+        error_output = io.StringIO()
+        command = ["docker", "inspect", "--format", "{{.Id}}", "tos-backend"]
+        completed = subprocess.CompletedProcess(
+            ["sudo", "-n", "--", "docker"],
+            1,
+            stdout="",
+            stderr="private sudo diagnostic",
+        )
+
+        def failing_inventory(
+            root: Path,
+            migration_id: str,
+            run_command: MIGRATION_MODULE.RunCommand,
+        ) -> MigrationInventory:
+            del root, migration_id
+            with mock.patch.object(MIGRATION_MODULE.os, "name", "posix"):
+                MIGRATION_MODULE._run_docker_command(command, run_command)
+            raise AssertionError("The failed Docker command must stop inventory.")
+
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error_output):
+            with (
+                mock.patch.object(MIGRATION_MODULE, "APPROVED_TOS_ROOT", self.root),
+                mock.patch.object(
+                    MIGRATION_MODULE,
+                    "inventory_backend_data",
+                    side_effect=failing_inventory,
+                ),
+                mock.patch.object(
+                    MIGRATION_MODULE.subprocess,
+                    "run",
+                    return_value=completed,
+                ),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "migrate-backend-data.py",
+                        "inventory",
+                        "--tos-root",
+                        str(self.root),
+                        "--migration-id",
+                        "migration-001",
+                    ],
+                ),
+            ):
+                self.assertEqual(main(), 2)
+
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(error_output.getvalue(), "Migration action failed safely.\n")
+        self.assertNotIn("private sudo diagnostic", error_output.getvalue())
+
     def test_inventory_running_container_returns_sanitized_preflight(self) -> None:
         capacity_path = self._prepare_capacity_state()
         capacity_path.unlink()
