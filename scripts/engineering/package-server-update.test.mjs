@@ -1547,6 +1547,14 @@ test('local Beijing deployment script packages, uploads, and applies the standar
     packageJson.scripts['server:deploy:beijing'],
     'node scripts/server/run-deploy-beijing-from-local.mjs',
   )
+  assert.equal(
+    packageJson.scripts['server:deploy:beijing:http'],
+    'node scripts/server/run-deploy-beijing-from-local.mjs --allow-same-origin-cloudreve --allow-insecure-http',
+  )
+  assert.equal(
+    packageJson.scripts['server:deploy:beijing:http:dry-run'],
+    'node scripts/server/run-deploy-beijing-from-local.mjs --dry-run --skip-fetch --allow-same-origin-cloudreve --allow-insecure-http',
+  )
   assert.match(deployWrapper, /spawn\(/)
   assert.match(deployWrapper, /spawnSync\('where\.exe', \['pwsh\.exe'\]/)
   assert.match(deployWrapper, /pwshLookup\.status === 0 \? 'pwsh\.exe' : 'powershell\.exe'/)
@@ -1978,9 +1986,9 @@ test('Beijing deployment rejects unsafe remote parameters before local Git or ne
     process.execPath,
     [
       deployWrapperPath,
-      '--dryrun',
-      '--skipfetch',
-      '--remotehost',
+      '--dry-run',
+      '--skip-fetch',
+      '--remote-host',
       'beijing.example.invalid;Write-Output-PWNED',
     ],
     {

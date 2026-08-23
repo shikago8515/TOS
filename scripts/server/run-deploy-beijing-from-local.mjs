@@ -33,8 +33,8 @@ function parseDeployArguments(args) {
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]
-    const match = /^--?([A-Za-z][A-Za-z0-9]*)$/.exec(argument)
-    const normalizedName = match?.[1].toLowerCase()
+    const match = /^--?([A-Za-z][A-Za-z0-9-]*)$/.exec(argument)
+    const normalizedName = match?.[1].replaceAll('-', '').toLowerCase()
 
     if (switchArguments.has(normalizedName)) {
       parsedArguments[switchArguments.get(normalizedName)] = true
