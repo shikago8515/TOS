@@ -7,7 +7,9 @@ param(
   [string]$RemoteDeployDir = "/home/tosadmin/TOS",
   [switch]$DryRun,
   [switch]$SkipFetch,
-  [switch]$NoCache
+  [switch]$NoCache,
+  [switch]$AllowSameOriginCloudreve,
+  [switch]$AllowInsecureHttp
 )
 
 $ErrorActionPreference = "Stop"
@@ -202,6 +204,10 @@ Assert-BeijingRemoteParameters `
   -RemoteSourceDir $RemoteSourceDir `
   -RemoteDeployDir $RemoteDeployDir
 
+if ($AllowInsecureHttp -and -not $AllowSameOriginCloudreve) {
+  throw "Temporary HTTP deployment requires the explicit same-origin Cloudreve switch."
+}
+
 if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
   $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 } elseif (-not [string]::IsNullOrWhiteSpace($env:TOS_DEPLOY_REPO_ROOT)) {
@@ -220,6 +226,8 @@ $remoteTarget = "${RemoteUser}@${RemoteHost}"
 $remoteReleaseDir = "$RemoteSourceDir/release/server"
 $remoteUploadsDir = "$RemoteDeployDir/.deploy_uploads"
 $dockerNoCache = if ($NoCache) { "1" } else { "0" }
+$allowSameOriginCloudreveValue = if ($AllowSameOriginCloudreve) { "1" } else { "0" }
+$allowInsecureHttpValue = if ($AllowInsecureHttp) { "1" } else { "0" }
 
 Write-Step "Checking local Git state"
 Invoke-External -File git -Arguments @("status", "--short", "--branch")
@@ -275,6 +283,8 @@ if ($DryRun) {
   Write-Host "Would create package with: npm run server:package"
   Write-Host "Would upload package to: ${remoteTarget}:$remoteReleaseDir/"
   Write-Host "Would apply package from: $remoteUploadsDir"
+  Write-Host "Same-origin Cloudreve: $allowSameOriginCloudreveValue"
+  Write-Host "Temporary insecure HTTP: $allowInsecureHttpValue"
   exit 0
 }
 
@@ -361,6 +371,11 @@ DOCKER_NO_CACHE="$4"
 PORTAL_PUBLIC_URL_BASE64="$5"
 IDENTITY_PUBLIC_BASE_URL_BASE64="$6"
 CLOUDREVE_PUBLIC_BASE_URL_BASE64="$7"
+ALLOW_SAME_ORIGIN_CLOUDREVE="${8:-0}"
+ALLOW_INSECURE_HTTP="${9:-0}"
+
+case "$ALLOW_SAME_ORIGIN_CLOUDREVE" in 0|1) ;; *) exit 2 ;; esac
+case "$ALLOW_INSECURE_HTTP" in 0|1) ;; *) exit 2 ;; esac
 
 SOURCE_PKG="$REMOTE_SOURCE_DIR/release/server/$PACKAGE_NAME"
 UPLOAD_PKG="$REMOTE_DEPLOY_DIR/.deploy_uploads/$PACKAGE_NAME"
@@ -387,12 +402,32 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 tar -xzf "$UPLOAD_PKG" -C "$WORK"
 
+if [ "$ALLOW_INSECURE_HTTP" = "1" ]; then
+  test -f "$WORK/deploy/configure-beijing-integrated-http-edge.sh" || {
+    echo "Missing Beijing integrated-edge configurator in package" >&2
+    exit 1
+  }
+  sudo env \
+    TOS_ROOT="$REMOTE_DEPLOY_DIR" \
+    TOS_EDGE_SOURCE_ROOT="$WORK" \
+    TOS_PUBLIC_ORIGIN="${TOS_PORTAL_PUBLIC_URL%/tos/}" \
+    TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES \
+    TOS_EXPECTED_IDENTITY_USER_COUNT=6 \
+    TOS_IDENTITY_COMPOSE_FILE=docker-compose.identity-staging.yml \
+    DEPLOY_ID="$DEPLOY_ID" \
+    bash "$WORK/deploy/configure-beijing-integrated-http-edge.sh"
+fi
+
 cd "$REMOTE_DEPLOY_DIR"
 TOS_BACKEND_VALIDATE_SHARED_UPLOADS=0 \
 TOS_BACKEND_APPROVED_HOST_ROOT="$REMOTE_DEPLOY_DIR" \
 TOS_BACKEND_HOST_DATA_DIR="$REMOTE_DEPLOY_DIR/backend-data" \
 TOS_BACKEND_CONTAINER_DATA_DIR="/app/backend-data" \
 TOS_DOCKER_NO_CACHE="$DOCKER_NO_CACHE" \
+TOS_ALLOW_SAME_ORIGIN_CLOUDREVE="$ALLOW_SAME_ORIGIN_CLOUDREVE" \
+TOS_ALLOW_INSECURE_HTTP="$ALLOW_INSECURE_HTTP" \
+TOS_USE_PREBUILT_IDENTITY_JAR="$ALLOW_SAME_ORIGIN_CLOUDREVE" \
+TOS_ENABLE_FASTAPI_IDENTITY="$ALLOW_SAME_ORIGIN_CLOUDREVE" \
 PKG="$PWD/.deploy_uploads/$PACKAGE_NAME" \
 DEPLOY_ID="$DEPLOY_ID" \
 TOS_ROOT="$PWD" \
@@ -445,7 +480,9 @@ Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $applyRemoteScri
   $dockerNoCache,
   $portalPublicUrlBase64,
   $identityPublicBaseUrlBase64,
-  $cloudrevePublicBaseUrlBase64
+  $cloudrevePublicBaseUrlBase64,
+  $allowSameOriginCloudreveValue,
+  $allowInsecureHttpValue
 )
 
 Write-Step "Done"

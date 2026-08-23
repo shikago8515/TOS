@@ -1,0 +1,7 @@
+services:
+  tos-backend:
+    # Created server-side with mode 600 by the integrated-edge configurator.
+    # It contains only the trusted-proxy identity mode and the Nginx/FastAPI
+    # shared secret; it is never packaged or committed.
+    env_file:
+      - ./private/tos-fastapi-identity.env

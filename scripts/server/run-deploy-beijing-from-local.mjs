@@ -24,6 +24,8 @@ const switchArguments = new Map([
   ['dryrun', 'DryRun'],
   ['skipfetch', 'SkipFetch'],
   ['nocache', 'NoCache'],
+  ['allowsameorigincloudreve', 'AllowSameOriginCloudreve'],
+  ['allowinsecurehttp', 'AllowInsecureHttp'],
 ])
 
 function parseDeployArguments(args) {

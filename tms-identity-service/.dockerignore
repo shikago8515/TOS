@@ -1,4 +1,5 @@
-target/
+target/*
+!target/tms-identity-service-0.1.0-SNAPSHOT.jar
 .git/
 .idea/
 *.iml
