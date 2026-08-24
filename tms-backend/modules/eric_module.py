@@ -14,7 +14,7 @@ import re
 from collections import defaultdict
 from contextlib import redirect_stdout
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from io import StringIO
 from typing import Any, Callable, DefaultDict, Dict, List, Literal, Optional, Sequence, Tuple
 
@@ -23,7 +23,49 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.styles import numbers
 from openpyxl.utils import get_column_letter
 
-from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
+from modules.eric_workbook_utils import (
+    DATE_FORMAT,
+    DATE_INPUT_FORMATS,
+    DATE_SERIAL_MAX,
+    DATE_SERIAL_MIN,
+    EXCEL_DATE_FORMAT,
+    FINAL_DATA_MAX_WIDTH,
+    FINAL_DATA_MIN_WIDTHS,
+    MAX_AUTOFIT_SCAN_COLS,
+    MAX_AUTOFIT_SCAN_ROWS,
+    SIZE_COL_START,
+    SIZE_NAME_ALIASES,
+    QuantityKey,
+    SheetRows,
+    WorkbookRows,
+    add_auto_filter,
+    apply_date_column_formats,
+    apply_final_data_column_widths,
+    autofit_columns,
+    clean_header,
+    convert_text_to_number,
+    copy_cell_style,
+    copy_column_widths,
+    ensure_dir,
+    estimate_text_width,
+    format_date_value,
+    format_ytic_date,
+    get_actual_data_rows,
+    index_headers,
+    is_empty_row,
+    is_header_row,
+    is_meaningful_row,
+    is_output_date_header,
+    normalize_date_output_value,
+    normalize_output_value,
+    normalize_po_key,
+    normalize_quantity,
+    normalize_size_name,
+    normalize_text_key,
+    prepare_openpyxl_input,
+    read_sheet_table,
+    row_value,
+)
 
 try:
     import xlrd
@@ -31,31 +73,6 @@ except ImportError:  # pragma: no cover - backend requirements include xlrd
     xlrd = None
 
 
-DATE_FORMAT = "MM/DD/YYYY"
-EXCEL_DATE_FORMAT = numbers.FORMAT_DATE_XLSX14
-DATE_INPUT_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%y", "%m/%d/%Y", "%d/%m/%y", "%d/%m/%Y")
-DATE_SERIAL_MIN = 20000
-DATE_SERIAL_MAX = 80000
-SIZE_COL_START = 10
-SIZE_NAME_ALIASES = {
-    "A2XL": "A/2XL",
-}
-FINAL_DATA_MIN_WIDTHS = {
-    1: 13,
-    2: 18,
-    3: 16,
-    4: 12,
-    5: 15,
-    6: 21,
-    7: 24,
-    8: 13,
-    9: 17,
-    10: 10,
-    11: 11,
-}
-FINAL_DATA_MAX_WIDTH = 36
-MAX_AUTOFIT_SCAN_ROWS = 1000
-MAX_AUTOFIT_SCAN_COLS = 80
 CHECK_OK = "OK"
 CHECK_FINAL_ONLY = "FINAL_ONLY"
 CHECK_YTIC_ONLY = "YTIC_ONLY"
@@ -109,9 +126,6 @@ ERIC_SP_COUNTRY_HIGHLIGHT_DESTINATIONS = {
     "MONACO",
 }
 
-SheetRows = List[List[Any]]
-WorkbookRows = Dict[str, SheetRows]
-QuantityKey = Tuple[str, str, str]
 ShipmentModeKey = Tuple[str, str]
 ShipmentModeStatus = Literal["resolved", "missing", "conflict"]
 RowFillResolver = Callable[[Sequence[Any]], Optional[PatternFill]]
@@ -124,204 +138,35 @@ class ShipmentModeResolution:
     diagnostic: str = ""
 
 
-def ensure_dir(dir_path: str):
-    os.makedirs(dir_path, exist_ok=True)
-
-
 class EricModule:
     """Excel\u6570\u636e\u5904\u7406\u6574\u5408\u5de5\u5177-Eric."""
 
-    @staticmethod
-    def get_actual_data_rows(ws):
-        actual_rows = 0
-        for row in range(2, ws.max_row + 1):
-            b_value = ws.cell(row=row, column=2).value
-            if b_value is not None and b_value != "":
-                actual_rows = row
-        if actual_rows == 0:
-            for col in range(1, ws.max_column + 1):
-                for row in range(2, ws.max_row + 1):
-                    cell_value = ws.cell(row=row, column=col).value
-                    if cell_value is not None and cell_value != "":
-                        actual_rows = max(row, actual_rows)
-        return max(actual_rows, 2)
-
-    @staticmethod
-    def is_header_row(ws, row: int) -> bool:
-        val = ws.cell(row=row, column=1).value
-        return bool(val and 'PO Number' in str(val))
-
-    @staticmethod
-    def is_empty_row(ws, row: int, max_col: Optional[int] = None) -> bool:
-        max_col = max_col or ws.max_column
-        return all(ws.cell(row=row, column=col).value is None for col in range(1, max_col + 1))
-
-    @staticmethod
-    def copy_cell_style(source, target):
-        if not source.has_style:
-            return
-        try:
-            target.font = copy.copy(source.font)
-            target.border = copy.copy(source.border)
-            target.fill = copy.copy(source.fill)
-            target.number_format = source.number_format
-            target.alignment = copy.copy(source.alignment)
-        except Exception:
-            pass
-
-    @staticmethod
-    def copy_column_widths(source_ws, target_ws, col_count: int):
-        for col in range(1, col_count + 1):
-            col_letter = get_column_letter(col)
-            if source_ws.column_dimensions[col_letter].width:
-                target_ws.column_dimensions[col_letter].width = source_ws.column_dimensions[col_letter].width
-
-    @staticmethod
-    def estimate_text_width(value) -> int:
-        if value is None:
-            return 0
-        return sum(2 if ord(char) > 255 else 1 for char in str(value))
-
-    @staticmethod
-    def autofit_columns(ws, min_width=8, max_width=50):
-        max_row = min(ws.max_row, MAX_AUTOFIT_SCAN_ROWS)
-        max_column = min(ws.max_column, MAX_AUTOFIT_SCAN_COLS)
-        for col_idx in range(1, max_column + 1):
-            max_length = 0
-            column_letter = get_column_letter(col_idx)
-            for row_idx in range(1, max_row + 1):
-                try:
-                    cell = ws.cell(row=row_idx, column=col_idx)
-                    if cell.data_type == "f":
-                        continue
-                    max_length = max(max_length, EricModule.estimate_text_width(cell.value))
-                except Exception:
-                    pass
-            adjusted_width = min(max(max_length + 2, min_width), max_width)
-            ws.column_dimensions[column_letter].width = adjusted_width
-
-    @staticmethod
-    def apply_final_data_column_widths(ws):
-        EricModule.autofit_columns(ws, min_width=8, max_width=FINAL_DATA_MAX_WIDTH)
-        for col_index, min_width in FINAL_DATA_MIN_WIDTHS.items():
-            col_letter = get_column_letter(col_index)
-            current_width = ws.column_dimensions[col_letter].width or 0
-            ws.column_dimensions[col_letter].width = max(current_width, min_width)
-
-    @staticmethod
-    def add_auto_filter(ws):
-        if ws.max_column == 0:
-            return
-        max_col_letter = get_column_letter(ws.max_column)
-        ws.auto_filter.ref = f"A1:{max_col_letter}{ws.max_row}"
-
-    @staticmethod
-    def format_date_value(value):
-        if value is None or value == "":
-            return ""
-        return EricModule.normalize_date_output_value(value)
-
-    @staticmethod
-    def is_output_date_header(header: Any) -> bool:
-        text = re.sub(r"\s+", " ", str(header or "").strip().upper())
-        if text == "PODD":
-            return True
-        return "DATE" in text and "MARGIN" not in text
-
-    @staticmethod
-    def normalize_date_output_value(value: Any) -> Any:
-        if value is None or value == "":
-            return value
-        if isinstance(value, datetime):
-            return value.date()
-        if isinstance(value, date):
-            return value
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            if DATE_SERIAL_MIN <= float(value) <= DATE_SERIAL_MAX:
-                try:
-                    # Excel 日期序列号按 1899-12-30 epoch 转换，避免输出 PODD/Date Margin 时显示裸数字。
-                    excel_epoch = datetime(1899, 12, 30)
-                    return (excel_epoch + timedelta(days=float(value))).date()
-                except Exception:
-                    return value
-            return value
-        if isinstance(value, str):
-            text = value.strip()
-            if not text:
-                return ""
-            if re.fullmatch(r"\d+(?:\.\d+)?", text):
-                numeric_value = float(text)
-                if DATE_SERIAL_MIN <= numeric_value <= DATE_SERIAL_MAX:
-                    try:
-                        # 某些导出会把日期序列号存成文本，这里与数值日期走同一套转换。
-                        excel_epoch = datetime(1899, 12, 30)
-                        return (excel_epoch + timedelta(days=numeric_value)).date()
-                    except Exception:
-                        return value
-            for fmt in DATE_INPUT_FORMATS:
-                try:
-                    return datetime.strptime(text, fmt).date()
-                except ValueError:
-                    continue
-            return value
-        return value
-
-    @staticmethod
-    def apply_date_column_formats(ws, headers: Sequence[str]):
-        date_columns = [
-            index
-            for index, header in enumerate(headers, start=1)
-            if EricModule.is_output_date_header(header)
-        ]
-        for column in date_columns:
-            for row in range(2, ws.max_row + 1):
-                cell = ws.cell(row=row, column=column)
-                if isinstance(cell.value, (datetime, date)):
-                    cell.number_format = EXCEL_DATE_FORMAT
-
-    @staticmethod
-    def format_ytic_date(value: Any) -> Any:
-        return EricModule.normalize_date_output_value(value)
-
-    @staticmethod
-    def convert_text_to_number(value):
-        if value is None or value == "":
-            return value
-        try:
-            return int(value)
-        except (ValueError, TypeError):
-            try:
-                return float(value)
-            except (ValueError, TypeError):
-                return value
-
-    @staticmethod
-    def normalize_size_name(value):
-        if value is None:
-            return ""
-        size_name = str(value).strip()
-        return SIZE_NAME_ALIASES.get(size_name, size_name)
-
-    @staticmethod
-    def normalize_output_value(value):
-        if value is None:
-            return None
-        if isinstance(value, str) and not value.strip():
-            return None
-        return value
-
-    @staticmethod
-    def prepare_openpyxl_input(input_file: str, temp_dir: str, role_label: str) -> str:
-        warnings: list[str] = []
-        prepared_path = ensure_openpyxl_workbook_path(
-            input_file,
-            temp_dir,
-            role_label=role_label,
-            warnings=warnings,
-        )
-        for warning in warnings:
-            print(f"WARN: {warning}")
-        return os.fspath(prepared_path)
+    get_actual_data_rows = staticmethod(get_actual_data_rows)
+    is_header_row = staticmethod(is_header_row)
+    is_empty_row = staticmethod(is_empty_row)
+    copy_cell_style = staticmethod(copy_cell_style)
+    copy_column_widths = staticmethod(copy_column_widths)
+    estimate_text_width = staticmethod(estimate_text_width)
+    autofit_columns = staticmethod(autofit_columns)
+    apply_final_data_column_widths = staticmethod(apply_final_data_column_widths)
+    add_auto_filter = staticmethod(add_auto_filter)
+    format_date_value = staticmethod(format_date_value)
+    is_output_date_header = staticmethod(is_output_date_header)
+    normalize_date_output_value = staticmethod(normalize_date_output_value)
+    apply_date_column_formats = staticmethod(apply_date_column_formats)
+    format_ytic_date = staticmethod(format_ytic_date)
+    convert_text_to_number = staticmethod(convert_text_to_number)
+    normalize_size_name = staticmethod(normalize_size_name)
+    normalize_output_value = staticmethod(normalize_output_value)
+    prepare_openpyxl_input = staticmethod(prepare_openpyxl_input)
+    normalize_text_key = staticmethod(normalize_text_key)
+    normalize_po_key = staticmethod(normalize_po_key)
+    normalize_quantity = staticmethod(normalize_quantity)
+    is_meaningful_row = staticmethod(is_meaningful_row)
+    clean_header = staticmethod(clean_header)
+    read_sheet_table = staticmethod(read_sheet_table)
+    index_headers = staticmethod(index_headers)
+    row_value = staticmethod(row_value)
 
     def add_and_fill_columns(self, input_file: str, output_file: str) -> str:
         print("[1/3] \u6dfb\u52a0 PO Number1 / Article Number1\uff0c\u5e76\u5411\u4e0b\u586b\u5145 PO Number1")
@@ -480,76 +325,6 @@ class EricModule:
         print(f"  \u8f93\u51fa final: {output_file}")
         print(f"  Final_Data \u884c\u6570: {row_count}")
         return output_file
-
-    @staticmethod
-    def normalize_text_key(value) -> str:
-        if value is None:
-            return ""
-        return str(value).strip().upper()
-
-    @staticmethod
-    def normalize_po_key(value) -> str:
-        if value is None or value == "":
-            return ""
-        text = str(value).strip()
-        if text.endswith(".0"):
-            text = text[:-2]
-        digits = re.sub(r"\D", "", text)
-        if not digits:
-            return ""
-        return digits.zfill(10)
-
-    @staticmethod
-    def normalize_quantity(value) -> Optional[int]:
-        if value is None or value == "":
-            return None
-        try:
-            return int(round(float(value)))
-        except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def is_meaningful_row(row: Sequence[Any]) -> bool:
-        return any(value is not None and str(value).strip() != "" for value in row)
-
-    @staticmethod
-    def clean_header(value: Any, fallback_index: int) -> str:
-        if value is None or str(value).strip() == "":
-            return f"Column {fallback_index + 1}"
-        return str(value).strip()
-
-    @staticmethod
-    def read_sheet_table(rows: SheetRows) -> Tuple[List[str], List[List[Any]]]:
-        if not rows:
-            return [], []
-
-        header_index = 0
-        for index, row in enumerate(rows):
-            if EricModule.is_meaningful_row(row):
-                # YTIC 原始表前面可能有空行，首个有效行才是实际表头。
-                header_index = index
-                break
-
-        headers = [
-            EricModule.clean_header(value, index)
-            for index, value in enumerate(rows[header_index])
-        ]
-        data_rows = [
-            list(row)
-            for row in rows[header_index + 1:]
-            if EricModule.is_meaningful_row(row)
-        ]
-        return headers, data_rows
-
-    @staticmethod
-    def index_headers(headers: Sequence[str]) -> Dict[str, int]:
-        return {str(header).strip().upper(): index for index, header in enumerate(headers)}
-
-    @staticmethod
-    def row_value(row: Sequence[Any], index: int) -> Any:
-        if 0 <= index < len(row):
-            return row[index]
-        return None
 
     @staticmethod
     def normalize_ship_mode(value: Any, destination: Any = None) -> str:
