@@ -72,54 +72,37 @@ from modules.eric_source_processing import (
     process_unpivot,
     read_final_data,
 )
+from modules.eric_ytic_parser import (
+    CHECK_FINAL_ONLY,
+    CHECK_OK,
+    CHECK_QTY_DIFF,
+    CHECK_YTIC_ONLY,
+    YTIC_DESTINATION_HEADERS as parser_destination_headers,
+    YTIC_SP_HEADERS as parser_sp_headers,
+    calculate_date_margin,
+    extract_destination_rows_from_source,
+    extract_sp_rows_from_source,
+    extract_ytic_size_rows_from_sheet,
+    extract_ytic_size_rows_from_source,
+    extract_ytic_tables,
+    find_exact_section_label,
+    find_first_section_data_row,
+    find_row_containing,
+    find_section_header,
+    find_ytic_blocks,
+    first_meaningful_row_after,
+    normalize_destination_count_flag,
+    normalize_destination_name,
+    normalize_ship_mode,
+    read_workbook_rows,
+    standardize_ytic_headers,
+    status_for_quantities,
+    to_processed_ytic_row,
+)
 
-try:
-    import xlrd
-except ImportError:  # pragma: no cover - backend requirements include xlrd
-    xlrd = None
 
-
-CHECK_OK = "OK"
-CHECK_FINAL_ONLY = "FINAL_ONLY"
-CHECK_YTIC_ONLY = "YTIC_ONLY"
-CHECK_QTY_DIFF = "QTY_DIFF"
-YTIC_DESTINATION_HEADERS = [
-    "CUSTOMER PO NUMBER",
-    "*STYLE NUMBER",
-    "CUSTOMER SEASON",
-    "CUSTOMER SEASON YEAR",
-    "TMS OFFICE",
-    "DISTRIBUTOR DIVISION",
-    "*CUSTOMER DELIVERY DATE",
-    "PODD",
-    "DATE MARGIN",
-    "*SHIP MODE",
-    "SHIP MODE",
-    "SHIP MODE NOTE",
-    "*DESTINATION",
-    "DESTINATION",
-    "DESTINATION COUNT",
-    "PO QTY",
-    "SIZE RANGE",
-    "UOM",
-]
-YTIC_SP_HEADERS = [
-    "CUSTOMER PO NUMBER",
-    "*STYLE NUMBER",
-    "CUSTOMER SEASON",
-    "CUSTOMER SEASON YEAR",
-    "BILL TO",
-    "CONSIGNEE",
-    "SHIP TO",
-    "CONSIGNEE ADDRESS",
-    "*CUSTOMER DELIVERY DATE",
-    "",
-    "*SHIP MODE",
-    "*DESTINATION",
-    "PO QTY",
-    "SIZE RANGE",
-    "UOM",
-]
+YTIC_DESTINATION_HEADERS = parser_destination_headers
+YTIC_SP_HEADERS = parser_sp_headers
 # Eric 要求这些国家在 SP_Extract 中整行标浅绿色，便于人工核对。
 ERIC_SP_COUNTRY_HIGHLIGHT_COLOR = "FFEBF1DE"
 ERIC_SP_COUNTRY_HIGHLIGHT_DESTINATIONS = {
@@ -183,19 +166,13 @@ class EricModule:
     def process_unpivot(self, input_file: str, output_file: str) -> str:
         return process_unpivot(input_file, output_file)
 
-    @staticmethod
-    def normalize_ship_mode(value: Any, destination: Any = None) -> str:
-        text = EricModule.normalize_text_key(value)
-        if text in {"BY SEA", "SEA", "OCEAN"}:
-            return "Ocean"
-        if text in {"BY AIR", "AIR"}:
-            return "Air"
-        if text in {"BY COURIER", "COURIER", "AIR EXPRESS"}:
-            # Germany 的 courier 在历史业务口径中归 Ocean，其它目的地仍归 Air Express。
-            if EricModule.normalize_text_key(destination) == "GERMANY":
-                return "Ocean"
-            return "Air Express"
-        return "" if not text else str(value).strip()
+    normalize_ship_mode = staticmethod(normalize_ship_mode)
+    standardize_ytic_headers = staticmethod(standardize_ytic_headers)
+    calculate_date_margin = staticmethod(calculate_date_margin)
+    normalize_destination_count_flag = staticmethod(normalize_destination_count_flag)
+    normalize_destination_name = staticmethod(normalize_destination_name)
+    to_processed_ytic_row = staticmethod(to_processed_ytic_row)
+    status_for_quantities = staticmethod(status_for_quantities)
 
     def build_final_shipment_mode_index(
         self,
@@ -236,75 +213,20 @@ class EricModule:
             )
         return resolutions
 
-    @staticmethod
-    def standardize_ytic_headers(headers: Sequence[str], standard_headers: Sequence[str]) -> List[str]:
-        if len(headers) == len(standard_headers):
-            return list(standard_headers)
-        return list(headers)
-
     def read_workbook_rows(self, file_path: str) -> WorkbookRows:
-        extension = os.path.splitext(file_path)[1].lower()
-        if extension == ".xls":
-            if xlrd is None:
-                raise ValueError("后端缺少 xlrd，无法读取 .xls 文件")
-            # .xls 读取保持原始值，后续日期输出统一走 normalize_date_output_value 处理。
-            book = xlrd.open_workbook(file_path, on_demand=True)
-            try:
-                return {
-                    sheet_name: [
-                        [sheet.cell_value(row, col) for col in range(sheet.ncols)]
-                        for row in range(sheet.nrows)
-                    ]
-                    for sheet_name in book.sheet_names()
-                    for sheet in [book.sheet_by_name(sheet_name)]
-                }
-            finally:
-                book.release_resources()
-
-        wb = load_workbook(file_path, read_only=True, data_only=True)
-        try:
-            return {
-                ws.title: [list(row) for row in ws.iter_rows(values_only=True)]
-                for ws in wb.worksheets
-            }
-        finally:
-            wb.close()
+        return read_workbook_rows(file_path)
 
     def read_final_data(self, final_file: str) -> Dict[str, Any]:
         return read_final_data(final_file)
 
     def find_ytic_blocks(self, rows: SheetRows) -> List[Tuple[int, int]]:
-        # YTIC 明细按 PO 标题行分块；每个块内再找 Destination / Shipment 等小表。
-        starts = [
-            index
-            for index, row in enumerate(rows[1:], 1)
-            if self.normalize_po_key(self.row_value(row, 0))
-        ]
-
-        blocks = []
-        for index, start in enumerate(starts):
-            end = starts[index + 1] if index + 1 < len(starts) else len(rows)
-            blocks.append((start, end))
-        return blocks
+        return find_ytic_blocks(rows)
 
     def find_row_containing(self, rows: SheetRows, start: int, end: int, text: str) -> Optional[int]:
-        needle = text.upper()
-        for row_index in range(start, min(end, len(rows))):
-            row_text = " | ".join(
-                self.normalize_text_key(value)
-                for value in rows[row_index]
-                if value is not None
-            )
-            if needle in row_text:
-                return row_index
-        return None
+        return find_row_containing(rows, start, end, text)
 
     def find_exact_section_label(self, rows: SheetRows, start: int, end: int, text: str) -> Optional[int]:
-        needle = self.normalize_text_key(text)
-        for row_index in range(start, min(end, len(rows))):
-            if any(self.normalize_text_key(value) == needle for value in rows[row_index]):
-                return row_index
-        return None
+        return find_exact_section_label(rows, start, end, text)
 
     def find_section_header(
         self,
@@ -313,17 +235,7 @@ class EricModule:
         end: int,
         required: Sequence[str],
     ) -> Optional[Tuple[int, Dict[str, int]]]:
-        required_set = {item.upper() for item in required}
-        for row_index in range(start, min(end, len(rows))):
-            # 同一 PO 块内小节顺序会变，按必需表头集合定位，而不是固定行号。
-            header_map = {
-                self.normalize_text_key(value): col_index
-                for col_index, value in enumerate(rows[row_index])
-                if self.normalize_text_key(value)
-            }
-            if required_set.issubset(header_map.keys()):
-                return row_index, header_map
-        return None
+        return find_section_header(rows, start, end, required)
 
     def find_first_section_data_row(
         self,
@@ -332,320 +244,37 @@ class EricModule:
         block_end: int,
         required: Sequence[str],
     ) -> Optional[List[Any]]:
-        header_result = self.find_section_header(rows, section_row + 1, block_end, required)
-        if header_result is None:
-            return None
-        header_row, _header_map = header_result
-        return self.first_meaningful_row_after(rows, header_row + 1, block_end)
-
-    @staticmethod
-    def calculate_date_margin(left: Any, right: Any) -> Any:
-        if left in (None, "") or right in (None, ""):
-            return ""
-        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-            margin = float(left) - float(right)
-            return int(margin) if margin.is_integer() else margin
-
-        # Date Margin 既要兼容 Excel 序列号，也要兼容文本日期；无法识别时保持空白，避免误导。
-        left_date = EricModule.normalize_date_output_value(left)
-        right_date = EricModule.normalize_date_output_value(right)
-        if isinstance(left_date, (datetime, date)) and isinstance(right_date, (datetime, date)):
-            return (left_date - right_date).days
-        return ""
-
-    @staticmethod
-    def normalize_destination_count_flag(value: Any) -> bool:
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, (int, float)):
-            return value != 0
-        text = str(value).strip().lower()
-        # 兼容 Excel 里可能被读成文本的 0/false。
-        return text not in ("", "0", "false")
+        return find_first_section_data_row(rows, section_row, block_end, required)
 
     def extract_ytic_size_rows_from_source(
         self,
         rows: SheetRows,
         final_quantity_map: Dict[QuantityKey, int],
     ) -> List[Dict[str, Any]]:
-        size_rows: List[Dict[str, Any]] = []
-        for block_start, block_end in self.find_ytic_blocks(rows):
-            po_key = self.normalize_po_key(self.row_value(rows[block_start], 0))
-            sub_detail_row = self.find_row_containing(rows, block_start, block_end, "PO Sub Details")
-            if sub_detail_row is None:
-                continue
-
-            header_result = self.find_section_header(
-                rows,
-                sub_detail_row + 1,
-                block_end,
-                ("COLOR", "SIZE", "QTY"),
-            )
-            if header_result is None:
-                continue
-
-            header_row, header_map = header_result
-            color_col = header_map["COLOR"]
-            size_col = header_map["SIZE"]
-            qty_col = header_map["QTY"]
-
-            for row in rows[header_row + 1:block_end]:
-                color = self.normalize_text_key(self.row_value(row, color_col))
-                size = self.normalize_text_key(self.normalize_size_name(self.row_value(row, size_col)))
-                qty = self.normalize_quantity(self.row_value(row, qty_col))
-                if not (po_key and color and size and qty is not None):
-                    if self.is_meaningful_row(row):
-                        continue
-                    break
-
-                key = (po_key, color, size)
-                actual_qty = final_quantity_map.get(key)
-                size_rows.append({
-                    "po": po_key,
-                    "article": color,
-                    "size": size,
-                    "quantity": qty,
-                    "actual_quantity": actual_qty,
-                    "margin": None if actual_qty is None else actual_qty - qty,
-                    "status": self.status_for_quantities(actual_qty, qty),
-                })
-
-        return size_rows
+        return extract_ytic_size_rows_from_source(rows, final_quantity_map)
 
     def extract_ytic_size_rows_from_sheet(
         self,
         rows: SheetRows,
         final_quantity_map: Dict[QuantityKey, int],
     ) -> List[Dict[str, Any]]:
-        headers, data_rows = self.read_sheet_table(rows)
-        header_index = self.index_headers(headers)
-        required = ("PO NO", "COLOR", "SIZE", "QTY")
-        if not all(name in header_index for name in required):
-            return []
-
-        size_rows: List[Dict[str, Any]] = []
-        for row in data_rows:
-            po_key = self.normalize_po_key(self.row_value(row, header_index["PO NO"]))
-            article = self.normalize_text_key(self.row_value(row, header_index["COLOR"]))
-            size = self.normalize_text_key(self.normalize_size_name(self.row_value(row, header_index["SIZE"])))
-            qty = self.normalize_quantity(self.row_value(row, header_index["QTY"]))
-            if not (po_key and article and size and qty is not None):
-                continue
-
-            key = (po_key, article, size)
-            actual_qty = final_quantity_map.get(key)
-            size_rows.append({
-                "po": po_key,
-                "article": article,
-                "size": size,
-                "quantity": qty,
-                "actual_quantity": actual_qty,
-                "margin": None if actual_qty is None else actual_qty - qty,
-                "status": self.status_for_quantities(actual_qty, qty),
-            })
-
-        return size_rows
+        return extract_ytic_size_rows_from_sheet(rows, final_quantity_map)
 
     def extract_destination_rows_from_source(self, rows: SheetRows) -> List[List[Any]]:
-        output_rows: List[List[Any]] = []
-        for block_start, _block_end in self.find_ytic_blocks(rows):
-            row = rows[block_start + 5] if block_start + 5 < len(rows) else []
-            po_key = self.normalize_po_key(self.row_value(rows[block_start], 0))
-            destination = self.row_value(row, 12)
-            output_rows.append([
-                po_key,
-                self.row_value(row, 2),
-                self.row_value(row, 4),
-                self.row_value(row, 5),
-                self.row_value(row, 7),
-                self.row_value(row, 9),
-                self.row_value(row, 10),
-                self.format_ytic_date(self.row_value(row, 10)),
-                0,
-                self.row_value(row, 11),
-                self.normalize_ship_mode(self.row_value(row, 11), destination),
-                "",
-                destination,
-                self.normalize_destination_name(destination),
-                1,
-                self.row_value(row, 13),
-                self.row_value(row, 14),
-                self.row_value(row, 15),
-            ])
-        return output_rows
-
-    @staticmethod
-    def normalize_destination_name(value: Any) -> str:
-        text = "" if value is None else str(value).strip()
-        # YTIC 参考表里 Peru 大小写不完全一致；源表无额外标记时保留原值。
-        if text.upper() == "PERU":
-            return text
-        return EricModule.normalize_text_key(value)
-
-    @staticmethod
-    def to_processed_ytic_row(row: Sequence[Any]) -> List[Any]:
-        return [
-            value
-            for index, value in enumerate(row)
-            if index not in (1, 3)
-        ]
+        return extract_destination_rows_from_source(rows)
 
     def first_meaningful_row_after(self, rows: SheetRows, start: int, end: int) -> Optional[List[Any]]:
-        for index in range(start, min(end, len(rows))):
-            if self.is_meaningful_row(rows[index]):
-                return rows[index]
-        return None
+        return first_meaningful_row_after(rows, start, end)
 
     def extract_sp_rows_from_source(self, rows: SheetRows) -> List[List[Any]]:
-        output_rows: List[List[Any]] = []
-        processed_rows = [self.to_processed_ytic_row(row) for row in rows]
-
-        for block_start, block_end in self.find_ytic_blocks(rows):
-            po_key = self.normalize_po_key(self.row_value(rows[block_start], 0))
-            line_row = processed_rows[block_start + 5] if block_start + 5 < len(processed_rows) else []
-            output_rows.append([
-                po_key,
-                *[self.row_value(line_row, index) for index in range(1, 8)],
-                self.row_value(line_row, 8),
-                "",
-                *[self.row_value(line_row, index) for index in range(9, 14)],
-            ])
-
-            sales_data = None
-            sales_row = self.find_exact_section_label(rows, block_start, block_end, "Sales Confirmation")
-            if sales_row is not None:
-                sales_data = self.find_first_section_data_row(
-                    rows,
-                    sales_row,
-                    block_end,
-                    ("CUSTOMER", "*SELLER/SUPPLIER", "*BILL TO", "*CONSIGNEE"),
-                )
-
-            purchase_data = None
-            purchase_row = self.find_exact_section_label(rows, block_start, block_end, "Purchase Confirmation")
-            if purchase_row is not None:
-                purchase_data = self.find_first_section_data_row(
-                    rows,
-                    purchase_row,
-                    block_end,
-                    ("PC NUMBER", "FACTORY", "*BILL TO", "*CONSIGNEE", "SHIP TO"),
-                )
-
-            if sales_data:
-                output_rows.append([
-                    "",
-                    "",
-                    self.row_value(sales_data, 4),
-                    self.row_value(sales_data, 5),
-                    self.row_value(sales_data, 6),
-                    self.row_value(sales_data, 7),
-                    self.row_value(sales_data, 8),
-                    self.row_value(sales_data, 9),
-                    self.row_value(sales_data, 10),
-                    self.calculate_date_margin(
-                        self.row_value(sales_data, 10),
-                        self.row_value(purchase_data or [], 10),
-                    ),
-                    self.row_value(sales_data, 11),
-                    self.row_value(sales_data, 12),
-                    "",
-                    "",
-                    "",
-                ])
-
-            if purchase_data:
-                output_rows.append([
-                    "",
-                    "",
-                    self.row_value(purchase_data, 4),
-                    self.row_value(purchase_data, 5),
-                    self.row_value(purchase_data, 6),
-                    self.row_value(purchase_data, 7),
-                    self.row_value(purchase_data, 8),
-                    self.row_value(purchase_data, 9),
-                    self.row_value(purchase_data, 10),
-                    "",
-                    self.row_value(purchase_data, 11),
-                    self.row_value(purchase_data, 12),
-                    "",
-                    "",
-                    "",
-                ])
-
-        return output_rows
+        return extract_sp_rows_from_source(rows)
 
     def extract_ytic_tables(
         self,
         ytic_file: str,
         final_quantity_map: Dict[QuantityKey, int],
     ) -> Dict[str, Any]:
-        workbook_rows = self.read_workbook_rows(ytic_file)
-        lower_name_map = {name.lower(): name for name in workbook_rows}
-        source_sheet_name = lower_name_map.get("源表") or next(iter(workbook_rows))
-        source_rows = workbook_rows[source_sheet_name]
-
-        size_rows = []
-        if "提取尺寸表" in workbook_rows:
-            size_rows = self.extract_ytic_size_rows_from_sheet(
-                workbook_rows["提取尺寸表"],
-                final_quantity_map,
-            )
-        if not size_rows:
-            size_rows = self.extract_ytic_size_rows_from_source(source_rows, final_quantity_map)
-
-        if "提取目的地表" in workbook_rows:
-            destination_headers, destination_rows = self.read_sheet_table(workbook_rows["提取目的地表"])
-        else:
-            destination_headers = list(YTIC_DESTINATION_HEADERS)
-            destination_rows = self.extract_destination_rows_from_source(source_rows)
-        destination_headers = self.standardize_ytic_headers(destination_headers, YTIC_DESTINATION_HEADERS)
-
-        if "提取SP表" in workbook_rows:
-            sp_headers, sp_rows = self.read_sheet_table(workbook_rows["提取SP表"])
-        else:
-            sp_headers = list(YTIC_SP_HEADERS)
-            sp_rows = self.extract_sp_rows_from_source(source_rows)
-        sp_headers = self.standardize_ytic_headers(sp_headers, YTIC_SP_HEADERS)
-
-        quantity_map: Dict[QuantityKey, int] = {}
-        quantity_order: List[QuantityKey] = []
-        po_set = set()
-        po_order: List[str] = []
-        for row in size_rows:
-            po_key = row["po"]
-            article_key = row["article"]
-            size_key = row["size"]
-            quantity = row["quantity"]
-            if po_key not in po_set:
-                po_order.append(po_key)
-                po_set.add(po_key)
-            key = (po_key, article_key, size_key)
-            if key not in quantity_map:
-                quantity_order.append(key)
-            quantity_map[key] = quantity_map.get(key, 0) + quantity
-
-        return {
-            "size_rows": size_rows,
-            "quantity_map": quantity_map,
-            "quantity_order": quantity_order,
-            "po_set": po_set,
-            "po_order": po_order,
-            "destination_headers": destination_headers,
-            "destination_rows": destination_rows,
-            "sp_headers": sp_headers,
-            "sp_rows": sp_rows,
-            "source_sheet": source_sheet_name,
-        }
-
-    @staticmethod
-    def status_for_quantities(final_quantity: Optional[int], ytic_quantity: Optional[int]) -> str:
-        if final_quantity is None:
-            return CHECK_YTIC_ONLY
-        if ytic_quantity is None:
-            return CHECK_FINAL_ONLY
-        if final_quantity == ytic_quantity:
-            return CHECK_OK
-        return CHECK_QTY_DIFF
+        return extract_ytic_tables(ytic_file, final_quantity_map)
 
     @staticmethod
     def size_check_remark(status: str) -> Optional[str]:
