@@ -17,6 +17,8 @@ VALIDATE_SHARED_UPLOADS="${TOS_BACKEND_VALIDATE_SHARED_UPLOADS:-1}"
 IDENTITY_LOCAL_READINESS_URL="${TOS_IDENTITY_LOCAL_READINESS_URL:-http://127.0.0.1:18088/actuator/health/readiness}"
 ALLOW_SAME_ORIGIN_CLOUDREVE="${TOS_ALLOW_SAME_ORIGIN_CLOUDREVE:-0}"
 ALLOW_INSECURE_HTTP="${TOS_ALLOW_INSECURE_HTTP:-0}"
+USE_PREBUILT_IDENTITY_JAR="${TOS_USE_PREBUILT_IDENTITY_JAR:-0}"
+ENABLE_FASTAPI_IDENTITY="${TOS_ENABLE_FASTAPI_IDENTITY:-0}"
 PUBLIC_CURL_PROTOCOL="=https"
 PERSISTENCE_PREFLIGHT_ERROR="Backend data persistence preflight failed."
 PERSISTENCE_VERIFICATION_ERROR="Backend data persistence verification failed."
@@ -320,6 +322,55 @@ for field in ("registrationEnabled", "passwordResetEnabled"):
 PY
 }
 
+verify_public_identity_write_routing() {
+  local response_body="$PUBLIC_PROBE_DIR/identity-login-write.body"
+  local response_headers="$PUBLIC_PROBE_DIR/identity-login-write.headers"
+  local status
+  local -a transport_args=(--proto "$PUBLIC_CURL_PROTOCOL")
+  if [ "$PUBLIC_CURL_PROTOCOL" = "=https" ]; then
+    transport_args+=(--tlsv1.2)
+  fi
+
+  if ! status="$(curl \
+    --silent \
+    --show-error \
+    "${transport_args[@]}" \
+    --max-redirs 0 \
+    --connect-timeout 10 \
+    --max-time 20 \
+    --request POST \
+    --header 'Accept: application/problem+json, application/json' \
+    --header 'Content-Type: application/json' \
+    --data '{}' \
+    --output "$response_body" \
+    --dump-header "$response_headers" \
+    --write-out '%{http_code}' \
+    "${TOS_IDENTITY_PUBLIC_BASE_URL%/}/api/v1/auth/login")"; then
+    echo "identity login write-route probe could not complete" >&2
+    return 1
+  fi
+
+  if [ "$status" != "403" ]; then
+    echo "identity login write-route probe returned HTTP $status instead of Java CSRF 403" >&2
+    return 1
+  fi
+  if grep -Eiq 'authelia|<html|405 Not Allowed' "$response_headers" "$response_body"; then
+    echo "identity login write-route probe was handled by the wrong ingress" >&2
+    return 1
+  fi
+
+  python3 - "$response_body" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    payload = json.load(handle)
+
+if payload.get("errorCode") != "CSRF_TOKEN_INVALID":
+    raise SystemExit("identity login POST did not reach Java CSRF protection")
+PY
+}
+
 verify_public_cloudreve_ping() {
   probe_public_200_without_authelia \
     "Cloudreve ping" \
@@ -356,6 +407,67 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
 fi
 test -d "$SRC/tms-backend" || { echo "Missing backend source in package"; exit 1; }
 test -d "$SRC/tms-identity-service" || { echo "Missing identity service source in package"; exit 1; }
+case "$USE_PREBUILT_IDENTITY_JAR" in
+  0) ;;
+  1)
+    test -f "$SRC/tms-identity-service/Dockerfile.prebuilt" || {
+      echo "Missing prebuilt identity Dockerfile in package" >&2
+      exit 1
+    }
+    test -f "$SRC/tms-identity-service/target/tms-identity-service-0.1.0-SNAPSHOT.jar" || {
+      echo "Missing prebuilt identity JAR in package" >&2
+      exit 1
+    }
+    test -f "$SRC/deploy/tos-identity/docker-compose.identity-prebuilt.yml" || {
+      echo "Missing prebuilt identity Compose overlay in package" >&2
+      exit 1
+    }
+    ;;
+  *)
+    echo "TOS_USE_PREBUILT_IDENTITY_JAR must be exactly 0 or 1" >&2
+    exit 1
+    ;;
+esac
+case "$ENABLE_FASTAPI_IDENTITY" in
+  0) ;;
+  1)
+    test -f "$SRC/deploy/tos-identity/docker-compose.fastapi-identity.yml" || {
+      echo "Missing FastAPI identity Compose overlay in package" >&2
+      exit 1
+    }
+    test -f "$ROOT/private/tos-fastapi-identity.env" || {
+      echo "Missing server-private FastAPI identity environment" >&2
+      exit 1
+    }
+    test ! -L "$ROOT/private/tos-fastapi-identity.env" || {
+      echo "FastAPI identity environment must not be a symlink" >&2
+      exit 1
+    }
+    test "$(stat -c '%a' "$ROOT/private/tos-fastapi-identity.env")" = 600 || {
+      echo "FastAPI identity environment must use mode 600" >&2
+      exit 1
+    }
+    python3 - "$ROOT/private/tos-fastapi-identity.env" <<'PY'
+import sys
+
+values = {}
+for raw_line in open(sys.argv[1], encoding="utf-8-sig"):
+    line = raw_line.strip()
+    if line and not line.startswith("#") and "=" in line:
+        key, value = line.split("=", 1)
+        values[key] = value
+
+if values.get("TOS_FASTAPI_IDENTITY_MODE") != "server":
+    raise SystemExit("FastAPI identity mode must be server")
+if len(values.get("TOS_FASTAPI_PROXY_SECRET", "")) < 32:
+    raise SystemExit("FastAPI proxy secret is missing or too short")
+PY
+    ;;
+  *)
+    echo "TOS_ENABLE_FASTAPI_IDENTITY must be exactly 0 or 1" >&2
+    exit 1
+    ;;
+esac
 test -d "$SRC/run-observer" || { echo "Missing Run Observer source in package"; exit 1; }
 test -f "$SRC/deploy/run-observer.compose.yml" || { echo "Missing Run Observer compose overlay in package"; exit 1; }
 test -f "$SRC/deploy/run-observer.env.example" || { echo "Missing Run Observer environment contract in package"; exit 1; }
@@ -556,6 +668,13 @@ else
   : # AI monitoring will not be reported as active unless Run Observer is enabled.
 fi
 
+if [ "$USE_PREBUILT_IDENTITY_JAR" = "1" ]; then
+  ACTIVE_COMPOSE_ARGS+=(-f "$SRC/deploy/tos-identity/docker-compose.identity-prebuilt.yml")
+fi
+if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
+  ACTIVE_COMPOSE_ARGS+=(-f "$SRC/deploy/tos-identity/docker-compose.fastapi-identity.yml")
+fi
+
 docker_compose() {
   sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
 }
@@ -629,6 +748,12 @@ cp -a "$SRC/tms-identity-service/src" tms-identity-service/
 cp -a "$SRC/tms-identity-service/pom.xml" tms-identity-service/
 cp -a "$SRC/tms-identity-service/Dockerfile" tms-identity-service/
 cp -a "$SRC/tms-identity-service/.dockerignore" tms-identity-service/
+if [ "$USE_PREBUILT_IDENTITY_JAR" = "1" ]; then
+  cp -a "$SRC/tms-identity-service/Dockerfile.prebuilt" tms-identity-service/
+  mkdir -p tms-identity-service/target
+  rm -f tms-identity-service/target/tms-identity-service-*.jar
+  cp -a "$SRC/tms-identity-service/target/tms-identity-service-0.1.0-SNAPSHOT.jar" tms-identity-service/target/
+fi
 
 rm -rf run-observer
 cp -a "$SRC/run-observer" run-observer
@@ -690,6 +815,10 @@ if [ -n "$RUN_OBSERVER_SERVICE" ]; then
 else
   docker_compose up -d tos-backend tos-frontend
 fi
+if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
+  test "$(docker_compose exec -T tos-backend printenv TOS_FASTAPI_IDENTITY_MODE)" = server
+  docker_compose exec -T tos-backend sh -lc 'test "${#TOS_FASTAPI_PROXY_SECRET}" -ge 32'
+fi
 if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
   BACKEND_CONTAINER_ID=""
   if ! read_single_nonempty_command_line \
@@ -723,6 +852,8 @@ cleanup_public_probe_dir() {
     "$PUBLIC_PROBE_DIR/identity-readiness.body" \
     "$PUBLIC_PROBE_DIR/identity-capabilities.body" \
     "$PUBLIC_PROBE_DIR/identity-capabilities.headers" \
+    "$PUBLIC_PROBE_DIR/identity-login-write.body" \
+    "$PUBLIC_PROBE_DIR/identity-login-write.headers" \
     "$PUBLIC_PROBE_DIR/cloudreve-ping.body" \
     "$PUBLIC_PROBE_DIR/cloudreve-ping.headers"
   rmdir -- "$PUBLIC_PROBE_DIR" 2>/dev/null || true
@@ -737,6 +868,7 @@ if [ -n "$RUN_OBSERVER_SERVICE" ]; then
 fi
 wait_for_command "public TOS portal" verify_public_tos_portal
 wait_for_command "public identity capabilities" verify_public_identity_capabilities
+wait_for_command "public identity login write route" verify_public_identity_write_routing
 wait_for_command "public Cloudreve ping" verify_public_cloudreve_ping
 
 load_release_update_write_token() {

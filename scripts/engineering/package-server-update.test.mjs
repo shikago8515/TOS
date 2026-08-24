@@ -246,6 +246,7 @@ output_file=""
 headers_file=""
 write_status=0
 url=""
+method="GET"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --output)
@@ -260,6 +261,10 @@ while [ "$#" -gt 0 ]; do
       shift
       write_status=1
       ;;
+    --request)
+      shift
+      method="$1"
+      ;;
     http://*|https://*)
       url="$1"
       ;;
@@ -269,17 +274,24 @@ done
 if [ -n "$EVENT_LOG" ]; then printf '%s\\n' health >> "$EVENT_LOG"; fi
 if [ -n "$HEALTH_MARKER" ]; then touch "$HEALTH_MARKER"; fi
 if [ -n "$headers_file" ]; then
-  printf 'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n' > "$headers_file"
+  if [ "$method" = "POST" ] && [[ "$url" = *api/v1/auth/login ]]; then
+    printf 'HTTP/1.1 403 Forbidden\\r\\nContent-Type: application/problem+json\\r\\n\\r\\n' > "$headers_file"
+  else
+    printf 'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n' > "$headers_file"
+  fi
 fi
 if [ -n "$output_file" ]; then
   case "$url" in
     *actuator/health/readiness*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
     *api/v1/auth/capabilities*) printf '%s\\n' '{"registrationEnabled":true,"passwordResetEnabled":true}' > "$output_file" ;;
+    *api/v1/auth/login*) printf '%s\\n' '{"errorCode":"CSRF_TOKEN_INVALID"}' > "$output_file" ;;
     *api/v4/site/ping*) printf '%s\\n' '{"code":0,"data":"ok"}' > "$output_file" ;;
     *) printf '%s\\n' '<!doctype html><html><head><title>TOS</title></head><body><div id="app"></div></body></html>' > "$output_file" ;;
   esac
 fi
-if [ "$write_status" = "1" ]; then printf '200'; fi
+if [ "$write_status" = "1" ]; then
+  if [ "$method" = "POST" ] && [[ "$url" = *api/v1/auth/login ]]; then printf '403'; else printf '200'; fi
+fi
 exit 0
 `
 }
@@ -920,6 +932,7 @@ test('public server apply validates all three mounts before and after deployment
     'health',
     'health',
     'health',
+    'health',
     'success',
   ])
 })
@@ -1238,7 +1251,10 @@ test('single-mount mode omits the shared uploads validator argument and still ve
 })
 
 test('server apply script removes deploy-owned top-level files after backup and before copy', async () => {
-  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+  const deployScript = (await readFile(
+    new URL('../server/apply-server-update.sh', import.meta.url),
+    'utf8',
+  )).replace(/\r\n?/g, '\n')
   const backendBackup = 'cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"'
   const frontendBackup = 'cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"'
   const versionBackup = 'cp -a app-version.json "backups/app-version.$DEPLOY_ID.json"'
@@ -1431,6 +1447,10 @@ test('server apply script rejects redirects and Authelia before reporting public
   assert.match(deployScript, /public portal did not return the TOS application shell/)
   assert.match(deployScript, /\/api\/v1\/auth\/capabilities/)
   assert.match(deployScript, /"registrationEnabled", "passwordResetEnabled"/)
+  assert.match(deployScript, /wait_for_command "public identity login write route"/)
+  assert.match(deployScript, /identity login POST did not reach Java CSRF protection/)
+  assert.match(deployScript, /CSRF_TOKEN_INVALID/)
+  assert.match(deployScript, /405 Not Allowed/)
   assert.match(deployScript, /wait_for_command "public Cloudreve ping"/)
   assert.match(deployScript, /\/api\/v4\/site\/ping/)
   assert.match(deployScript, /Cloudreve ping response does not match the Cloudreve v4 contract/)
@@ -1439,13 +1459,15 @@ test('server apply script rejects redirects and Authelia before reporting public
   const readinessIndex = deployScript.indexOf('wait_for_command "identity readiness"')
   const portalProbeIndex = deployScript.indexOf('wait_for_command "public TOS portal"')
   const capabilitiesProbeIndex = deployScript.indexOf('wait_for_command "public identity capabilities"')
+  const loginWriteProbeIndex = deployScript.indexOf('wait_for_command "public identity login write route"')
   const cloudreveProbeIndex = deployScript.indexOf('wait_for_command "public Cloudreve ping"')
   const successIndex = deployScript.indexOf('echo "Applied TOS server update')
 
   assert(identityStartIndex < readinessIndex)
   assert(readinessIndex < portalProbeIndex)
   assert(portalProbeIndex < capabilitiesProbeIndex)
-  assert(capabilitiesProbeIndex < cloudreveProbeIndex)
+  assert(capabilitiesProbeIndex < loginWriteProbeIndex)
+  assert(loginWriteProbeIndex < cloudreveProbeIndex)
   assert(cloudreveProbeIndex < successIndex)
 })
 
@@ -1571,6 +1593,14 @@ test('local Beijing deployment script packages, uploads, and applies the standar
     packageJson.scripts['server:deploy:beijing'],
     'node scripts/server/run-deploy-beijing-from-local.mjs',
   )
+  assert.equal(
+    packageJson.scripts['server:deploy:beijing:http'],
+    'node scripts/server/run-deploy-beijing-from-local.mjs --allow-same-origin-cloudreve --allow-insecure-http',
+  )
+  assert.equal(
+    packageJson.scripts['server:deploy:beijing:http:dry-run'],
+    'node scripts/server/run-deploy-beijing-from-local.mjs --dry-run --skip-fetch --allow-same-origin-cloudreve --allow-insecure-http',
+  )
   assert.match(deployWrapper, /spawn\(/)
   assert.match(deployWrapper, /spawnSync\('where\.exe', \['pwsh\.exe'\]/)
   assert.match(deployWrapper, /pwshLookup\.status === 0 \? 'pwsh\.exe' : 'powershell\.exe'/)
@@ -1598,6 +1628,12 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /scp/)
   assert.match(deployScript, /ssh/)
   assert.match(deployScript, /deploy\/apply-server-update\.sh/)
+  assert.match(deployScript, /deploy\/configure-beijing-integrated-http-edge\.sh/)
+  assert.match(deployScript, /TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES/)
+  assert.match(deployScript, /TOS_USE_PREBUILT_IDENTITY_JAR="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
+  assert.match(deployScript, /TOS_ENABLE_FASTAPI_IDENTITY="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
+  assert.match(deployWrapper, /allowsameorigincloudreve/)
+  assert.match(deployWrapper, /allowinsecurehttp/)
   assert.match(deployScript, /TOS_DOCKER_NO_CACHE/)
   assert.match(deployScript, /Get-RequiredProcessEnvironmentValue/)
   assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
@@ -1996,9 +2032,9 @@ test('Beijing deployment rejects unsafe remote parameters before local Git or ne
     process.execPath,
     [
       deployWrapperPath,
-      '--dryrun',
-      '--skipfetch',
-      '--remotehost',
+      '--dry-run',
+      '--skip-fetch',
+      '--remote-host',
       'beijing.example.invalid;Write-Output-PWNED',
     ],
     {
@@ -2022,6 +2058,27 @@ test('server package frontend build uses the real npm CLI instead of local npm s
   assert.match(packageScript, /runCommand\(process\.execPath, \[npmCli, '--prefix', 'tms-frontend', 'run', 'build'\]/)
   assert.doesNotMatch(packageScript, /process\.platform === 'win32' \? 'npm\.cmd' : 'npm'/)
   assert.doesNotMatch(packageScript, /runCommand\(npmBin, \['--prefix', 'tms-frontend', 'run', 'build'\]/)
+})
+
+test('server package builds the Identity JAR locally for the prebuilt runtime image', async () => {
+  const packageScript = await readFile(new URL('./package-server-update.mjs', import.meta.url), 'utf8')
+  const prebuiltDockerfile = await readFile(
+    new URL('../../tms-identity-service/Dockerfile.prebuilt', import.meta.url),
+    'utf8',
+  )
+  const prebuiltCompose = await readFile(
+    new URL('../../deploy/tos-identity/docker-compose.identity-prebuilt.yml', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(packageScript, /runIdentityJarBuild\(root\)/)
+  assert.match(packageScript, /'mvn\.cmd'\s*:\s*'mvn'/)
+  assert.match(packageScript, /\['-B', '-DskipTests', 'package'\]/)
+  assert.match(packageScript, /tms-identity-service-0\.1\.0-SNAPSHOT\.jar/)
+  assert.match(prebuiltDockerfile, /^FROM eclipse-temurin:21-jre-alpine/m)
+  assert.match(prebuiltDockerfile, /COPY target\/tms-identity-service-\*\.jar \/app\/app\.jar/)
+  assert.doesNotMatch(prebuiltDockerfile, /\bFROM maven:/)
+  assert.match(prebuiltCompose, /dockerfile:\s*Dockerfile\.prebuilt/)
 })
 
 test('rejects release notes that are not synced to the app version', async () => {
@@ -2196,6 +2253,7 @@ test('creates a server update archive with LF-normalized migration tools and mat
 
   assert(entries.includes('deploy/manifest.json'))
   assert(entries.includes('deploy/apply-server-update.sh'))
+  assert(entries.includes('deploy/configure-beijing-integrated-http-edge.sh'))
   assert(entries.includes('deploy/migrate-backend-data.py'))
   assert(entries.includes('deploy/validate-backend-persistence.py'))
   assert.equal(entries.filter((entry) => entry === 'deploy/migrate-backend-data.py').length, 1)
@@ -2206,6 +2264,8 @@ test('creates a server update archive with LF-normalized migration tools and mat
   assert(entries.includes('tms-identity-service/pom.xml'))
   assert(entries.includes('tms-identity-service/src/main/java/Application.java'))
   assert(entries.includes('tms-identity-service/Dockerfile'))
+  assert(entries.includes('tms-identity-service/Dockerfile.prebuilt'))
+  assert(entries.includes('tms-identity-service/target/tms-identity-service-0.1.0-SNAPSHOT.jar'))
   assert(entries.includes('tms-identity-service/.dockerignore'))
   assert(entries.includes('deploy/tos-identity/README.md'))
   assert(entries.includes('deploy/tos-identity/docker-compose.identity.example.yml'))
@@ -2445,6 +2505,10 @@ async function createFixture({
 
   await writeText(join(root, 'scripts', 'server', 'apply-server-update.sh'), '#!/usr/bin/env bash\r\n')
   await writeText(
+    join(root, 'scripts', 'server', 'configure-beijing-integrated-http-edge.sh'),
+    '#!/usr/bin/env bash\r\n',
+  )
+  await writeText(
     join(root, 'scripts', 'server', 'validate-backend-persistence.py'),
     'print("validate persistence")\r\n',
   )
@@ -2466,7 +2530,12 @@ async function createFixture({
   await writeText(join(root, 'tms-identity-service', 'pom.xml'), '<project></project>\n')
   await writeText(join(root, 'tms-identity-service', 'src', 'main', 'java', 'Application.java'), 'class Application {}\n')
   await writeText(join(root, 'tms-identity-service', 'Dockerfile'), 'FROM eclipse-temurin:21-jre\n')
+  await writeText(join(root, 'tms-identity-service', 'Dockerfile.prebuilt'), 'FROM eclipse-temurin:21-jre\n')
   await writeText(join(root, 'tms-identity-service', '.dockerignore'), '.env*\ntarget/\n')
+  await writeText(
+    join(root, 'tms-identity-service', 'target', 'tms-identity-service-0.1.0-SNAPSHOT.jar'),
+    'fixture-jar\n',
+  )
 
   await writeText(join(root, 'deploy', 'tos-identity', 'README.md'), '# Identity deployment templates\n')
   await writeText(
@@ -2480,6 +2549,14 @@ async function createFixture({
   await writeText(
     join(root, 'deploy', 'tos-identity', 'nginx-cloudreve-independent-server.example.conf'),
     'server { listen 443 ssl; }\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'docker-compose.identity-prebuilt.yml'),
+    'services:\n  tos-identity:\n    build:\n      dockerfile: Dockerfile.prebuilt\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'docker-compose.fastapi-identity.yml'),
+    'services:\n  tos-backend:\n    env_file: ./private/tos-fastapi-identity.env\n',
   )
   await writeText(
     join(root, 'deploy', 'tos-identity', 'nginx-cloudreve-integrated.locations.conf'),

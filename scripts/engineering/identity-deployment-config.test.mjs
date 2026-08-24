@@ -54,6 +54,11 @@ test('identity proxy locations explicitly disable inherited outer authentication
   assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off'])
   assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off'])
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
+  assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
+  assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
+  const identityBody = locationBody(source, '^~', '/tos/identity-api/')
+  assert.deepEqual(directiveValues(identityBody, 'proxy_pass'), ['http://127.0.0.1:18088/'])
+  assert.doesNotMatch(identityBody, /\blimit_except\b/)
   assert.match(source, /location\s+=\s+\/_tos_identity_authz/)
   assert.match(source, /\binternal;/)
   assert.match(source, /^\s*proxy_set_header\s+X-Forwarded-For\s+\$remote_addr;/mi)
@@ -284,6 +289,24 @@ test('deployment README keeps the Java and integrated Cloudreve SSO boundary exp
   assert.match(source, /25 秒/)
   assert.match(source, /不得给 `\/api\/admin\/run-observer\/`/)
   assert.match(source, /任何非 200、TLS\/DNS 错误，或响应头\/正文中出现 Authelia/)
+})
+
+test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies login POST routing', async () => {
+  const source = await readRepoFile('scripts', 'server', 'configure-beijing-integrated-http-edge.sh')
+
+  assert.match(source, /TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK/)
+  assert.match(source, /\[ "\$RISK_ACK" = "YES" \]/)
+  assert.match(source, /temporary Beijing origin must be exactly http:\/\/218\.240\.184\.58/)
+  assert.match(source, /sqlite3\.connect\(f"file:\{source\}\?mode=ro"/)
+  assert.match(source, /PRAGMA integrity_check/)
+  assert.match(source, /rollback\(\)/)
+  assert.match(source, /Dockerfile\.prebuilt/)
+  assert.match(source, /TOS_FASTAPI_IDENTITY_MODE=server/)
+  assert.match(source, /TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP/)
+  assert.match(source, /api\/v1\/auth\/login/)
+  assert.match(source, /CSRF_TOKEN_INVALID/)
+  assert.match(source, /405 Not Allowed/)
+  assert.match(source, /BACKEND_UNAUTH/)
 })
 
 test('Ticket owner deployment trusts only Java-overwritten proxy identity', async () => {

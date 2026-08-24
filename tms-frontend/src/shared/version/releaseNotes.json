@@ -8,7 +8,8 @@
     "发布 1.0.0-beta.3.166"
   ],
   "fixed": [
-    "修复验货报告筛选下载已选择工厂仍被拒绝，以及 TradeBeyond 新格式工厂 domainId 为空导致 HTTP 409 的问题"
+    "修复验货报告筛选下载已选择工厂仍被拒绝，以及 TradeBeyond 新格式工厂 domainId 为空导致 HTTP 409 的问题",
+    "修复北京统一登录 POST 请求误入静态前端并返回 HTML 405 的问题，发布验收会验证 Java CSRF 响应"
   ],
   "modules": [],
   "sections": []

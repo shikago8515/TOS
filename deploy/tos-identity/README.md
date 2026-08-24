@@ -46,7 +46,7 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    不同 hostname；启用同源 SSO 模式时，两者必须使用完全相同的 scheme、hostname、port，
    且云盘固定部署在 `/tos/cloudreve/`。Electron 的 `file://` 页面没有可用于解析相对地址的
    Web origin，因此云盘入口不得只写相对路径。
-   证书尚未就绪时可短期同时设置 `TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP=true`、
+证书尚未就绪时可短期同时设置 `TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP=true`、
    `TOS_ALLOW_INSECURE_HTTP=1`，并改用非 `__Host-`、非 Secure Cookie；该模式不会默认开启，
    TLS 上线后必须撤销。
 5. 生成至少 32 字节的网关随机密钥，并让 Nginx 私有片段与
@@ -134,6 +134,19 @@ export TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1
 时三项 origin 必须完全一致，并固定使用上述三个 `/tos/` 子路径。临时 HTTP 过渡还必须显式
 设置 `TOS_ALLOW_INSECURE_HTTP=1`，否则发布脚本会在复制文件前拒绝执行。
 
+北京临时 HTTP 同源入口使用
+`scripts/server/configure-beijing-integrated-http-edge.sh`。脚本只有在显式传入
+`TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES` 时才执行，并为 Java 环境、Cloudreve SQLite、
+systemd 与 Nginx 创建回滚备份。验收不仅检查 capabilities GET，还会向登录路径发送一个
+不带 CSRF 的空 POST；必须得到 Java 的 `CSRF_TOKEN_INVALID` JSON 403，任何静态 Nginx
+HTML 405 都会让发布失败并回滚。
+
+正式服务器包包含本机 Maven 构建并测试过的 Identity JAR，以及
+`Dockerfile.prebuilt` / `docker-compose.identity-prebuilt.yml`。服务器只组装 JRE 运行镜像，
+不安装 Maven，也不在部署期间下载 Java 依赖。设置
+`TOS_USE_PREBUILT_IDENTITY_JAR=1` 才启用预构建 JAR；标准北京同源发布入口会显式传入该值，
+通用更新脚本为了兼容旧包保持默认值 `0`。
+
 服务启动后，包内脚本依次执行以下 fail-closed 探针：
 
 1. 本机 `http://127.0.0.1:18088/actuator/health/readiness` 必须返回 HTTP 200，且 JSON
@@ -142,7 +155,9 @@ export TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1
    是换皮后的认证网关 HTML。
 3. identity base 下的 `/api/v1/auth/capabilities` 必须直接返回 200，且 JSON 同时包含布尔型
    `registrationEnabled` 和 `passwordResetEnabled`。
-4. Cloudreve base 下的 `/api/v4/site/ping` 必须直接返回 200，且响应符合 Cloudreve v4
+4. identity base 下的 `/api/v1/auth/login` 空 POST 必须返回 Java 的
+   `CSRF_TOKEN_INVALID` JSON 403；静态前端 Nginx 的 HTML 405 不得通过。
+5. Cloudreve base 下的 `/api/v4/site/ping` 必须直接返回 200，且响应符合 Cloudreve v4
    `code=0` 与非空版本字符串契约。
 
 公开探针不跟随重定向；任何非 200、TLS/DNS 错误，或响应头/正文中出现 Authelia，都会让

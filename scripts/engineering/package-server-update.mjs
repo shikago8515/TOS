@@ -23,6 +23,10 @@ const migrationToolPaths = [
     target: 'deploy/validate-backend-persistence.py',
   },
 ]
+const edgeConfiguratorPath = {
+  source: 'scripts/server/configure-beijing-integrated-http-edge.sh',
+  target: 'deploy/configure-beijing-integrated-http-edge.sh',
+}
 
 const deployablePaths = [
   'app-version.json',
@@ -39,9 +43,13 @@ const deployablePaths = [
   'tms-identity-service/pom.xml',
   'tms-identity-service/src',
   'tms-identity-service/Dockerfile',
+  'tms-identity-service/Dockerfile.prebuilt',
   'tms-identity-service/.dockerignore',
+  'tms-identity-service/target/tms-identity-service-0.1.0-SNAPSHOT.jar',
   'deploy/tos-identity/README.md',
   'deploy/tos-identity/docker-compose.identity.example.yml',
+  'deploy/tos-identity/docker-compose.identity-prebuilt.yml',
+  'deploy/tos-identity/docker-compose.fastapi-identity.yml',
   'deploy/tos-identity/nginx-cloudreve-independent-server.example.conf',
   'deploy/tos-identity/nginx-cloudreve-integrated.locations.conf',
   'deploy/tos-identity/cloudreve-sso-bridge.service.example',
@@ -170,6 +178,7 @@ export async function createServerPackage({
 
   if (!skipBuild) {
     await runFrontendBuild(root, backendUrl)
+    await runIdentityJarBuild(root)
   }
 
   await assertDeployablePathsExist(root)
@@ -228,6 +237,12 @@ async function stageDeployableFiles({ repoRoot, stagingRoot, manifest }) {
     stagingRoot,
     'scripts/server/apply-server-update.sh',
     'deploy/apply-server-update.sh',
+  )
+  await copyTextFileWithLf(
+    repoRoot,
+    stagingRoot,
+    edgeConfiguratorPath.source,
+    edgeConfiguratorPath.target,
   )
   const migrationTools = []
   for (const tool of migrationToolPaths) {
@@ -301,6 +316,10 @@ async function assertDeployablePathsExist(repoRoot) {
     resolve(repoRoot, 'scripts/server/apply-server-update.sh'),
     'scripts/server/apply-server-update.sh',
   )
+  await assertPathExists(
+    resolve(repoRoot, edgeConfiguratorPath.source),
+    edgeConfiguratorPath.source,
+  )
   for (const tool of migrationToolPaths) {
     await assertPathExists(resolve(repoRoot, tool.source), tool.source)
   }
@@ -369,6 +388,14 @@ async function runFrontendBuild(repoRoot, backendUrl) {
       ...process.env,
       VITE_BACKEND_URL: backendUrl,
     },
+  })
+}
+
+async function runIdentityJarBuild(repoRoot) {
+  const executable = process.platform === 'win32' ? 'mvn.cmd' : 'mvn'
+  await runCommand(executable, ['-B', '-DskipTests', 'package'], {
+    cwd: resolve(repoRoot, 'tms-identity-service'),
+    shell: process.platform === 'win32',
   })
 }
 

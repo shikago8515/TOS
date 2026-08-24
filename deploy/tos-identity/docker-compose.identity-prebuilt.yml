@@ -1,0 +1,8 @@
+services:
+  tos-identity:
+    # Formal server packages carry a JAR built and tested on the release
+    # workstation. The server only assembles the small JRE image and never
+    # downloads Maven or Java dependencies during deployment.
+    build:
+      context: ./tms-identity-service
+      dockerfile: Dockerfile.prebuilt
