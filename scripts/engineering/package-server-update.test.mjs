@@ -2076,9 +2076,15 @@ test('server package builds the Identity JAR locally for the prebuilt runtime im
   assert.match(packageScript, /\['-B', '-DskipTests', 'package'\]/)
   assert.match(packageScript, /tms-identity-service-0\.1\.0-SNAPSHOT\.jar/)
   assert.match(prebuiltDockerfile, /^FROM eclipse-temurin:21-jre-alpine/m)
-  assert.match(prebuiltDockerfile, /COPY target\/tms-identity-service-\*\.jar \/app\/app\.jar/)
+  assert.match(
+    prebuiltDockerfile,
+    /COPY --chown=10001:10001 target\/tms-identity-service-\*\.jar \/app\/app\.jar/,
+  )
   assert.doesNotMatch(prebuiltDockerfile, /\bFROM maven:/)
+  assert.doesNotMatch(prebuiltDockerfile, /^\s*RUN\s+apk\b/m)
+  assert.match(prebuiltDockerfile, /USER 10001:10001/)
   assert.match(prebuiltCompose, /dockerfile:\s*Dockerfile\.prebuilt/)
+  assert.match(prebuiltCompose, /test:\s*\["CMD-SHELL",\s*"kill -0 1"\]/)
 })
 
 test('rejects release notes that are not synced to the app version', async () => {

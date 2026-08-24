@@ -6,3 +6,6 @@ services:
     build:
       context: ./tms-identity-service
       dockerfile: Dockerfile.prebuilt
+    # 预置镜像不在线安装 wget；公共发布脚本会另行校验真实 readiness URL。
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
