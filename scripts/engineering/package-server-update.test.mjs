@@ -153,7 +153,7 @@ function toBashArgumentPath(filePath) {
 
 function resolveLinuxBehaviorRuntime() {
   if (process.platform !== 'win32') {
-    return { command: 'bash', prefixArguments: [] }
+    return { command: 'bash', prefixArguments: [], bashArguments: [] }
   }
 
   const probe = spawnSync(
@@ -162,7 +162,7 @@ function resolveLinuxBehaviorRuntime() {
     { stdio: 'ignore' },
   )
   return probe.status === 0
-    ? { command: 'wsl.exe', prefixArguments: ['-e'] }
+    ? { command: 'wsl.exe', prefixArguments: ['-e'], bashArguments: ['bash'] }
     : null
 }
 
@@ -179,6 +179,35 @@ function toLinuxBehaviorPath(runtime, filePath) {
   assert.equal(converted.status, 0, converted.stderr)
   return converted.stdout.trim()
 }
+
+function buildLinuxBehaviorBashArguments(runtime, behaviorScript, scriptArguments = []) {
+  return [
+    ...runtime.prefixArguments,
+    ...runtime.bashArguments,
+    '-c',
+    behaviorScript,
+    'fixture',
+    ...scriptArguments,
+  ]
+}
+
+test('native Linux behavior runtime executes Bash without treating the executable as a script file', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, () => {
+  const bashCommand = resolveBehaviorBashCommand()
+  assert(bashCommand)
+  const result = spawnSync(
+    bashCommand,
+    buildLinuxBehaviorBashArguments(
+      { command: bashCommand, prefixArguments: [], bashArguments: [] },
+      'printf native-linux-runtime-ok',
+    ),
+    { encoding: 'utf8' },
+  )
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, 'native-linux-runtime-ok')
+})
 
 function createComposeDocument({ hostDataDir, hostUploadsDir, containerDataDir, variant = 'valid' }) {
   const volumes = [
@@ -1012,7 +1041,7 @@ test ! -e "$outside_root/missing-leaf"
 `
   const result = spawnSync(
     linuxRuntime.command,
-    [...linuxRuntime.prefixArguments, 'bash', '-c', behaviorScript, 'fixture', ...linuxPaths],
+    buildLinuxBehaviorBashArguments(linuxRuntime, behaviorScript, linuxPaths),
     { encoding: 'utf8' },
   )
 
