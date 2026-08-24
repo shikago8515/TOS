@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.170](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.169...v1.0.0-beta.3.170) (2026-08-24)
+
+### Bug Fixes
+
+* preserve dynamic Beijing account count during deploy ([ad2ca35](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ad2ca354aa94a07fce9893c3fce3036db0e2be9b))
+* restore Beijing automation updates and avatar storage ([c77dde9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c77dde9849ddec8368db18f77062f118cf09b170))
+
 ## [1.0.0-beta.3.169](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.168...v1.0.0-beta.3.169) (2026-08-24)
 
 ### Bug Fixes

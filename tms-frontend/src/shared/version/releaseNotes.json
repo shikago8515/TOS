@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.169",
+  "version": "1.0.0-beta.3.170",
   "date": "2026-08-24",
-  "noticeId": "2026-08-24-v1.0.0-beta.3.169",
+  "noticeId": "2026-08-24-v1.0.0-beta.3.170",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "信任北京双入口来源",
-    "统一修复受保护写请求鉴权"
+    "preserve dynamic Beijing account count during deploy",
+    "restore Beijing automation updates and avatar storage"
   ],
   "modules": [],
   "sections": []
