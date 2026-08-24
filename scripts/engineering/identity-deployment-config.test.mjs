@@ -365,6 +365,7 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
   assert.match(source, /Dockerfile\.prebuilt/)
   assert.match(source, /TOS_FASTAPI_IDENTITY_MODE=server/)
   assert.match(source, /TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP/)
+  assert.match(source, /initialize_default_user_quota/)
   assert.match(source, /api\/v1\/auth\/login/)
   assert.match(source, /CSRF_TOKEN_INVALID/)
   assert.match(source, /405 Not Allowed/)

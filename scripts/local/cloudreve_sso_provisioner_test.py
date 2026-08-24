@@ -7,8 +7,10 @@ import unittest
 from pathlib import Path
 
 from scripts.local.cloudreve_sso_provisioner import (
+    DEFAULT_USER_QUOTA_BYTES,
     ProvisioningError,
     configure_local_runtime,
+    initialize_default_user_quota,
     provision_account,
 )
 
@@ -24,6 +26,7 @@ class CloudreveSsoProvisionerTest(unittest.TestCase):
                 id INTEGER PRIMARY KEY,
                 deleted_at datetime NULL,
                 name TEXT NOT NULL,
+                max_storage INTEGER NOT NULL DEFAULT 1073741824,
                 storage_policy_id INTEGER NULL
             );
             CREATE TABLE settings (
@@ -151,6 +154,31 @@ class CloudreveSsoProvisionerTest(unittest.TestCase):
                     "displayName": "User",
                 },
             )
+
+    def test_initializes_20g_quota_once_and_preserves_later_admin_changes(self) -> None:
+        self.assertEqual("configured", initialize_default_user_quota(self.database_path))
+
+        connection = sqlite3.connect(self.database_path)
+        quota = connection.execute("SELECT max_storage FROM groups WHERE id = 2").fetchone()[0]
+        marker = connection.execute(
+            "SELECT value FROM settings WHERE name = 'tos_default_user_quota_20g_v1'"
+        ).fetchone()[0]
+        connection.execute("UPDATE groups SET max_storage = ? WHERE id = 2", (8 * 1024**3,))
+        connection.commit()
+        connection.close()
+
+        self.assertEqual(DEFAULT_USER_QUOTA_BYTES, quota)
+        self.assertEqual(str(DEFAULT_USER_QUOTA_BYTES), marker)
+        self.assertEqual("exists", initialize_default_user_quota(self.database_path))
+
+        connection = sqlite3.connect(self.database_path)
+        admin_quota = connection.execute("SELECT max_storage FROM groups WHERE id = 2").fetchone()[0]
+        marker_count = connection.execute(
+            "SELECT count(*) FROM settings WHERE name = 'tos_default_user_quota_20g_v1'"
+        ).fetchone()[0]
+        connection.close()
+        self.assertEqual(8 * 1024**3, admin_quota)
+        self.assertEqual(1, marker_count)
 
     def test_configures_only_loopback_url_and_local_storage_policy(self) -> None:
         result = configure_local_runtime(

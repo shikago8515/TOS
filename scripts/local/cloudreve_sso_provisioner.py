@@ -20,6 +20,8 @@ MAX_INPUT_BYTES = 16 * 1024
 PASSWORD_SALT_ALPHABET = string.ascii_letters + string.digits
 LOCAL_CLOUDREVE_STORAGE_PREFIX = "/cloudreve/data/"
 LOCAL_CLOUDREVE_HOSTS = {"localhost", "127.0.0.1", "::1"}
+DEFAULT_USER_QUOTA_BYTES = 20 * 1024 * 1024 * 1024
+DEFAULT_USER_QUOTA_MARKER = "tos_default_user_quota_20g_v1"
 
 
 class ProvisioningError(RuntimeError):
@@ -148,6 +150,87 @@ def provision_account(database_path: Path, payload: dict[str, Any]) -> str:
         connection.close()
 
 
+def initialize_default_user_quota(database_path: Path) -> str:
+    """Set the first TOS user-group quota once without overwriting later admin changes."""
+
+    database_path = database_path.resolve(strict=True)
+    if not database_path.is_file():
+        raise ProvisioningError("Cloudreve database is unavailable")
+
+    connection = sqlite3.connect(database_path, timeout=5, isolation_level=None)
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("BEGIN IMMEDIATE")
+
+        default_group = _read_default_group(connection)
+        _assert_ordinary_group(connection, default_group)
+        group_columns = {row[1] for row in connection.execute("PRAGMA table_info(groups)")}
+        if "max_storage" not in group_columns:
+            raise ProvisioningError("Cloudreve group quota column is unavailable")
+
+        marker = connection.execute(
+            "SELECT id, deleted_at FROM settings WHERE name = ? LIMIT 1",
+            (DEFAULT_USER_QUOTA_MARKER,),
+        ).fetchone()
+        if marker and marker[1] is None:
+            connection.execute("COMMIT")
+            return "exists"
+
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f+00:00")
+        group_assignments = ["max_storage = ?"]
+        group_values: list[Any] = [DEFAULT_USER_QUOTA_BYTES]
+        if "updated_at" in group_columns:
+            group_assignments.append("updated_at = ?")
+            group_values.append(timestamp)
+        group_values.append(default_group)
+        updated = connection.execute(
+            f"UPDATE groups SET {', '.join(group_assignments)} "
+            "WHERE id = ? AND deleted_at IS NULL",
+            tuple(group_values),
+        ).rowcount
+        if updated != 1:
+            raise ProvisioningError("Cloudreve default group is unavailable")
+
+        settings_columns = {row[1] for row in connection.execute("PRAGMA table_info(settings)")}
+        if marker:
+            assignments = ["value = ?", "deleted_at = NULL"]
+            values: list[Any] = [str(DEFAULT_USER_QUOTA_BYTES)]
+            if "updated_at" in settings_columns:
+                assignments.append("updated_at = ?")
+                values.append(timestamp)
+            values.append(marker[0])
+            connection.execute(
+                f"UPDATE settings SET {', '.join(assignments)} WHERE id = ?",
+                tuple(values),
+            )
+        else:
+            columns = ["name", "value"]
+            values = [DEFAULT_USER_QUOTA_MARKER, str(DEFAULT_USER_QUOTA_BYTES)]
+            if "created_at" in settings_columns:
+                columns.append("created_at")
+                values.append(timestamp)
+            if "updated_at" in settings_columns:
+                columns.append("updated_at")
+                values.append(timestamp)
+            placeholders = ", ".join("?" for _ in columns)
+            connection.execute(
+                f"INSERT INTO settings ({', '.join(columns)}) VALUES ({placeholders})",
+                tuple(values),
+            )
+
+        connection.execute("COMMIT")
+        return "configured"
+    except Exception:
+        try:
+            connection.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
 def _read_default_group(connection: sqlite3.Connection) -> int:
     row = connection.execute(
         "SELECT value FROM settings WHERE deleted_at IS NULL AND name = 'default_group' LIMIT 1"
@@ -255,6 +338,8 @@ def main() -> int:
         response = {"status": "configured", **result}
     elif operation == "provision_account":
         response = {"status": provision_account(Path(database_value), payload)}
+    elif operation == "initialize_default_user_quota":
+        response = {"status": initialize_default_user_quota(Path(database_value))}
     else:
         raise ProvisioningError("unsupported operation")
     sys.stdout.write(json.dumps(response, separators=(",", ":")))

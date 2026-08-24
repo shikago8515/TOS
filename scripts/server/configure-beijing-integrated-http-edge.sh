@@ -199,6 +199,19 @@ for name in \
   cloudreve_sso_provisioner.py; do
   install -o root -g tosadmin -m 640 "$SRC/scripts/local/$name" "$ROOT/services/cloudreve-sso/$name"
 done
+quota_result="$(
+  printf '%s' '{"operation":"initialize_default_user_quota"}' \
+    | TOS_CLOUDREVE_DB_PATH="$CLOUD_DB" /usr/bin/python3 \
+      "$ROOT/services/cloudreve-sso/cloudreve_sso_provisioner.py"
+)"
+python3 - "$quota_result" <<'PY'
+import json
+import sys
+
+payload = json.loads(sys.argv[1])
+if payload.get("status") not in {"configured", "exists"}:
+    raise SystemExit("Cloudreve default user quota initialization failed")
+PY
 
 python3 - "$IDENTITY_ENV" "$CLOUD_ENV" "$FASTAPI_ENV" "$PUBLIC_ORIGIN" "$INTERNAL_ORIGIN" <<'PY'
 import os
