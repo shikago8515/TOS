@@ -51,8 +51,8 @@ test('identity proxy locations explicitly disable inherited outer authentication
   const source = await readDeploymentFile('nginx-identity.locations.conf')
   const rateLimitSource = await readDeploymentFile('nginx-identity-rate-limit.http.conf')
 
-  assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off'])
-  assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off'])
+  assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off', 'off', 'off'])
+  assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off', 'off', 'off'])
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
   assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
   assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
@@ -150,6 +150,35 @@ test('Source Agent public routes bypass only Java browser auth and keep a dedica
   assert.doesNotMatch(
     activeConfiguration(source),
     /location\s+\^~\s+\/tos\/desktop-api\/api\/run-observer\/(?!v1\/source-)/,
+  )
+})
+
+test('automation helpers can anonymously read only the global manifest and exact package downloads', async () => {
+  const source = await readDeploymentFile('nginx-identity.locations.conf')
+  const manifestPath = '/tos/desktop-api/api/system/config/automation-modules'
+  const manifest = locationBody(source, '=', manifestPath)
+
+  assert.deepEqual(directiveValues(manifest, 'auth_request'), ['off'])
+  assert.deepEqual(directiveValues(manifest, 'auth_basic'), ['off'])
+  assert.deepEqual(directiveValues(manifest, 'proxy_pass'), [
+    'http://127.0.0.1:18000/api/system/config/automation-modules',
+  ])
+  assert.deepEqual(directiveValues(manifest, 'proxy_set_header Authorization'), ['""'])
+  assert.deepEqual(directiveValues(manifest, 'proxy_set_header Cookie'), ['""'])
+  assert.match(manifest, /limit_except\s+GET\s*\{\s*deny\s+all;/)
+
+  assert.match(
+    source,
+    /location\s+~\s+\^\/tos\/desktop-api\/api\/system\/config\/automation-modules\/\[\^\/\]\+\/download\$\s*\{/,
+  )
+  assert.match(source, /rewrite\s+\^\/tos\/desktop-api\(\/\.\*\)\$\s+\$1\s+break;/)
+  assert.doesNotMatch(
+    activeConfiguration(source),
+    /location\s+\^~\s+\/tos\/desktop-api\/api\/system\/config\//,
+  )
+  assert.doesNotMatch(
+    activeConfiguration(source),
+    /location\s+\^~\s+\/tos\/desktop-api\/api\/system\/config\/automation-modules\//,
   )
 })
 
@@ -304,6 +333,9 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
   )
   assert.match(source, /TOS_INTERNAL_ORIGIN:-http:\/\/172\.16\.8\.13/)
   assert.match(source, /TOS_IDENTITY_CORS_ALLOWED_ORIGINS.*origin.*internal_origin/)
+  assert.match(source, /EXPECTED_USERS="\$\{TOS_EXPECTED_IDENTITY_USER_COUNT:-\}"/)
+  assert.match(source, /SELECT COUNT\(\*\) FROM iam_user/)
+  assert.doesNotMatch(source, /TOS_EXPECTED_IDENTITY_USER_COUNT:-6/)
   assert.match(source, /sqlite3\.connect\(f"file:\{source\}\?mode=ro"/)
   assert.match(source, /PRAGMA integrity_check/)
   assert.match(source, /rollback\(\)/)
@@ -314,6 +346,24 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
   assert.match(source, /CSRF_TOKEN_INVALID/)
   assert.match(source, /405 Not Allowed/)
   assert.match(source, /BACKEND_UNAUTH/)
+  assert.match(source, /BACKEND_MANIFEST_WRITE/)
+  assert.match(source, /\[ "\$backend_unauth" = 200 \]/)
+  assert.match(source, /\[ "\$backend_manifest_write" = 403 \]/)
+})
+
+test('Beijing identity keeps its database network and the existing shared MinIO network', async () => {
+  const source = await readDeploymentFile('docker-compose.identity-minio-shared.yml')
+  const configurator = await readRepoFile('scripts', 'server', 'configure-beijing-integrated-http-edge.sh')
+
+  assert.match(source, /tos-identity:[\s\S]*?networks:[\s\S]*?- tos-network[\s\S]*?- minio-shared/)
+  assert.match(source, /tos-network:[\s\S]*?external:\s*true[\s\S]*?name:\s*tos_default/)
+  assert.match(
+    source,
+    /minio-shared:[\s\S]*?external:\s*true[\s\S]*?TOS_IDENTITY_MINIO_DOCKER_NETWORK:-automation-stack_default/,
+  )
+  assert.match(configurator, /docker-compose\.identity-minio-shared\.yml/)
+  assert.match(configurator, /docker network inspect automation-stack_default/)
+  assert.match(configurator, /TOS_IDENTITY_MINIO_ENDPOINT\/minio\/health\/live/)
 })
 
 test('Ticket owner deployment trusts only Java-overwritten proxy identity', async () => {

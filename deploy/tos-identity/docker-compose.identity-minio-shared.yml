@@ -1,0 +1,16 @@
+services:
+  tos-identity:
+    # Profile avatars stay in the existing shared MinIO service. Keep the
+    # identity database network and add the MinIO network without publishing
+    # either container port.
+    networks:
+      - tos-network
+      - minio-shared
+
+networks:
+  tos-network:
+    external: true
+    name: tos_default
+  minio-shared:
+    external: true
+    name: ${TOS_IDENTITY_MINIO_DOCKER_NETWORK:-automation-stack_default}

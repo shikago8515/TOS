@@ -2337,6 +2337,7 @@ test('creates a server update archive with LF-normalized migration tools and mat
   assert(entries.includes('tms-identity-service/.dockerignore'))
   assert(entries.includes('deploy/tos-identity/README.md'))
   assert(entries.includes('deploy/tos-identity/docker-compose.identity.example.yml'))
+  assert(entries.includes('deploy/tos-identity/docker-compose.identity-minio-shared.yml'))
   assert(entries.includes('deploy/tos-identity/nginx-public-tos-no-authelia.inc.conf'))
   assert(entries.includes('deploy/tos-identity/public-deployment-urls.env.example'))
   assert(entries.includes('run-observer/app/main.py'))
@@ -2625,6 +2626,10 @@ async function createFixture({
   await writeText(
     join(root, 'deploy', 'tos-identity', 'docker-compose.identity-prebuilt.yml'),
     'services:\n  tos-identity:\n    build:\n      dockerfile: Dockerfile.prebuilt\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'docker-compose.identity-minio-shared.yml'),
+    'services:\n  tos-identity:\n    networks:\n      - tos-network\n      - minio-shared\n',
   )
   await writeText(
     join(root, 'deploy', 'tos-identity', 'docker-compose.fastapi-identity.yml'),

@@ -49,6 +49,7 @@ const deployablePaths = [
   'deploy/tos-identity/README.md',
   'deploy/tos-identity/docker-compose.identity.example.yml',
   'deploy/tos-identity/docker-compose.identity-prebuilt.yml',
+  'deploy/tos-identity/docker-compose.identity-minio-shared.yml',
   'deploy/tos-identity/docker-compose.fastapi-identity.yml',
   'deploy/tos-identity/nginx-cloudreve-independent-server.example.conf',
   'deploy/tos-identity/nginx-cloudreve-integrated.locations.conf',

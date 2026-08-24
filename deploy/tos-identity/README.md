@@ -178,11 +178,15 @@ HTML 405 都会让发布失败并回滚。
 4. 把 `nginx-fastapi-auth.inc.conf` 的鉴权与可信身份头覆盖指令全部加入现有
    `/tos/desktop-api/` location，且放在 `proxy_pass` 之前；不得保留客户端自带的
    `X-TOS-*` 身份头。
-   同时把 `nginx-identity.locations.conf` 中两个 Source Agent `^~` location 原样合并到同一
+   同时把 `nginx-identity.locations.conf` 中的 Source Agent location 原样合并到同一
    `server {}`。它们必须直接改写到 FastAPI `/api/run-observer/v1/source-agents/` 和
    `/api/run-observer/v1/source-investigations/`，保持 `client_max_body_size 256k`，并让
    `proxy_read_timeout` 大于最长 25 秒轮询时间。不得给 `/api/admin/run-observer/` 或其他
-   `/tos/desktop-api/` 路径增加 `auth_request off`。
+   `/tos/desktop-api/` 路径增加 `auth_request off`。唯一额外例外是所有本机自动化助手共用的
+   `GET /api/system/config/automation-modules` 和严格匹配
+   `GET /api/system/config/automation-modules/{module_id}/download`；这两个只读入口不携带浏览器
+   Cookie，必须跳过 Java 会话鉴权，但 Nginx 必须用 `limit_except GET` 拒绝写方法，且不得
+   放宽到其他 `/api/system/config/**` 路径。
 5. 将模板中的 `__TOS_IDENTITY_GATEWAY_SECRET__` 替换为服务器私有值；替换后的文件
    不回传仓库。
 6. 确认 `/tos/desktop-api/` 中没有 Authelia `auth_request`，再运行 `nginx -t` 和 reload。
@@ -191,6 +195,11 @@ Source Agent 公网验收必须同时证明：不带 Bearer token 请求上述�
 Authelia 302/HTML，也不是 Java 登录页）；有效 token 可以完成注册及最长 25 秒轮询；普通
 `/tos/desktop-api/api/admin/run-observer/**` 未登录仍由 Java 返回 401。真实 token 只保存在服务器
 私有环境和本机 LuenThai Agent 的安全凭据存储中，不写入 Nginx、仓库、命令行或日志。
+
+自动化模块热更新验收必须同时证明：未登录助手可读取全局模块清单，并逐个下载清单中声明的
+全部 zip；每个文件的 SHA-256 必须与清单一致；对清单路径发起 POST 等写请求返回 403；其他
+FastAPI API 未登录仍由 Java 返回 401。模块清单只包含版本、文件名、哈希和下载位置，不包含
+账号、密码、网盘内容或自动化业务配置。
 
 身份 API 的边缘 Nginx 必须覆盖 `X-Forwarded-For` 为受信连接的 `$remote_addr`，不得使用
 会拼接客户端自带值的转发链；否则登录和验证码的来源 IP 频控可被伪造请求头绕过。若前面
@@ -221,6 +230,11 @@ Java `/authz` 根据原始 URI 固定映射权限，客户端请求头不能自�
 11. 从 TOS 打开共享云盘时使用新浏览器标签；Cloudreve 账号菜单只显示“返回 TOS”，
     不显示退出登录。普通共享云盘账号的身份资料只读，昵称和头像在每次 SSO 进入时与 TOS 同步，
     偏好等非身份设置仍可修改。
+
+北京身份服务还必须合并 `docker-compose.identity-minio-shared.yml`，让 `tos-identity` 同时加入
+`tos_default` 与既有 `automation-stack_default`。前者连接身份数据库/Redis，后者仅用于通过
+容器 DNS `minio:9000` 读取头像对象；不得把 MinIO 9000/9001 端口改为公网监听。部署后必须从
+身份容器内验证 `/minio/health/live`，否则头像接口会返回 503，即使账号和头像元数据仍完整。
 
 正式切换前保留原 Nginx/Compose 备份；回滚只恢复入口配置和旧前端，不删除
 `tos_identity` 数据库，以保留账号与审计记录。

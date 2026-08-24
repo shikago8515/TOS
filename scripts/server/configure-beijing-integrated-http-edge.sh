@@ -9,8 +9,9 @@ SRC="${TOS_EDGE_SOURCE_ROOT:?TOS_EDGE_SOURCE_ROOT is required}"
 PUBLIC_ORIGIN="${TOS_PUBLIC_ORIGIN:-http://218.240.184.58}"
 INTERNAL_ORIGIN="${TOS_INTERNAL_ORIGIN:-http://172.16.8.13}"
 RISK_ACK="${TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK:-}"
-EXPECTED_USERS="${TOS_EXPECTED_IDENTITY_USER_COUNT:-6}"
+EXPECTED_USERS="${TOS_EXPECTED_IDENTITY_USER_COUNT:-}"
 IDENTITY_OVERLAY="${TOS_IDENTITY_COMPOSE_FILE:-docker-compose.identity-staging.yml}"
+IDENTITY_MINIO_OVERLAY="$SRC/deploy/tos-identity/docker-compose.identity-minio-shared.yml"
 STAMP="${DEPLOY_ID:-$(date +%Y%m%d%H%M%S)}"
 
 fail() {
@@ -20,7 +21,9 @@ fail() {
 
 [ "$RISK_ACK" = "YES" ] || fail "set TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES explicitly"
 [ "$ROOT" = "/home/tosadmin/TOS" ] || fail "unexpected deployment root"
-[[ "$EXPECTED_USERS" =~ ^[1-9][0-9]*$ ]] || fail "invalid expected identity user count"
+if [ -n "$EXPECTED_USERS" ]; then
+  [[ "$EXPECTED_USERS" =~ ^[1-9][0-9]*$ ]] || fail "invalid expected identity user count"
+fi
 
 python3 - "$PUBLIC_ORIGIN" "$INTERNAL_ORIGIN" <<'PY'
 import sys
@@ -67,6 +70,7 @@ for path in \
   "$SRC/tms-identity-service/Dockerfile.prebuilt" \
   "$SRC/tms-identity-service/.dockerignore" \
   "$SRC/deploy/tos-identity/docker-compose.identity-prebuilt.yml" \
+  "$IDENTITY_MINIO_OVERLAY" \
   "$SRC/deploy/tos-identity/cloudreve-sso-bridge.service.example" \
   "$SRC/deploy/tos-identity/nginx-cloudreve-integrated.locations.conf" \
   "$SRC/deploy/tos-identity/nginx-identity.locations.conf" \
@@ -82,6 +86,10 @@ done
 [ "$(stat -c '%a' "$IDENTITY_ENV")" = 600 ] || fail "identity environment must use mode 600"
 [ "$(docker inspect --format '{{.State.Health.Status}}' tos-identity-mysql)" = healthy ] || fail "identity MySQL is not healthy"
 [ "$(docker inspect --format '{{.State.Health.Status}}' tos-identity-redis)" = healthy ] || fail "identity Redis is not healthy"
+if [ -z "$EXPECTED_USERS" ]; then
+  EXPECTED_USERS="$(docker exec tos-identity-mysql sh -lc 'mysql -N -B -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM iam_user"')"
+  [[ "$EXPECTED_USERS" =~ ^[1-9][0-9]*$ ]] || fail "identity account count is empty or invalid"
+fi
 systemctl is-active --quiet cloudreve-tos || fail "raw Cloudreve is not active"
 
 bridge_was_active=0
@@ -166,7 +174,7 @@ rollback() {
     rm -rf -- "$ROOT/services/cloudreve-sso"
   fi
   systemctl daemon-reload
-  docker compose -f docker-compose.tos.yml -f "$IDENTITY_OVERLAY" up -d --no-deps --force-recreate tos-identity >/dev/null 2>&1
+  docker compose -f docker-compose.tos.yml -f "$IDENTITY_OVERLAY" -f "$IDENTITY_MINIO_OVERLAY" up -d --no-deps --force-recreate tos-identity >/dev/null 2>&1
   cp -a -- "$BACKUP/nginx-tos.conf" "$NGINX_SITE"
   if [ -f "$BACKUP/cloudreve-tos.conf" ]; then
     cp -a -- "$BACKUP/cloudreve-tos.conf" /etc/nginx/snippets/cloudreve-tos.conf
@@ -395,11 +403,13 @@ docker compose \
   -f docker-compose.tos.yml \
   -f "$IDENTITY_OVERLAY" \
   -f "$SRC/deploy/tos-identity/docker-compose.identity-prebuilt.yml" \
+  -f "$IDENTITY_MINIO_OVERLAY" \
   build tos-identity
 docker compose \
   -f docker-compose.tos.yml \
   -f "$IDENTITY_OVERLAY" \
   -f "$SRC/deploy/tos-identity/docker-compose.identity-prebuilt.yml" \
+  -f "$IDENTITY_MINIO_OVERLAY" \
   up -d --no-deps --force-recreate tos-identity
 for attempt in $(seq 1 90); do
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' tos-identity)"
@@ -408,6 +418,18 @@ for attempt in $(seq 1 90); do
   sleep 2
 done
 [ "$(docker inspect --format '{{.State.Health.Status}}' tos-identity)" = healthy ]
+docker network inspect automation-stack_default >/dev/null
+docker inspect minio | python3 -c '
+import json,sys
+networks=json.load(sys.stdin)[0]["NetworkSettings"]["Networks"]
+assert "automation-stack_default" in networks
+'
+docker inspect tos-identity | python3 -c '
+import json,sys
+networks=json.load(sys.stdin)[0]["NetworkSettings"]["Networks"]
+assert "automation-stack_default" in networks and "tos_default" in networks
+'
+docker exec tos-identity sh -lc 'wget -q -O /dev/null -T 8 "$TOS_IDENTITY_MINIO_ENDPOINT/minio/health/live"'
 actual_users="$(docker exec tos-identity-mysql sh -lc 'mysql -N -B -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM iam_user"')"
 [ "$actual_users" = "$EXPECTED_USERS" ] || fail "identity account count changed"
 
@@ -455,8 +477,11 @@ done
 [ "$cloud_status" = 200 ]
 [ "$login_write_status" = 403 ]
 ! grep -Eiq '<html|405 Not Allowed|authelia' "$BACKUP/login-write.json"
-backend_unauth="$(curl -sS --max-time 15 -H 'Host: 218.240.184.58' -o /dev/null -w '%{http_code}' http://127.0.0.1/tos/desktop-api/api/system/config/automation-modules)"
-[ "$backend_unauth" = 401 ]
+backend_unauth="$(curl -sS --max-time 15 -H 'Host: 218.240.184.58' -o "$BACKUP/automation-modules.json" -w '%{http_code}' http://127.0.0.1/tos/desktop-api/api/system/config/automation-modules)"
+[ "$backend_unauth" = 200 ]
+grep -q '"modules"' "$BACKUP/automation-modules.json"
+backend_manifest_write="$(curl -sS --max-time 15 -X POST -H 'Host: 218.240.184.58' -o /dev/null -w '%{http_code}' http://127.0.0.1/tos/desktop-api/api/system/config/automation-modules)"
+[ "$backend_manifest_write" = 403 ]
 
 trap - ERR
 printf 'BACKUP\t%s\n' "$BACKUP"
@@ -466,3 +491,4 @@ printf 'IDENTITY_HTTP\t%s\n' "$identity_status"
 printf 'IDENTITY_LOGIN_POST\t%s\n' "$login_write_status"
 printf 'CLOUDREVE_HTTP\t%s\n' "$cloud_status"
 printf 'BACKEND_UNAUTH\t%s\n' "$backend_unauth"
+printf 'BACKEND_MANIFEST_WRITE\t%s\n' "$backend_manifest_write"
