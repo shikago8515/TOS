@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.171](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.170...v1.0.0-beta.3.171) (2026-08-24)
+
+### Bug Fixes
+
+* preserve Beijing shared services during full deploy ([a6db7d9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a6db7d97b95111c861bd06e96a5736edd34a1204))
+
 ## [1.0.0-beta.3.170](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.169...v1.0.0-beta.3.170) (2026-08-24)
 
 ### Bug Fixes
