@@ -269,7 +269,7 @@ npm run server:package:dry-run
 npm run server:package
 ```
 
-`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、FastAPI unittest、Java identity tests 和 Electron script tests；`npm run check:changed:dry-run` 基于当前分支和工作区预览最小检查集，`npm run check:changed` 执行该检查集；`npm run check` 运行工程脚本测试、完整前端、完整 FastAPI 后端、Java 身份服务和 Electron 脚本检查。根目录入口不运行 `npm run pack`、`npm run build:win` 或发布清单写入命令。
+`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、FastAPI unittest、Run Observer Python/Node SDK 测试、`scripts/local` 测试、Source Diagnostics 独立测试、Java identity tests 和 Electron script tests；`npm run check:changed:dry-run` 基于当前分支和工作区预览最小检查集，`npm run check:changed` 执行该检查集；`npm run check` 运行相同跨项目门禁、完整前端、完整 FastAPI 后端、Java 身份服务和 Electron 脚本检查。Source Diagnostics 只有真实 Hermes/AIAgent 宿主集成用例可在 LuenThai Desktop Hermes runtime 缺失时明确 skip。根目录入口不运行 `npm run pack`、`npm run build:win` 或发布清单写入命令。
 
 ### 日常开发验证分层
 

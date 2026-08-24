@@ -577,12 +577,14 @@ class TosAgentEvaluatorRunnerTests(unittest.TestCase):
     def test_runner_revalidates_replaced_oversized_file_before_classifier_or_service(self) -> None:
         scenario = self._scenario(needs_input=True)
         self.invoice.unlink()
-        with self.invoice.open("wb") as output:
-            output.truncate(20 * 1024 * 1024 + 1)
+        self.invoice.write_bytes(b"x" * 10)
         service = _FakeAgentService()
         classification_calls: list[tuple[Path, ...]] = []
 
-        with self.assertRaises(EvaluationError):
+        with (
+            patch("scripts.evaluate_tos_agent.MAX_FILE_SIZE_BYTES", 9),
+            self.assertRaises(EvaluationError),
+        ):
             evaluate_scenarios(
                 (scenario,),
                 runs=1,
@@ -604,10 +606,12 @@ class TosAgentEvaluatorRunnerTests(unittest.TestCase):
         def grow_after_classification(paths: tuple[Path, ...]) -> None:
             nonlocal classification_calls
             classification_calls += 1
-            with paths[0].open("wb") as output:
-                output.truncate(20 * 1024 * 1024 + 1)
+            paths[0].write_bytes(b"x" * 10)
 
-        with self.assertRaises(EvaluationError):
+        with (
+            patch("scripts.evaluate_tos_agent.MAX_FILE_SIZE_BYTES", 9),
+            self.assertRaises(EvaluationError),
+        ):
             evaluate_scenarios(
                 (scenario,),
                 runs=1,

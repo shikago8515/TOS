@@ -75,3 +75,19 @@ deleted after the investigation. PDF files are neither downloaded, parsed nor
 transmitted because they are outside the bug-diagnosis evidence contract. Only
 bounded summaries, status and relative source references return to TOS; local
 paths, source bodies and evidence bodies do not.
+
+## Local testing
+
+The plugin test suite can run independently from the integration root. An
+explicit `HERMES_HOME` is used when supplied; otherwise the installed Desktop
+runtime provides the default location lazily.
+
+```powershell
+cd integrations/luenthai-source-diagnostics
+python -W error::DeprecationWarning -m pytest -o asyncio_default_fixture_loop_scope=function plugins/source_diagnostics/tests -q
+```
+
+The real `AIAgent` bridge test is skipped with an explicit reason when the
+top-level or target LuenThai Desktop Hermes module is not installed. Internal
+import failures still fail the gate. All deterministic store, transport,
+security, review and execution tests remain mandatory.

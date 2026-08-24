@@ -37,6 +37,12 @@ async function main() {
       '-r',
       backendRequirementsPath,
     ]),
+    command(
+      'source-diagnostics:pip-install-test-deps',
+      'integrations/luenthai-source-diagnostics',
+      pythonBin,
+      ['-m', 'pip', 'install', '-r', 'requirements-ci.txt'],
+    ),
   ]
 
   try {

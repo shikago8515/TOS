@@ -4,6 +4,8 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { discoverElectronTests } from './electron-test-discovery.mjs'
+import { discoverLocalScriptTests } from './local-script-test-discovery.mjs'
+import { discoverRunObserverTests } from './run-observer-test-discovery.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..', '..')
@@ -12,8 +14,14 @@ const npmCommand = createNpmCommand()
 const pythonBin = process.env.PYTHON ?? 'python'
 const mavenBin = process.env.MAVEN ?? (process.platform === 'win32' ? 'mvn.cmd' : 'mvn')
 const electronTests = discoverElectronTests(resolve(repoRoot, 'tms-electron-app'))
+const localScriptTests = discoverLocalScriptTests(repoRoot)
+discoverRunObserverTests(repoRoot)
 if (electronTests.length === 0) {
   console.error('No Electron tests found under scripts or automation-apps.')
+  process.exit(1)
+}
+if (localScriptTests.length === 0) {
+  console.error('No local script tests found under scripts/local.')
   process.exit(1)
 }
 
@@ -78,6 +86,14 @@ const commandGroups = {
       '--test',
       'scripts/engineering/electron-test-discovery.test.mjs',
     ]),
+    command('local-script-test-discovery-test', '.', process.execPath, [
+      '--test',
+      'scripts/engineering/local-script-test-discovery.test.mjs',
+    ]),
+    command('run-observer-test-discovery-test', '.', process.execPath, [
+      '--test',
+      'scripts/engineering/run-observer-test-discovery.test.mjs',
+    ]),
     command('ci-install-plan-test', '.', process.execPath, [
       '--test',
       'scripts/engineering/install-ci-deps.test.mjs',
@@ -121,6 +137,37 @@ const commandGroups = {
   backendQuick: [
     command('backend:unittest', 'tms-backend', pythonBin, ['-m', 'unittest', 'discover', '-s', 'tests', '-t', '.', '-v']),
   ],
+  observability: [
+    command('run-observer:unittest', 'run-observer', pythonBin, [
+      '-m',
+      'unittest',
+      'discover',
+      '-s',
+      'tests',
+      '-v',
+    ]),
+    command(
+      'run-observer:sdk-node-test',
+      'run-observer/sdk/node',
+      npmCommand.executable,
+      [...npmCommand.args, 'test'],
+      npmCommand.shell,
+    ),
+  ],
+  localScripts: [
+    command('local:scripts-test', '.', process.execPath, [
+      '--test',
+      ...localScriptTests,
+    ]),
+  ],
+  sourceDiagnostics: [
+    command(
+      'source-diagnostics:pytest',
+      'integrations/luenthai-source-diagnostics',
+      pythonBin,
+      ['-W', 'error::DeprecationWarning', '-m', 'pytest', '-o', 'asyncio_default_fixture_loop_scope=function', 'plugins/source_diagnostics/tests', '-q'],
+    ),
+  ],
   identity: [
     command(
       'identity:test',
@@ -143,6 +190,9 @@ const sequences = {
     ...commandGroups.version,
     ...commandGroups.frontendFull,
     ...commandGroups.backendFull,
+    ...commandGroups.observability,
+    ...commandGroups.localScripts,
+    ...commandGroups.sourceDiagnostics,
     ...commandGroups.identity,
     ...commandGroups.electron,
   ],
@@ -150,11 +200,17 @@ const sequences = {
     ...commandGroups.version,
     ...commandGroups.frontendQuick,
     ...commandGroups.backendQuick,
+    ...commandGroups.observability,
+    ...commandGroups.localScripts,
+    ...commandGroups.sourceDiagnostics,
     ...commandGroups.identity,
     ...commandGroups.electron,
   ],
   frontend: commandGroups.frontendFull,
   backend: commandGroups.backendFull,
+  observability: commandGroups.observability,
+  'local-scripts': commandGroups.localScripts,
+  'source-diagnostics': commandGroups.sourceDiagnostics,
   identity: commandGroups.identity,
   electron: commandGroups.electron,
 }
