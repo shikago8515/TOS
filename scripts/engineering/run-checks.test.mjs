@@ -29,6 +29,28 @@ test('electron gate uses recursive discovery and rejects an empty test set', asy
   assert.match(runChecks, /if \(electronTests\.length === 0\)/)
 })
 
+test('full and quick checks include Run Observer and local script gates', async () => {
+  const runChecks = await readFile(join(repoRoot, 'scripts', 'engineering', 'run-checks.mjs'), 'utf8')
+
+  assert.match(runChecks, /discoverRunObserverTests/)
+  assert.match(runChecks, /scripts\/engineering\/run-observer-test-discovery\.test\.mjs/)
+  assert.match(runChecks, /discoverLocalScriptTests/)
+  assert.match(runChecks, /run-observer:unittest/)
+  assert.match(runChecks, /run-observer:sdk-node-test/)
+  assert.match(runChecks, /local:scripts-test/)
+  assert.equal(Array.from(runChecks.matchAll(/\.\.\.commandGroups\.observability/g)).length, 2)
+  assert.equal(Array.from(runChecks.matchAll(/\.\.\.commandGroups\.localScripts/g)).length, 2)
+})
+
+test('full and quick checks include the Source Diagnostics standalone gate', async () => {
+  const runChecks = await readFile(join(repoRoot, 'scripts', 'engineering', 'run-checks.mjs'), 'utf8')
+  const strictPytestArgs = "['-W', 'error::DeprecationWarning', '-m', 'pytest', '-o', 'asyncio_default_fixture_loop_scope=function', 'plugins/source_diagnostics/tests', '-q']"
+
+  assert.match(runChecks, /source-diagnostics:pytest/)
+  assert.match(runChecks, new RegExp(escapeRegExp(strictPytestArgs)))
+  assert.equal(Array.from(runChecks.matchAll(/\.\.\.commandGroups\.sourceDiagnostics/g)).length, 2)
+})
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

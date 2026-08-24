@@ -6,7 +6,7 @@
 
 | 命令 | 覆盖范围 | 会运行 |
 | --- | --- | --- |
-| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、FastAPI `unittest`、Java identity tests、Electron 与自动化应用测试 |
+| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、FastAPI `unittest`、Run Observer Python/Node SDK 测试、`scripts/local` 测试、Source Diagnostics 独立测试、Java identity tests、Electron 与自动化应用测试 |
 | `npm run check:frontend` | 前端完整检查 | `npm run lint`、`npm run typecheck`、`npm run test`、`npm run build` |
 | `npm run check:backend` | 后端完整检查 | `python -m unittest discover -s tests -t . -v`、`python -m compileall .` |
 | `npm run check:identity` | Java 身份服务检查 | `mvn -f tms-identity-service/pom.xml test` |
@@ -14,8 +14,8 @@
 | `npm run check:changed:dry-run` | 变更范围检查预览 | 基于 `gitea/main...HEAD`、staged、working tree 和 untracked 文件打印建议检查，不执行命令 |
 | `npm run check:changed` | 变更范围检查 | 执行 `check:changed:dry-run` 建议的最小检查集；能映射到专项门禁时不升级到 `npm run check:quick` |
 | `npm run check:backend-version` | 本地后端版本哨兵 | 检查本机 `127.0.0.1:8000` 返回版本是否与 `app-version.json` 一致 |
-| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、FastAPI 后端完整检查、Java 身份服务测试、Electron 与自动化应用测试 |
-| `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、注册表内全部自动化应用的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
+| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、FastAPI 后端完整检查、Run Observer Python/Node SDK 测试、`scripts/local` 测试、Source Diagnostics 独立测试、Java 身份服务测试、Electron 与自动化应用测试 |
+| `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、注册表内全部自动化应用的 `npm ci`，以及在 CI `.venv` 中依次安装后端 `requirements.txt` 和 Source Diagnostics `requirements-ci.txt` |
 | `npm run test:server-package` | 服务器包脚本测试 | `node --test scripts/engineering/package-server-update.test.mjs` |
 | `npm run eval:jessca-agent -- --base-url http://127.0.0.1:8000 --runs 20` | 历史 Jessca Agent 合成评估入口 | 仅保留旧 PoC 工程入口事实；当前通用 TOS Agent 验收使用下方 Python evaluator，不使用此命令 |
 | `npm run release:dry-run` | 自动发布预演 | 运行 `semantic-release --dry-run`，预览版本计算、CHANGELOG 和 release notes 生成 |
@@ -44,6 +44,7 @@
 - 不确定该跑什么时，先运行 `npm run check:changed:dry-run`；确认建议合理后运行 `npm run check:changed`。
 - 前端 UI、文案或局部路由小改：运行 `cd tms-frontend && npm run lint`、`npm run typecheck` 和相关 `vitest`；需要确认构建产物时再运行 `npm run build`。
 - 后端单模块小改：运行对应 `python -m unittest tests.test_xxx -v`、class 或 method；涉及导入边界时再补 `python -m compileall .`。
+- Run Observer、本地服务脚本或 Source Diagnostics 改动：先运行 `npm run check:changed:dry-run`，规划器分别映射到专项目录门禁，不应仅依赖通用工程脚本测试。
 - Java 身份服务改动：运行 `npm run check:identity`；涉及登录、会话、验证码、权限或数据库迁移时，不得只用 `-DskipTests compile` 代替测试。
 - 文档、规则、说明或低风险清理改动：先运行 `npm run check:changed:dry-run`，确认后运行 `npm run check:changed`；docs-only 改动应只规划 committed、staged 和 working tree 的 whitespace 检查。
 - 全量文档审计：先用当前源码、`package.json` scripts、`run-checks.mjs`、`run-changed-checks.mjs`、`.gitea/workflows/tos-check.yml`、`moduleCatalog.ts`、后端 API/modules 和 Electron `automation-apps/registry.json` 核对事实；当前有效文档直接修正，历史/恢复/parity/审计类文档只加状态提示和当前权威入口。
@@ -54,6 +55,16 @@
 - 项目后端检查入口通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。真实历史归档只在显式配置服务器归档接口或受控 MinIO/MySQL 集成环境时验证。
 
 `npm run check:electron` 递归执行 `tms-electron-app/scripts` 与 `tms-electron-app/automation-apps` 下的 `.test.js`、`.test.mjs`，并排除依赖、构建和运行数据目录。指定真实 Chrome 集成测试在系统未安装 Google Chrome 时会显示明确的 skip 原因；普通契约和单元测试不得因此跳过。
+
+新增的跨项目门禁可单独运行，便于定位失败：
+
+```powershell
+node scripts/engineering/run-checks.mjs observability
+node scripts/engineering/run-checks.mjs local-scripts
+node scripts/engineering/run-checks.mjs source-diagnostics
+```
+
+`observability` 在确认 `run-observer/tests/` 至少存在一个根目录 `test*.py` 后运行 Python 测试与 Node SDK 测试；`local-scripts` 以稳定排序发现并执行 `scripts/local/` 根目录的 `.test.js`、`.test.mjs`；`source-diagnostics` 在集成目录以 `DeprecationWarning` 作为错误并固定 `asyncio_default_fixture_loop_scope=function` 运行插件测试。Source Diagnostics 的真实 Hermes/AIAgent 宿主集成用例仅在顶层或目标 Hermes 模块确实不存在时明确 skip，模块存在但内部导入失败必须使门禁失败。
 
 ## 开发入口
 

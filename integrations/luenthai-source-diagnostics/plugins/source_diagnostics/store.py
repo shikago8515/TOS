@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any
-
-from hermes_constants import get_hermes_home
 
 from .contracts import AnalysisOutcome, ConnectionConfig, WorkspaceConfig
 from .job_contract import failure_evidence, isolation_hash, job_scope, job_subject
@@ -19,6 +18,17 @@ from .vault import SecretVault
 
 def _now() -> float:
     return time.time()
+
+
+def _default_state_dir() -> Path:
+    """仅在宿主运行时需要默认目录时加载 Hermes 私有模块。"""
+    configured_home = os.environ.get("HERMES_HOME", "").strip()
+    if configured_home:
+        return Path(configured_home).expanduser() / "source-diagnostics"
+
+    from hermes_constants import get_hermes_home
+
+    return Path(get_hermes_home()) / "source-diagnostics"
 
 
 def _cloud_snapshot(job: dict[str, Any]) -> dict[str, Any]:
@@ -62,7 +72,7 @@ def _cloud_snapshot(job: dict[str, Any]) -> dict[str, Any]:
     }
 class DiagnosticsStore:
     def __init__(self, state_dir: Path | None = None, vault: SecretVault | None = None):
-        self.state_dir = state_dir or (Path(get_hermes_home()) / "source-diagnostics")
+        self.state_dir = state_dir or _default_state_dir()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.state_dir / "source-diagnostics.sqlite3"
         # Tests can inject an in-memory vault. Production always keeps the

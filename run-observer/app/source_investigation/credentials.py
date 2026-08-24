@@ -216,10 +216,13 @@ def _decode_segment(value: str) -> bytes:
         raise SourceAgentCredentialError("invalid source agent credential encoding")
     padding = "=" * (-len(value) % 4)
     try:
-        return base64.b64decode(
+        decoded = base64.b64decode(
             value + padding,
             altchars=b"-_",
             validate=True,
         )
     except (binascii.Error, ValueError) as exc:
         raise SourceAgentCredentialError("invalid source agent credential encoding") from exc
+    if _encode_segment(decoded) != value:
+        raise SourceAgentCredentialError("invalid source agent credential encoding")
+    return decoded

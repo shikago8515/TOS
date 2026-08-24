@@ -25,10 +25,32 @@ test('CI install script consumes the registry plan in the expected install order
     "command('electron:npm-ci'",
     '...automationAppDirs.map(',
     "command('backend:pip-install'",
+    "'source-diagnostics:pip-install-test-deps'",
   ]
   const markerPositions = orderedMarkers.map((marker) => installScript.indexOf(marker))
 
   assert.ok(markerPositions.every((position) => position >= 0), 'install script must contain every install stage')
   assert.deepEqual(markerPositions, [...markerPositions].sort((left, right) => left - right))
   assert.match(installScript, /const automationAppDirs = await loadAutomationAppInstallDirs\(repoRoot\)/)
+  assert.match(
+    installScript,
+    /'source-diagnostics:pip-install-test-deps',[\s\S]*?'integrations\/luenthai-source-diagnostics',[\s\S]*?\['-m', 'pip', 'install', '-r', 'requirements-ci\.txt'\]/,
+  )
+})
+
+test('Source Diagnostics CI test dependencies contain only bounded pytest 9', async () => {
+  const requirements = await readFile(resolve(
+    repoRoot,
+    'integrations',
+    'luenthai-source-diagnostics',
+    'requirements-ci.txt',
+  ), 'utf8')
+  const dependencyLines = requirements
+    .split(/\r?\n/)
+    .map((line) => line.split('#', 1)[0].trim())
+    .filter(Boolean)
+  const backendRequirements = await readFile(resolve(repoRoot, 'tms-backend', 'requirements.txt'), 'utf8')
+
+  assert.deepEqual(dependencyLines, ['pytest>=9.0,<10'])
+  assert.doesNotMatch(backendRequirements, /^pytest(?:[<>=!~;\s]|$)/mi)
 })

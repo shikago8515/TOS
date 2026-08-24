@@ -15,7 +15,8 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由四部分组成
 - 身份服务入口是 `tms-identity-service/`，本地默认监听 `http://127.0.0.1:8080`；负责登录、注册、找回密码、账号审批、组织/角色/权限和审计，不承载 Excel 或浏览器自动化业务。
 - 前端开发服务器由 `tms-frontend/package.json` 定义，当前是 `http://127.0.0.1:5174`；默认 `dev:frontend` 使用 hybrid 模式（服务器共享数据接口 + 本地执行接口），纯本地联调必须显式使用 `dev:frontend:local`，全量服务器联调必须显式使用 `dev:frontend:server`，入口细节见 `docs/engineering-entrypoints.md` 和 `docs/development-hybrid-backend.md`。
 - Electron 打包默认使用 `tms-frontend/dist`；`TOS_FRONTEND_SOURCE=recovered` 仅用于紧急回退。
-- 仓库根目录 `package.json` 提供工程入口 scripts，用于编排前端、后端和 Electron 子项目的现有检查命令。
+- 仓库根目录 `package.json` 提供工程入口 scripts，用于编排前端、后端、身份服务、Electron、Run Observer、本地脚本和集成插件的现有检查命令。
+- `run-observer/` 提供运行观测服务和 Node SDK；`integrations/luenthai-source-diagnostics/` 提供 LuenThai Desktop 的源码诊断插件。两者均纳入根目录完整与快速检查门禁。
 - TOS Agent 的 canonical 入口是 `/#/agent`，Vite、Electron 和服务器网页客户端统一使用服务器 Agent 后端；后端 runtime 仍由显式 feature flag 管理，旧 `/#/jessca/agent` 只保留兼容重定向，当前执行能力仅接入受人工确认保护的 Jessca 发票核对。
 - Delay Report 的 canonical 入口是 `/#/database/delay-report`，使用独立 MySQL 台账和动态 Excel 映射，不与 OC 主数据共用业务表。
 - Jane 成品表生成与成品表合并统一在结果工作簿中覆盖生成 `PO_Text_Compare` 和 `Details_Compare`，核对异常只作为业务诊断，不阻断主结果生成。
@@ -73,7 +74,7 @@ npm run server:package:dry-run
 npm run server:package
 ```
 
-`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、FastAPI unittest、Java identity tests，以及 Electron 与自动化应用测试；`npm run check` 运行工程脚本测试、完整前端、完整 FastAPI 后端、Java 身份服务，以及 Electron 与自动化应用测试。
+`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、FastAPI unittest、Run Observer Python/Node SDK 测试、`scripts/local` 测试、Source Diagnostics 独立测试、Java identity tests，以及 Electron 与自动化应用测试；`npm run check` 在相同跨项目门禁基础上运行完整前端和完整 FastAPI 后端检查。Source Diagnostics 中依赖 LuenThai Desktop Hermes runtime 的真实宿主集成用例只在该 runtime 缺失时明确跳过，其他独立测试仍必须通过。
 
 日常开发按风险分层验证：先运行 `npm run check:changed:dry-run` 查看当前分支和工作区建议的最小检查集；确认无误后可运行 `npm run check:changed` 执行。文档、规则或说明改动通常只需 whitespace 检查；前端 UI、文案或局部路由小改优先运行前端 `lint`、`typecheck` 和相关 `vitest`；后端单模块小改优先运行对应 `python -m unittest tests.test_xxx -v`。公共工具、前后端契约、依赖、版本发布、CI/CD、部署、打包、认证、下载等高风险改动也先走 `check:changed` 的专项映射；只有无法安全缩小范围或触及核心边界且没有专项门禁时，才运行 `npm run check:quick`。同一 commit 已完成本地检查后，合并进本地 `main` 不重复跑相同检查；Gitea `main` push 后远端仍运行完整检查。
 

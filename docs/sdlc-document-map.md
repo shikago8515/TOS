@@ -46,7 +46,7 @@
 | 代码开发规范 | `AGENTS.md`、`docs/frontend-engineering-standards.md`、`tms-backend/README.md`、`tms-identity-service/README.md` | 已覆盖 | 继续按模块边界维护 |
 | Git 分支管理规范 | `AGENTS.md`、`docs/tos-ai-workflow.md` | 已覆盖 | 保持 Gitea main 主线规则 |
 | 开发任务分解清单 | 无固定模板 | 待补齐 | 复杂需求使用 SRS 或设计文档中的任务拆分章节 |
-| 单元测试用例 | `tms-backend/tests/`、`tms-frontend/src/**/*.test.ts`、`scripts/**/*.test.*` | 已覆盖 | 文档化测试范围可使用测试计划模板 |
+| 单元测试用例 | `tms-backend/tests/`、`tms-frontend/src/**/*.test.ts`、`scripts/**/*.test.*`、`run-observer/tests/`、`run-observer/sdk/node/test/`、`integrations/luenthai-source-diagnostics/plugins/source_diagnostics/tests/` | 已覆盖 | 文档化测试范围可使用测试计划模板 |
 | Code Review 记录 | Gitea/提交历史承载，仓库无模板 | 按需补齐 | 外部交付时使用 `docs/templates/sdlc/code-review-record.md` |
 | 项目 README | `README.md`、子项目 README | 已覆盖 | 新文档入口同步 README 文档地图 |
 

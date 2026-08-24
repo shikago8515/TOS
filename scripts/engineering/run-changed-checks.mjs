@@ -18,6 +18,18 @@ const rootQuickCommand = npmCommand('root:check:quick', '.', ['run', 'check:quic
 const electronQuickCommand = npmCommand('root:check:electron', '.', ['run', 'check:electron'])
 const backendFullCommand = npmCommand('backend:full', '.', ['run', 'check:backend'])
 const identityCheckCommand = npmCommand('identity:test', '.', ['run', 'check:identity'])
+const observabilityCheckCommand = nodeCommand('root:check:observability', '.', [
+  'scripts/engineering/run-checks.mjs',
+  'observability',
+])
+const localScriptsCheckCommand = nodeCommand('root:check:local-scripts', '.', [
+  'scripts/engineering/run-checks.mjs',
+  'local-scripts',
+])
+const sourceDiagnosticsCheckCommand = nodeCommand('root:check:source-diagnostics', '.', [
+  'scripts/engineering/run-checks.mjs',
+  'source-diagnostics',
+])
 const identityDeploymentConfigCommand = nodeCommand('engineering:identity-deployment-config-test', '.', [
   '--test',
   'scripts/engineering/identity-deployment-config.test.mjs',
@@ -277,6 +289,27 @@ function specializedRiskPlanForFile(file) {
     return {
       commands: [identityCheckCommand],
       reason: `Java identity service file changed: ${normalized}.`,
+    }
+  }
+
+  if (normalized.startsWith('run-observer/')) {
+    return {
+      commands: [observabilityCheckCommand],
+      reason: `Run Observer file changed: ${normalized}.`,
+    }
+  }
+
+  if (normalized.startsWith('scripts/local/')) {
+    return {
+      commands: [localScriptsCheckCommand],
+      reason: `Local service script changed: ${normalized}.`,
+    }
+  }
+
+  if (normalized.startsWith('integrations/luenthai-source-diagnostics/')) {
+    return {
+      commands: [sourceDiagnosticsCheckCommand],
+      reason: `Source Diagnostics integration file changed: ${normalized}.`,
     }
   }
 
