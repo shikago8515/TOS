@@ -1,30 +1,20 @@
 from __future__ import annotations
 
 import copy
-import os
 import re
 from collections import defaultdict
-from contextlib import redirect_stdout
 from dataclasses import dataclass
 from datetime import date, datetime
-from io import StringIO
 from typing import Any, Callable, Literal, Optional, Sequence
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from modules.eric_source_processing import (
-    add_and_fill_columns,
-    process_split,
-    process_unpivot,
-    read_final_data,
-)
 from modules.eric_workbook_utils import (
     EXCEL_DATE_FORMAT,
     QuantityKey,
     autofit_columns,
-    ensure_dir,
     index_headers,
     is_output_date_header,
     normalize_date_output_value,
@@ -37,7 +27,6 @@ from modules.eric_ytic_parser import (
     CHECK_OK,
     CHECK_QTY_DIFF,
     CHECK_YTIC_ONLY,
-    extract_ytic_tables,
     normalize_destination_count_flag,
     status_for_quantities,
 )
@@ -545,131 +534,3 @@ def write_reconciliation_workbook(
 
     wb.save(output_file)
     return output_file
-
-
-def process_file(input_file: str, output_dir: str) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "success": False,
-        "message": "",
-        "logs": [],
-        "output_path": None,
-        "row_count": 0,
-    }
-    ensure_dir(output_dir)
-    base_name = os.path.splitext(os.path.basename(input_file))[0]
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_prefix = os.path.join(output_dir, f"{base_name}_eric_{timestamp}")
-    step1 = f"{output_prefix}_step1.xlsx"
-    step2 = f"{output_prefix}_split.xlsx"
-    final = f"{output_prefix}_final.xlsx"
-
-    buffer = StringIO()
-    try:
-        with redirect_stdout(buffer):
-            add_and_fill_columns(input_file, step1)
-            process_split(step1, step2)
-            process_unpivot(step2, final)
-
-        row_count = 0
-        wb = load_workbook(final, read_only=True, data_only=True)
-        if "Final_Data" in wb.sheetnames:
-            row_count = max(wb["Final_Data"].max_row - 1, 0)
-        wb.close()
-        result.update({
-            "success": True,
-            "message": "Eric Excel 数据处理完成",
-            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()],
-            "output_path": final,
-            "row_count": row_count,
-        })
-    except Exception as exc:
-        result.update({
-            "success": False,
-            "message": f"Eric Excel 数据处理失败：{exc}",
-            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
-        })
-    return result
-
-
-def _process_reconciliation(pack_file: str, ytic_file: str, output_dir: str) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "success": False,
-        "message": "",
-        "logs": [],
-        "output_path": None,
-        "row_count": 0,
-        "difference_count": 0,
-        "po_difference_count": 0,
-        "size_check_count": 0,
-    }
-
-    ensure_dir(output_dir)
-    buffer = StringIO()
-    try:
-        with redirect_stdout(buffer):
-            final_result = process_file(pack_file, output_dir)
-            if not final_result["success"] or not final_result["output_path"]:
-                raise ValueError(final_result["message"] or "Final_Data 生成失败")
-
-            final_data = read_final_data(final_result["output_path"])
-            ytic_data = extract_ytic_tables(ytic_file, final_data["quantity_map"])
-            size_check_rows = build_size_check_rows(
-                final_data["quantity_map"],
-                ytic_data["quantity_map"],
-                ytic_data.get("quantity_order", []),
-            )
-            po_check_rows = build_po_text_compare_rows(final_data, ytic_data)
-
-            difference_count = sum(1 for row in size_check_rows if row[-1] != CHECK_OK)
-            po_difference_count = sum(1 for row in po_check_rows if row[-1] != CHECK_OK)
-            final_only_count = sum(1 for row in size_check_rows if row[-1] == CHECK_FINAL_ONLY)
-            ytic_only_count = sum(1 for row in size_check_rows if row[-1] == CHECK_YTIC_ONLY)
-            qty_diff_count = sum(1 for row in size_check_rows if row[-1] == CHECK_QTY_DIFF)
-            summary_rows = [
-                ["Final_Data 行数", len(final_data["records"])],
-                ["Final_Data PO 数", len(final_data["po_set"])],
-                ["YTIC 尺寸行数", len(ytic_data["size_rows"])],
-                ["YTIC PO 数", len(ytic_data["po_set"])],
-                ["Size_Check 总项", len(size_check_rows)],
-                ["数量完全一致项", len(size_check_rows) - difference_count],
-                ["数量差异项", qty_diff_count],
-                ["Final_Data 独有项", final_only_count],
-                ["YTIC 独有项", ytic_only_count],
-                ["PO 差异项", po_difference_count],
-                ["YTIC 来源 Sheet", ytic_data["source_sheet"]],
-                ["核对状态", "通过" if difference_count == 0 and po_difference_count == 0 else "存在差异"],
-            ]
-
-            base_name = os.path.splitext(os.path.basename(pack_file))[0]
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_file = os.path.join(output_dir, f"{base_name}_eric_reconcile_{timestamp}.xlsx")
-            write_reconciliation_workbook(
-                output_file,
-                final_data,
-                ytic_data,
-                size_check_rows,
-                po_check_rows,
-                summary_rows,
-            )
-            print(f"[4/4] 生成 Eric 核对诊断包: {output_file}")
-            print(f"  Size_Check 总项: {len(size_check_rows)}")
-            print(f"  数量差异项: {difference_count}")
-            print(f"  PO 差异项: {po_difference_count}")
-
-        result.update({
-            "success": True,
-            "message": "Eric 最终核对诊断包生成完成",
-            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()],
-            "output_path": output_file,
-            "row_count": len(final_data["records"]),
-            "difference_count": difference_count,
-            "po_difference_count": po_difference_count,
-            "size_check_count": len(size_check_rows),
-        })
-    except Exception as exc:
-        result.update({
-            "success": False,
-            "message": f"Eric 最终核对失败：{exc}",
-            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
-        })
-    return result

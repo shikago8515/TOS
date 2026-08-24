@@ -12,7 +12,9 @@ import os
 from contextlib import redirect_stdout
 from datetime import datetime
 from io import StringIO
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+
+from openpyxl import load_workbook
 
 from modules.eric_workbook_utils import (
     DATE_FORMAT,
@@ -91,6 +93,9 @@ from modules.eric_ytic_parser import (
     status_for_quantities,
     to_processed_ytic_row,
 )
+
+if TYPE_CHECKING:
+    from openpyxl import Workbook
 
 
 YTIC_DESTINATION_HEADERS = parser_destination_headers
@@ -254,7 +259,7 @@ def _build_po_text_compare_rows(
 
 def _write_table_sheet(
     self: EricModule,
-    wb: Any,
+    wb: "Workbook",
     title: str,
     headers: Sequence[str],
     rows: Sequence[Sequence[Any]],
@@ -266,10 +271,7 @@ def _write_table_sheet(
     )
 
 
-def _build_final_podd_by_po(
-    self: EricModule,
-    final_data: Dict[str, Any],
-) -> Dict[str, Any]:
+def _build_final_podd_by_po(self: EricModule, final_data: Dict[str, Any]) -> Dict[str, Any]:
     return eric_reconciliation.build_final_podd_by_po(final_data)
 
 
@@ -387,12 +389,41 @@ def _process_reconciliation(
     return result
 
 
-def _process_file(
-    self: EricModule,
-    input_file: str,
-    output_dir: str,
-) -> Dict[str, Any]:
-    return eric_reconciliation.process_file(input_file, output_dir)
+def _process_file(self: EricModule, input_file: str, output_dir: str) -> Dict[str, Any]:
+    result: Dict[str, Any] = {
+        "success": False, "message": "", "logs": [], "output_path": None, "row_count": 0,
+    }
+    ensure_dir(output_dir)
+    base_name = os.path.splitext(os.path.basename(input_file))[0]
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_prefix = os.path.join(output_dir, f"{base_name}_eric_{timestamp}")
+    step1 = f"{output_prefix}_step1.xlsx"
+    step2 = f"{output_prefix}_split.xlsx"
+    final = f"{output_prefix}_final.xlsx"
+
+    buffer = StringIO()
+    try:
+        with redirect_stdout(buffer):
+            self.add_and_fill_columns(input_file, step1)
+            self.process_split(step1, step2)
+            self.process_unpivot(step2, final)
+
+        row_count = 0
+        wb = load_workbook(final, read_only=True, data_only=True)
+        if "Final_Data" in wb.sheetnames:
+            row_count = max(wb["Final_Data"].max_row - 1, 0)
+        wb.close()
+        result.update(
+            success=True, message="Eric Excel 数据处理完成",
+            logs=[line for line in buffer.getvalue().splitlines() if line.strip()],
+            output_path=final, row_count=row_count,
+        )
+    except Exception as exc:
+        result.update(
+            success=False, message=f"Eric Excel 数据处理失败：{exc}",
+            logs=[line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
+        )
+    return result
 
 
 EricModule.size_check_remark = staticmethod(eric_reconciliation.size_check_remark)

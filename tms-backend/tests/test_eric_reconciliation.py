@@ -3,6 +3,9 @@ from __future__ import annotations
 import importlib
 import tempfile
 import unittest
+from pathlib import Path
+
+from openpyxl import Workbook
 
 from modules.eric_module import EricModule
 
@@ -102,3 +105,44 @@ class EricReconciliationTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(module.process_file_calls, 1)
         self.assertEqual(module.workbook_calls, 1)
+
+    def test_process_file_uses_instance_helpers(self) -> None:
+        class DispatchingEricModule(EricModule):
+            def __init__(self) -> None:
+                self.helper_calls: list[tuple[str, str, str]] = []
+
+            def add_and_fill_columns(self, input_file: str, output_file: str) -> str:
+                self.helper_calls.append(("add_and_fill_columns", input_file, output_file))
+                return output_file
+
+            def process_split(self, input_file: str, output_file: str) -> str:
+                self.helper_calls.append(("process_split", input_file, output_file))
+                return output_file
+
+            def process_unpivot(self, input_file: str, output_file: str) -> str:
+                self.helper_calls.append(("process_unpivot", input_file, output_file))
+                workbook = Workbook()
+                try:
+                    sheet = workbook.active
+                    sheet.title = "Final_Data"
+                    sheet.append(["PO Number"])
+                    sheet.append(["0000000123"])
+                    workbook.save(output_file)
+                finally:
+                    workbook.close()
+                return output_file
+
+        module = DispatchingEricModule()
+        with tempfile.TemporaryDirectory() as output_dir:
+            result = module.process_file("pack.xlsx", output_dir)
+
+            self.assertTrue(result["success"], result)
+            self.assertEqual(result["row_count"], 1)
+            self.assertEqual(
+                [call[0] for call in module.helper_calls],
+                ["add_and_fill_columns", "process_split", "process_unpivot"],
+            )
+            self.assertEqual(module.helper_calls[0][1], "pack.xlsx")
+            self.assertEqual(module.helper_calls[1][1], module.helper_calls[0][2])
+            self.assertEqual(module.helper_calls[2][1], module.helper_calls[1][2])
+            self.assertEqual(Path(result["output_path"]), Path(module.helper_calls[2][2]))
