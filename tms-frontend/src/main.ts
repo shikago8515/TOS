@@ -55,7 +55,11 @@ app.config.errorHandler = (error, _instance, info) => {
   console.error('[TOS Vue error]', error)
 }
 const authStore = useAuthStore(pinia)
-installWebEvidenceRelay(() => authStore.isAuthenticated && authStore.canUsePortal)
+installWebEvidenceRelay(() => (
+  authStore.isAuthenticated
+  && authStore.canUsePortal
+  && !authStore.user?.mustChangePassword
+))
 
 setControlPlaneUnauthorizedHandler(async () => {
   const currentRoute = router.currentRoute.value

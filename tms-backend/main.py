@@ -40,7 +40,10 @@ from api.jason_result_set_excel_api import router as jason_result_set_excel_rout
 from api.it_invoice_pdf_reorder_api import compat_router as it_invoice_pdf_reorder_compat_router
 from api.it_invoice_pdf_reorder_api import legacy_router as it_invoice_pdf_reorder_legacy_router
 from api.it_invoice_pdf_reorder_api import router as it_invoice_pdf_reorder_router
-from api.automation_storage_api import router as automation_storage_router
+from api.automation_storage_api import (
+    executor_router as automation_executor_storage_router,
+    router as automation_storage_router,
+)
 from api.inspection_report_storage_api import router as inspection_report_storage_router
 from api.ticket_owner_scheduler_api import router as ticket_owner_scheduler_router
 from api.packing_list_dispatch_storage_api import router as packing_list_dispatch_storage_router
@@ -254,6 +257,7 @@ app.include_router(ticket_owner_scheduler_router, prefix="/api")
 app.include_router(packing_list_dispatch_storage_router, prefix="/api")
 app.include_router(sample_automation_pdf_router, prefix="/api")
 app.include_router(shipping_pdf_reconciliation_router, prefix="/api")
+app.include_router(automation_executor_storage_router, prefix="/api")
 app.include_router(automation_storage_router, prefix="/api")
 app.include_router(process_history_router, prefix="/api")
 app.include_router(system_config_router, prefix="/api")

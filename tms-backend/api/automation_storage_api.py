@@ -14,7 +14,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -65,12 +65,22 @@ from utils.request_identity import (
     LEGACY_LOCAL_DATA_SCOPE,
     require_portal_data_scope,
 )
+from utils.automation_checkpoint_capability import (
+    AutomationCheckpointCapabilityError,
+    issue_automation_checkpoint_capability,
+    resolve_automation_checkpoint_signing_key,
+    verify_automation_checkpoint_capability,
+)
 
 
 router = APIRouter(
     prefix="/automation",
     tags=["Automation Storage"],
     dependencies=[Depends(require_portal_data_scope)],
+)
+executor_router = APIRouter(
+    prefix="/automation-executor",
+    tags=["Automation Executor Storage"],
 )
 logger = logging.getLogger(__name__)
 BEIJING_TZ = timezone(timedelta(hours=8))
@@ -1247,9 +1257,46 @@ def create_shipping_batch_attempt(
         "message": "attempt started",
         "started_at": datetime.utcnow(),
     }, scope=scope)
+    attempt_payload = _packing_list_attempt_payload(attempt)
+    if attempt_payload is None:
+        raise HTTPException(status_code=500, detail="Shipping attempt 创建失败。")
+    capability_run_id = str(attempt.get("run_id") or row.get("run_id") or "").strip()
+    try:
+        signing_key = resolve_automation_checkpoint_signing_key()
+        capability_token, capability_claims = issue_automation_checkpoint_capability(
+            signing_key,
+            automation_id=shipping_automation_id,
+            batch_id=batch_id,
+            attempt_id=attempt_id,
+            run_id=capability_run_id,
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            username=scope.username,
+            visibility=scope.visibility,
+        )
+    except AutomationCheckpointCapabilityError as exc:
+        # 本机 legacy 模式仍可使用原有受信任的直连路由；生产 owner
+        # 模式必须签发能力令牌，避免把鉴权故障推迟到浏览器启动阶段。
+        if not scope.is_legacy_all:
+            raise HTTPException(
+                status_code=503,
+                detail="Shipping checkpoint 执行器认证暂不可用。",
+            ) from exc
+    else:
+        attempt_payload.update({
+            "checkpointToken": capability_token,
+            "checkpointPath": (
+                f"/api/automation-executor/{quote(shipping_automation_id, safe='')}"
+                f"/batches/{quote(batch_id, safe='')}/checkpoint"
+            ),
+            "checkpointTokenExpiresAt": datetime.fromtimestamp(
+                capability_claims.expires_at,
+                tz=timezone.utc,
+            ).isoformat().replace("+00:00", "Z"),
+        })
     return {
         "ok": True,
-        "attempt": _packing_list_attempt_payload(attempt),
+        "attempt": attempt_payload,
         "batch": _packing_list_batch_payload(row),
     }
 
@@ -1262,6 +1309,77 @@ def write_shipping_checkpoint(
     scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, Any]:
     scope = _coerce_injected_scope(scope).for_owner_data()
+    return _write_shipping_checkpoint(
+        shipping_automation_id,
+        batch_id,
+        payload,
+        scope=scope,
+    )
+
+
+@executor_router.post("/{shipping_automation_id}/batches/{batch_id}/checkpoint")
+def write_shipping_executor_checkpoint(
+    shipping_automation_id: str,
+    batch_id: str,
+    payload: ShippingCheckpointPayload,
+    checkpoint_token: str | None = Header(
+        default=None,
+        alias="X-TOS-Automation-Checkpoint-Token",
+    ),
+) -> dict[str, Any]:
+    try:
+        signing_key = resolve_automation_checkpoint_signing_key()
+        claims = verify_automation_checkpoint_capability(
+            signing_key,
+            str(checkpoint_token or ""),
+        )
+    except AutomationCheckpointCapabilityError as exc:
+        status_code = 503 if "signing key" in str(exc) else 401
+        detail = (
+            "Shipping checkpoint 执行器认证暂不可用。"
+            if status_code == 503
+            else "Shipping checkpoint 执行器令牌无效或已过期。"
+        )
+        raise HTTPException(status_code=status_code, detail=detail) from exc
+
+    expected_bindings = (
+        (claims.automation_id, shipping_automation_id),
+        (claims.batch_id, batch_id),
+        (claims.attempt_id, payload.attemptId.strip()),
+        (claims.run_id, payload.runId.strip()),
+    )
+    if any(expected != actual for expected, actual in expected_bindings):
+        raise HTTPException(
+            status_code=403,
+            detail="Shipping checkpoint 执行器令牌与当前批次不匹配。",
+        )
+
+    scope = (
+        LEGACY_LOCAL_DATA_SCOPE
+        if claims.visibility == "legacy_all"
+        else DataScope(
+            tenant_id=claims.tenant_id,
+            user_id=claims.user_id,
+            username=claims.username,
+            permissions=("tos.portal.use",),
+            visibility="owner",
+        )
+    )
+    return _write_shipping_checkpoint(
+        shipping_automation_id,
+        batch_id,
+        payload,
+        scope=scope,
+    )
+
+
+def _write_shipping_checkpoint(
+    shipping_automation_id: str,
+    batch_id: str,
+    payload: ShippingCheckpointPayload,
+    *,
+    scope: DataScope,
+) -> dict[str, Any]:
     _shipping_storage_config(shipping_automation_id)
     row = _require_shipping_batch(shipping_automation_id, batch_id, scope)
     bound_run_id = str(row.get("run_id") or "").strip()

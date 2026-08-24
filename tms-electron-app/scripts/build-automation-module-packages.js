@@ -85,6 +85,7 @@ function buildAutomationModulePackage(app) {
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
     throw new Error(`Automation app directory not found: ${sourceDir}`)
   }
+  validateBundledRuntimeDependencies(app, sourceDir)
 
   const filename = `${sanitizeSegment(appId)}.${sanitizeSegment(version || 'latest')}.zip`
   const objectKey = `automation-modules/${appId}/${filename}`
@@ -106,6 +107,8 @@ function buildAutomationModulePackage(app) {
     fs.rmSync(stagingRoot, { recursive: true, force: true })
   }
 
+  validatePackagedRuntimeDependencies(app, sourceDir, zipPath)
+
   const stat = fs.statSync(zipPath)
   return {
     id: appId,
@@ -125,6 +128,74 @@ function buildAutomationModulePackage(app) {
     contentType: 'application/zip',
     fileSize: stat.size,
     sha256: sha256File(zipPath),
+  }
+}
+
+function runtimeDependencyPaths(app, sourceDir) {
+  if (!app.includeNodeModules) {
+    return []
+  }
+  const packagePath = path.join(sourceDir, 'package.json')
+  if (!fs.existsSync(packagePath)) {
+    throw new Error(`Bundled automation app is missing package.json: ${packagePath}`)
+  }
+  const packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'))
+  return Object.keys(packageJson.dependencies || {}).map((dependencyName) => ({
+    dependencyName,
+    relativePackagePath: path.posix.join(
+      'node_modules',
+      ...dependencyName.split('/'),
+      'package.json',
+    ),
+  }))
+}
+
+function validateBundledRuntimeDependencies(app, sourceDir) {
+  const missing = runtimeDependencyPaths(app, sourceDir)
+    .filter(({ relativePackagePath }) => !fs.existsSync(
+      path.join(sourceDir, ...relativePackagePath.split('/')),
+    ))
+    .map(({ dependencyName }) => dependencyName)
+  if (missing.length > 0) {
+    throw new Error(
+      `Automation app ${app.id} requires bundled node_modules, but these runtime dependencies are missing: ${missing.join(', ')}. `
+        + `Install production dependencies in ${sourceDir} before publishing.`,
+    )
+  }
+}
+
+function validatePackagedRuntimeDependencies(app, sourceDir, zipPath) {
+  const requiredPaths = runtimeDependencyPaths(app, sourceDir)
+  if (requiredPaths.length === 0) {
+    return
+  }
+  const result = process.platform === 'win32'
+    ? spawnSync('tar.exe', ['-t', '-f', zipPath], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    })
+    : spawnSync('unzip', ['-Z1', zipPath], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    })
+  if (result.status !== 0) {
+    throw new Error(`Unable to inspect automation module zip: ${result.error || result.stderr || result.stdout || 'unknown error'}`)
+  }
+  const entries = new Set(
+    String(result.stdout || '')
+      .split(/\r?\n/)
+      .map((entry) => entry.replace(/\\/g, '/').replace(/^\.\//, ''))
+      .filter(Boolean),
+  )
+  const missing = requiredPaths
+    .filter(({ relativePackagePath }) => !entries.has(relativePackagePath))
+    .map(({ dependencyName }) => dependencyName)
+  if (missing.length > 0) {
+    fs.rmSync(zipPath, { force: true })
+    throw new Error(
+      `Automation module ${app.id} zip omitted bundled runtime dependencies: ${missing.join(', ')}.`,
+    )
   }
 }
 

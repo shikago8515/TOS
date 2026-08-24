@@ -28,6 +28,17 @@ test('Windows module packaging avoids PowerShell compression and staging-copy fi
   assert.match(source, /for \(let attempt = 1; attempt <= 6; attempt \+= 1\)/)
 })
 
+test('bundled runtime dependencies are verified before and after archiving', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, 'build-automation-module-packages.js'),
+    'utf8',
+  )
+
+  assert.match(source, /validateBundledRuntimeDependencies\(app, sourceDir\)/)
+  assert.match(source, /validatePackagedRuntimeDependencies\(app, sourceDir, zipPath\)/)
+  assert.match(source, /zip omitted bundled runtime dependencies/)
+})
+
 test('hot-update executors keep shared browser runtime inside each module package', () => {
   const appIds = ['shipping-automation-demo', 'microsoft-login-n8n-demo']
   const sharedFiles = [
@@ -55,24 +66,35 @@ test('hot-update executors keep shared browser runtime inside each module packag
   }
 })
 
-test('Microsoft/SAP hot module carries its own browser and workbook runtimes', () => {
+test('browser automation hot modules carry their own browser and workbook runtimes', () => {
   const registry = JSON.parse(fs.readFileSync(
     path.join(__dirname, '..', 'automation-apps', 'registry.json'),
     'utf8',
   ))
-  const app = registry.find((item) => item.id === 'microsoft-login-n8n-demo')
-  const packageJson = JSON.parse(fs.readFileSync(
-    path.join(__dirname, '..', 'automation-apps', 'microsoft-login-n8n-demo', 'package.json'),
-    'utf8',
-  ))
-  const serverSource = fs.readFileSync(
-    path.join(__dirname, '..', 'automation-apps', 'microsoft-login-n8n-demo', 'server.mjs'),
-    'utf8',
-  )
+  const appExpectations = [
+    { id: 'microsoft-login-n8n-demo', exceljs: true },
+    { id: 'shipping-automation-demo', exceljs: true },
+    { id: 'dispatch-automation', exceljs: false },
+  ]
 
-  assert.equal(app.includeNodeModules, true)
-  assert.equal(packageJson.dependencies.playwright, '1.60.0')
-  assert.equal(packageJson.dependencies.xlsx, '0.18.5')
-  assert.match(serverSource, /requireLocal\(packageName\)/)
-  assert.match(serverSource, /requireShared\(packageName\)/)
+  for (const expectation of appExpectations) {
+    const app = registry.find((item) => item.id === expectation.id)
+    const packageJson = JSON.parse(fs.readFileSync(
+      path.join(__dirname, '..', 'automation-apps', expectation.id, 'package.json'),
+      'utf8',
+    ))
+    const serverSource = fs.readFileSync(
+      path.join(__dirname, '..', 'automation-apps', expectation.id, 'server.mjs'),
+      'utf8',
+    )
+
+    assert.equal(app.includeNodeModules, true, expectation.id)
+    assert.equal(packageJson.dependencies.playwright, '1.60.0', expectation.id)
+    assert.equal(packageJson.dependencies.xlsx, '0.18.5', expectation.id)
+    if (expectation.exceljs) {
+      assert.equal(packageJson.dependencies.exceljs, '4.4.0', expectation.id)
+    }
+    assert.match(serverSource, /requireLocal\(packageName\)/, expectation.id)
+    assert.match(serverSource, /requireShared\(packageName\)/, expectation.id)
+  }
 })

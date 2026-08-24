@@ -325,7 +325,12 @@ function resolveFinalCheckpointStatus(requestedStatus, counts) {
 
 async function persistShippingCheckpoint(options, input) {
   const backendBaseUrl = normalizeBackendBaseUrl(options.checkpointConfig.backendBaseUrl);
-  const url = `${backendBaseUrl}/api/automation/${encodeURIComponent(options.automationId)}/batches/${encodeURIComponent(options.batchId)}/checkpoint`;
+  const url = resolveCheckpointUrl(
+    backendBaseUrl,
+    options.checkpointConfig,
+    options.automationId,
+    options.batchId,
+  );
   const body = {
     runId: options.runId,
     attemptId: options.attemptId,
@@ -362,6 +367,23 @@ function normalizeBackendBaseUrl(value) {
   return normalized;
 }
 
+function resolveCheckpointUrl(backendBaseUrl, checkpointConfig, automationId, batchId) {
+  const checkpointPath = String(checkpointConfig.checkpointPath || "").trim();
+  if (!checkpointPath) {
+    return `${backendBaseUrl}/api/automation/${encodeURIComponent(automationId)}/batches/${encodeURIComponent(batchId)}/checkpoint`;
+  }
+  if (
+    !checkpointPath.startsWith("/api/automation-executor/")
+    || !checkpointPath.endsWith("/checkpoint")
+    || checkpointPath.includes("?")
+    || checkpointPath.includes("#")
+    || checkpointPath.includes("\\")
+  ) {
+    throw new Error("Shipping checkpoint 执行器路径不受信任。");
+  }
+  return `${backendBaseUrl}${checkpointPath}`;
+}
+
 async function postCheckpointWithRetry(url, body, checkpointConfig) {
   const request = checkpointConfig.fetch || globalThis.fetch;
   if (typeof request !== "function") {
@@ -374,9 +396,14 @@ async function postCheckpointWithRetry(url, body, checkpointConfig) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const timeout = setTimeout(() => controller?.abort(), timeoutMs);
     try {
+      const headers = { "Content-Type": "application/json" };
+      const checkpointToken = String(checkpointConfig.checkpointToken || "").trim();
+      if (checkpointToken) {
+        headers["X-TOS-Automation-Checkpoint-Token"] = checkpointToken;
+      }
       const response = await request(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(body),
         signal: controller?.signal,
       });

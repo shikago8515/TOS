@@ -117,6 +117,55 @@ test("continue runs failed and pending items while skipping successful items", (
   );
 });
 
+test("executor checkpoint capability uses the narrow route and never leaks into the JSON body", async () => {
+  const observed = [];
+  const state = createShippingCheckpointState({
+    automationId: "xinlongtai-shipping-automation",
+    runId: "run-capability",
+    poRows: [{ rowIndex: 2, poNo: "PO-001" }],
+    checkpointConfig: {
+      enabled: true,
+      backendBaseUrl: "https://example.test/tos/desktop-api",
+      checkpointPath: "/api/automation-executor/xinlongtai-shipping-automation/batches/batch-capability/checkpoint",
+      checkpointToken: "secret-capability-token",
+      batchId: "batch-capability",
+      attemptId: "attempt-capability",
+      maxAttempts: 1,
+      fetch: async (url, init) => {
+        observed.push({ url, init });
+        const body = JSON.parse(init.body);
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              ok: true,
+              batch: {
+                batchId: "batch-capability",
+                ...body.checkpoint,
+                checkpoint: body.checkpoint,
+              },
+            });
+          },
+        };
+      },
+    },
+  });
+
+  await state.initialize();
+
+  assert.equal(observed.length, 1);
+  assert.equal(
+    observed[0].url,
+    "https://example.test/tos/desktop-api/api/automation-executor/xinlongtai-shipping-automation/batches/batch-capability/checkpoint",
+  );
+  assert.equal(
+    observed[0].init.headers["X-TOS-Automation-Checkpoint-Token"],
+    "secret-capability-token",
+  );
+  assert.doesNotMatch(observed[0].init.body, /secret-capability-token/);
+});
+
 function checkpointItem(itemKey, kind, status, result) {
   return { itemKey, kind, status, result };
 }

@@ -8,13 +8,14 @@ import {
   fetchLatestAutomationCheckpointBatch,
   getAutomationCheckpointStorageBackendBaseUrl,
   interruptAutomationCheckpointBatch,
+  type PackingListBatchAttempt,
   type PackingListBatchRecord,
 } from './webAutomationApi'
 
 export type AutomationCheckpointResumeMode = 'new' | 'continue' | 'retry-failed' | 'restart'
 
 export interface AutomationCheckpointExecutionContext {
-  attempt: { attemptId: string }
+  attempt: PackingListBatchAttempt
   backendBaseUrl: string
   batch: PackingListBatchRecord
   fileBase64: string

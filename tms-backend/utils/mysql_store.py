@@ -2139,23 +2139,6 @@ def upsert_process_history_record(
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
             assert_activity_not_deleted(cursor, record["record_id"])
-            if scope is not None and not scope.is_legacy_all:
-                scope_sql, scope_params = _activity_data_scope_condition(
-                    scope,
-                    "tos_activity_records",
-                )
-                cursor.execute(
-                    f"""
-                    SELECT activity_id
-                    FROM tos_activity_records
-                    WHERE activity_id = %s AND activity_type = 'automation'
-                      {scope_sql}
-                    LIMIT 1
-                    """,
-                    (file_record["run_id"], *scope_params),
-                )
-                if not cursor.fetchone():
-                    raise PermissionError("自动化运行不存在或不属于当前账号。")
             cursor.execute(
                 """
                 SELECT tenant_id, actor_user_id

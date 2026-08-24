@@ -482,6 +482,14 @@ backend_unauth="$(curl -sS --max-time 15 -H 'Host: 218.240.184.58' -o "$BACKUP/a
 grep -q '"modules"' "$BACKUP/automation-modules.json"
 backend_manifest_write="$(curl -sS --max-time 15 -X POST -H 'Host: 218.240.184.58' -o /dev/null -w '%{http_code}' http://127.0.0.1/tos/desktop-api/api/system/config/automation-modules)"
 [ "$backend_manifest_write" = 403 ]
+checkpoint_without_capability="$(curl -sS --max-time 15 -X POST \
+  -H 'Host: 218.240.184.58' \
+  -H 'Content-Type: application/json' \
+  --data '{}' \
+  -o /dev/null \
+  -w '%{http_code}' \
+  http://127.0.0.1/tos/desktop-api/api/automation-executor/shipping-automation/batches/acceptance-probe/checkpoint)"
+[ "$checkpoint_without_capability" = 401 ]
 
 trap - ERR
 printf 'BACKUP\t%s\n' "$BACKUP"

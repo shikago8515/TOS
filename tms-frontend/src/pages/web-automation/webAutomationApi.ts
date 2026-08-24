@@ -459,6 +459,9 @@ export interface PackingListBatchAttempt {
   finishedAtBeijing?: string
   createdAtBeijing?: string
   updatedAtBeijing?: string
+  checkpointToken?: string
+  checkpointPath?: string
+  checkpointTokenExpiresAt?: string
 }
 
 export type AutomationHelperPanelOpenResult =

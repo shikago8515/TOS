@@ -93,9 +93,22 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
 `TOS_IDENTITY_SMTP_HOST`、`TOS_IDENTITY_SMTP_PORT`、
 `TOS_IDENTITY_SMTP_USERNAME`、`TOS_IDENTITY_SMTP_PASSWORD`、
 `TOS_IDENTITY_SMTP_STARTTLS`、`TOS_IDENTITY_MAIL_FROM`。这些参数同时用于用户主动开启的
-工厂文件邮件通知；邮件先写 MySQL Outbox，SMTP 短暂故障不会阻塞 Cloudreve 上传。Ticket 定时任务当前仓库版
-只传递收件人地址，未包含可复用的邮件发送节点，因此正式服务器参数必须在取得
-受控运维访问后与 n8n 私有凭据逐项核对，不能从源码猜测。
+工厂文件邮件通知；邮件先写 MySQL Outbox，SMTP 短暂故障不会阻塞 Cloudreve 上传。
+
+北京环境的验证码和通知邮件必须复用正在运行的 Ticket 定时任务 SMTP Relay，不能另配
+QQ 等外部发件通道。仓库工作流不携带生产凭据，因此部署时必须在服务器内读取活动的
+`ticket-owner-scheduled-collection` 工作流，确认其 `emailSend` 节点实际引用的 SMTP
+凭据，再将 `host`、`port`、`secure`、可选的 `user/password` 以及节点 `fromEmail`
+映射到身份服务私有环境文件。无账号密码的内网 Relay 必须显式设置
+`TOS_IDENTITY_SMTP_AUTH=false` 并清空旧账号密码；Relay 不公布 STARTTLS 时同时设置
+`TOS_IDENTITY_SMTP_STARTTLS=false`、`TOS_IDENTITY_SMTP_STARTTLS_REQUIRED=false` 和
+`TOS_IDENTITY_SMTP_SSL=false`。不得把 n8n 解密后的凭据输出到终端、日志或 Git。
+
+切换前备份私有环境文件，只重建 `tos-identity`。验收必须同时满足：容器健康、运行态参数
+与 Ticket Relay 一致、Relay 接受一封发往公司邮箱的无验证码测试邮件，以及真实验证码请求
+出现 `VERIFICATION_EMAIL_SEND` 成功日志并到达邮箱。SMTP 客户端返回成功只代表上游服务器
+已接受邮件，不代表公司收件网关最终投递；若外部 SMTP 成功但邮箱未收到，应先排查收件网关
+隔离，而不是继续增加验证码重试。
 
 ## Compose 接入
 

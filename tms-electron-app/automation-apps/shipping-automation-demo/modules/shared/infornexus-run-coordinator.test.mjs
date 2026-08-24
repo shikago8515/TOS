@@ -22,19 +22,31 @@ test("classifies visible Infor Nexus workflows but not TradeBeyond inspection ru
   assert.equal(isInforNexusExclusiveRun({ action: "run-inspection-report-auto-download-file" }), false);
 });
 
-test("rejects a second Infor Nexus run with a user-facing 409 conflict", () => {
+test("allows different Infor Nexus modules to run concurrently", () => {
   const activeRuns = new Map([
     ["shipping-1", { runId: "shipping-1", action: "run-xinlongtai-shipping-file" }],
   ]);
   const conflict = findConflictingInforNexusRun(activeRuns, { action: "run-xo-tc-inv-file" });
+  assert.equal(conflict, null);
+
+  assert.doesNotThrow(
+    () => assertInforNexusRunCanStart(activeRuns, { action: "run-xo-tc-inv-file" }),
+  );
+});
+
+test("rejects a duplicate run from the same Infor Nexus module", () => {
+  const activeRuns = new Map([
+    ["shipping-1", { runId: "shipping-1", action: "run-xinlongtai-shipping-file" }],
+  ]);
+  const conflict = findConflictingInforNexusRun(activeRuns, { action: "RUN-XINLONGTAI-SHIPPING-FILE" });
   assert.equal(conflict.runId, "shipping-1");
 
   assert.throws(
-    () => assertInforNexusRunCanStart(activeRuns, { action: "run-xo-tc-inv-file" }),
+    () => assertInforNexusRunCanStart(activeRuns, { action: "run-xinlongtai-shipping-file" }),
     (error) => {
       assert.equal(error.statusCode, 409);
       assert.equal(error.code, "INFOR_NEXUS_EXECUTOR_BUSY");
-      assert.match(error.message, /一次只能控制一条 Infor Nexus 流程/);
+      assert.match(error.message, /同一自动化模块已有任务在执行/);
       return true;
     },
   );

@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.171",
+  "version": "1.0.0-beta.3.173",
   "date": "2026-08-24",
-  "noticeId": "2026-08-24-v1.0.0-beta.3.171",
+  "noticeId": "2026-08-24-v1.0.0-beta.3.173",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "preserve Beijing shared services during full deploy"
+    "persist released checkpoint and concurrency updates",
+    "reuse Beijing Ticket SMTP relay"
   ],
   "modules": [],
   "sections": []

@@ -8,6 +8,8 @@
     "start": "node bin/start.js"
   },
   "dependencies": {
-    "@langchain/langgraph": "1.4.7"
+    "@langchain/langgraph": "1.4.7",
+    "playwright": "1.60.0",
+    "xlsx": "0.18.5"
   }
 }

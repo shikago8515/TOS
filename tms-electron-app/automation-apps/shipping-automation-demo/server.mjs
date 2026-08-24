@@ -117,14 +117,30 @@ const execFileAsync = promisify(execFile);
 
 const sharedExecutorRoot = resolveSharedExecutorRoot();
 const sharedPackageJson = path.join(sharedExecutorRoot, "package.json");
+const localPackageJson = path.join(appRoot, "package.json");
 const requireShared = createRequire(sharedPackageJson);
-const { chromium, firefox, webkit } = requireShared("playwright");
-const exceljs = requireShared("exceljs");
-const xlsx = requireShared("xlsx");
+const requireLocal = createRequire(localPackageJson);
+const { chromium, firefox, webkit } = requireExecutorDependency("playwright");
+const exceljs = requireExecutorDependency("exceljs");
+const xlsx = requireExecutorDependency("xlsx");
 const executorVersion = await resolveExecutorVersion();
 let inforNexusNativeHostRegistrationState = null;
 
 const browserEngines = { chromium, firefox, webkit };
+
+function requireExecutorDependency(packageName) {
+  try {
+    return requireLocal(packageName);
+  } catch (localError) {
+    try {
+      return requireShared(packageName);
+    } catch (sharedError) {
+      sharedError.cause = localError;
+      throw sharedError;
+    }
+  }
+}
+
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
 const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_ARGS = ["--disable-save-password-bubble"];
 const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_FEATURES = [
@@ -3661,6 +3677,12 @@ async function runShippingWorkflow(credentials, runContext) {
 
     return result;
   } catch (error) {
+    if (!page) {
+      log("Shipping workflow failed before browser page creation.", {
+        runId,
+        error: error instanceof Error ? error.message : String(error || "Unknown pre-browser error."),
+      });
+    }
     const normalizedError = normalizeRunError(
       error,
       page,
@@ -12424,12 +12446,12 @@ function trackBrowserLifecycle(page, context, browser) {
 
 function hasPageLifecycleEnded(page, lifecycle) {
   return Boolean(
-    !page
-    || page.isClosed()
+    page
+    && (page.isClosed()
     || lifecycle?.pageClosed
     || lifecycle?.pageCrashed
     || lifecycle?.contextClosed
-    || lifecycle?.browserDisconnected,
+    || lifecycle?.browserDisconnected),
   );
 }
 
