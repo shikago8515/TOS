@@ -201,6 +201,7 @@ export async function createServerPackage({
     'tms-backend',
     'tms-identity-service',
     'run-observer',
+    'scripts',
     'tms-frontend',
   ])
   const archiveSha256 = await calculateFileSha256FromStream(archivePath)
