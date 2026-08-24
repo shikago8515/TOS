@@ -1,13 +1,20 @@
 {
-  "version": "1.0.0-beta.3.173",
+  "version": "1.0.0-beta.3.174",
   "date": "2026-08-24",
-  "noticeId": "2026-08-24-v1.0.0-beta.3.173",
+  "noticeId": "2026-08-24-v1.0.0-beta.3.174",
   "showPopup": false,
   "added": [],
-  "improved": [],
+  "improved": [
+    "收口 Eric 模块门面",
+    "提取 Eric 核对逻辑",
+    "提取 Eric YTIC 解析",
+    "提取 Eric 源文件处理",
+    "提取 Eric 工作簿工具"
+  ],
   "fixed": [
-    "persist released checkpoint and concurrency updates",
-    "reuse Beijing Ticket SMTP relay"
+    "恢复 Eric 文件处理实例分派",
+    "保留 Eric 核对实例分派",
+    "加固跨项目质量门禁"
   ],
   "modules": [],
   "sections": []
