@@ -23,6 +23,7 @@ MAX_ROLE_CODE_LENGTH = 64
 MAX_PERMISSION_CODE_LENGTH = 96
 MAX_ROLE_COUNT = 32
 MAX_PERMISSION_COUNT = 64
+LEGACY_UNSCOPED_DATA_PERMISSION = "iam.user.manage"
 
 IdentitySource = Literal["legacy_local", "trusted_proxy", "untrusted_proxy"]
 ScopeVisibility = Literal["legacy_all", "global", "tenant", "owner"]
@@ -105,6 +106,15 @@ LEGACY_LOCAL_DATA_SCOPE = DataScope(
     permissions=(),
     visibility="legacy_all",
 )
+
+
+def can_access_legacy_unscoped_data(scope: DataScope | None) -> bool:
+    """仅允许平台管理员兼容读取身份接入前留下的无归属业务数据。"""
+
+    return bool(
+        scope
+        and LEGACY_UNSCOPED_DATA_PERMISSION in scope.permissions
+    )
 
 
 def _canonical_uuid(raw_value: str | None) -> str | None:

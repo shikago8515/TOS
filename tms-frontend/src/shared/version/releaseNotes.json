@@ -11,6 +11,7 @@
   ],
   "improved": [],
   "fixed": [
+    "恢复平台管理员查看北京服务器原有业务配置与历史数据",
     "validate merged persistence compose config",
     "build prebuilt identity image offline",
     "include Cloudreve SSO scripts in server package",

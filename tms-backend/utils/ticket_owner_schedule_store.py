@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from utils.mysql_store import apply_additive_schema_migration
 from utils.mysql_store import ensure_schema as ensure_automation_schema
 from utils.mysql_store import mysql_connection, mysql_schema_migration_lock
-from utils.request_identity import DataScope
+from utils.request_identity import DataScope, can_access_legacy_unscoped_data
 
 
 BEIJING_ZONE = ZoneInfo("Asia/Shanghai")
@@ -31,10 +31,13 @@ def _schedule_scope_condition(
         raise ValueError("定时任务数据范围缺少 tenant_id 或 user_id。")
     prefix = f"{alias}." if alias else ""
     conjunction = "AND " if leading_and else ""
-    return (
-        f"{conjunction}{prefix}tenant_id = %s AND {prefix}owner_user_id = %s",
-        [scope.tenant_id, scope.user_id],
-    )
+    scoped = f"{prefix}tenant_id = %s AND {prefix}owner_user_id = %s"
+    if can_access_legacy_unscoped_data(scope):
+        scoped = (
+            f"(({scoped}) OR "
+            f"({prefix}tenant_id IS NULL AND {prefix}owner_user_id IS NULL))"
+        )
+    return f"{conjunction}{scoped}", [scope.tenant_id, scope.user_id]
 
 
 SCHEDULE_SCHEMA_DDL = (

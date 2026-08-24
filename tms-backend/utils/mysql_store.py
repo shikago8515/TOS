@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Iterator, TypeVar
 
-from utils.request_identity import DataScope
+from utils.request_identity import DataScope, can_access_legacy_unscoped_data
 from utils.oc_schema import ensure_oc_schema
 from utils.settings import get_settings
 
@@ -2433,14 +2433,23 @@ def _activity_data_scope_condition(
     if not scope.tenant_id:
         raise ValueError("生产数据范围缺少 tenant_id。")
     prefix = "AND " if leading_and else ""
-    conditions = [f"{alias}.tenant_id = %s"]
+    include_legacy = can_access_legacy_unscoped_data(scope)
     params: list[Any] = [scope.tenant_id]
     if scope.visibility == "owner":
         if not scope.user_id:
             raise ValueError("本人数据范围缺少 user_id。")
-        conditions.append(f"{alias}.actor_user_id = %s")
         params.append(scope.user_id)
-    return f"{prefix}{' AND '.join(conditions)}", params
+        scoped = f"{alias}.tenant_id = %s AND {alias}.actor_user_id = %s"
+        if include_legacy:
+            scoped = (
+                f"(({scoped}) OR "
+                f"({alias}.tenant_id IS NULL AND {alias}.actor_user_id IS NULL))"
+            )
+        return f"{prefix}{scoped}", params
+    scoped = f"{alias}.tenant_id = %s"
+    if include_legacy:
+        scoped = f"({scoped} OR {alias}.tenant_id IS NULL)"
+    return f"{prefix}{scoped}", params
 
 
 def _tenant_data_scope_condition(
@@ -2456,7 +2465,10 @@ def _tenant_data_scope_condition(
     if not scope.tenant_id:
         raise ValueError("生产数据范围缺少 tenant_id。")
     prefix = "AND " if leading_and else ""
-    return f"{prefix}{alias}.tenant_id = %s", [scope.tenant_id]
+    scoped = f"{alias}.tenant_id = %s"
+    if can_access_legacy_unscoped_data(scope):
+        scoped = f"({scoped} OR {alias}.tenant_id IS NULL)"
+    return f"{prefix}{scoped}", [scope.tenant_id]
 
 
 def _owned_data_scope_condition(
@@ -2473,10 +2485,13 @@ def _owned_data_scope_condition(
     if not scope.tenant_id or not scope.user_id:
         raise ValueError("生产本人数据范围缺少 tenant_id 或 user_id。")
     prefix = "AND " if leading_and else ""
-    return (
-        f"{prefix}{alias}.tenant_id = %s AND {alias}.{owner_column} = %s",
-        [scope.tenant_id, scope.user_id],
-    )
+    scoped = f"{alias}.tenant_id = %s AND {alias}.{owner_column} = %s"
+    if can_access_legacy_unscoped_data(scope):
+        scoped = (
+            f"(({scoped}) OR "
+            f"({alias}.tenant_id IS NULL AND {alias}.{owner_column} IS NULL))"
+        )
+    return f"{prefix}{scoped}", [scope.tenant_id, scope.user_id]
 
 
 def insert_excel_upload_backup(backup: dict[str, Any]) -> dict[str, Any]:
