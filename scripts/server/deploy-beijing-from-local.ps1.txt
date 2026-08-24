@@ -412,7 +412,6 @@ if [ "$ALLOW_INSECURE_HTTP" = "1" ]; then
     TOS_EDGE_SOURCE_ROOT="$WORK" \
     TOS_PUBLIC_ORIGIN="${TOS_PORTAL_PUBLIC_URL%/tos/}" \
     TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES \
-    TOS_EXPECTED_IDENTITY_USER_COUNT=6 \
     TOS_IDENTITY_COMPOSE_FILE=docker-compose.identity-staging.yml \
     DEPLOY_ID="$DEPLOY_ID" \
     bash "$WORK/deploy/configure-beijing-integrated-http-edge.sh"

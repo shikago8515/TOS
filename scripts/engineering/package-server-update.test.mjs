@@ -1682,6 +1682,7 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /"run", "test:server-package"/)
   assert.match(deployScript, /"run", "server:package:dry-run"/)
   assert.match(deployScript, /"run", "server:package"/)
+  assert.doesNotMatch(deployScript, /TOS_EXPECTED_IDENTITY_USER_COUNT=\d+/)
   assert.match(deployScript, /tos-server-update-\*\.tar\.gz/)
   assert.match(deployScript, /\$RemoteSourceDir = "\/home\/tosadmin\/TOS-source"/)
   assert.match(deployScript, /\$remoteReleaseDir = "\$RemoteSourceDir\/release\/server"/)
