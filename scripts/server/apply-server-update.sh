@@ -704,7 +704,7 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
     "${PERSISTENCE_VALIDATOR_ARGS[@]}" >/dev/null 2>&1; then
     fail_persistence_preflight
   fi
-  if ! sudo docker compose -f docker-compose.tos.yml config --format json 2>/dev/null \
+  if ! docker_compose config --format json 2>/dev/null \
     | python3 "$SRC/deploy/validate-backend-persistence.py" \
       --input-kind compose \
       "${PERSISTENCE_VALIDATOR_ARGS[@]}" >/dev/null 2>&1; then

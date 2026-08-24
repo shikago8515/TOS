@@ -1343,6 +1343,11 @@ test('server apply script requires and starts the Java identity service', async 
   assert.match(deployScript, /TOS_IDENTITY_COMPOSE_FILE:-/)
   assert.match(deployScript, /TOS_IDENTITY_COMPOSE_FILE must be relative to the deployment root/)
   assert.match(deployScript, /Identity Compose overlay does not exist/)
+  assert.match(deployScript, /if ! docker_compose config --format json/)
+  assert.doesNotMatch(
+    deployScript,
+    /if ! sudo docker compose -f docker-compose\.tos\.yml config --format json/,
+  )
   assert.match(deployScript, /ACTIVE_COMPOSE_ARGS\+=\(-f "\$IDENTITY_COMPOSE_FILE"\)/)
   assert.match(deployScript, /TOS_BACKEND_PERSISTENCE_COMPOSE_FILE:-/)
   assert.match(deployScript, /TOS_BACKEND_PERSISTENCE_COMPOSE_FILE must be relative to the deployment root/)
