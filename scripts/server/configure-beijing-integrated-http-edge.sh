@@ -7,6 +7,7 @@ set -Eeuo pipefail
 ROOT="${TOS_ROOT:-/home/tosadmin/TOS}"
 SRC="${TOS_EDGE_SOURCE_ROOT:?TOS_EDGE_SOURCE_ROOT is required}"
 PUBLIC_ORIGIN="${TOS_PUBLIC_ORIGIN:-http://218.240.184.58}"
+INTERNAL_ORIGIN="${TOS_INTERNAL_ORIGIN:-http://172.16.8.13}"
 RISK_ACK="${TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK:-}"
 EXPECTED_USERS="${TOS_EXPECTED_IDENTITY_USER_COUNT:-6}"
 IDENTITY_OVERLAY="${TOS_IDENTITY_COMPOSE_FILE:-docker-compose.identity-staging.yml}"
@@ -21,24 +22,25 @@ fail() {
 [ "$ROOT" = "/home/tosadmin/TOS" ] || fail "unexpected deployment root"
 [[ "$EXPECTED_USERS" =~ ^[1-9][0-9]*$ ]] || fail "invalid expected identity user count"
 
-python3 - "$PUBLIC_ORIGIN" <<'PY'
+python3 - "$PUBLIC_ORIGIN" "$INTERNAL_ORIGIN" <<'PY'
 import sys
 from urllib.parse import urlsplit
 
-value = sys.argv[1]
-parsed = urlsplit(value)
-if (
-    value != "http://218.240.184.58"
-    or parsed.scheme != "http"
-    or parsed.hostname != "218.240.184.58"
-    or parsed.port not in (None, 80)
-    or parsed.path
-    or parsed.query
-    or parsed.fragment
-    or parsed.username is not None
-    or parsed.password is not None
-):
-    raise SystemExit("temporary Beijing origin must be exactly http://218.240.184.58")
+expected = ("http://218.240.184.58", "http://172.16.8.13")
+for value, required in zip(sys.argv[1:], expected, strict=True):
+    parsed = urlsplit(value)
+    if (
+        value != required
+        or parsed.scheme != "http"
+        or parsed.hostname != urlsplit(required).hostname
+        or parsed.port not in (None, 80)
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise SystemExit(f"temporary Beijing origin must be exactly {required}")
 PY
 
 cd "$ROOT"
@@ -190,7 +192,7 @@ for name in \
   install -o root -g tosadmin -m 640 "$SRC/scripts/local/$name" "$ROOT/services/cloudreve-sso/$name"
 done
 
-python3 - "$IDENTITY_ENV" "$CLOUD_ENV" "$FASTAPI_ENV" "$PUBLIC_ORIGIN" <<'PY'
+python3 - "$IDENTITY_ENV" "$CLOUD_ENV" "$FASTAPI_ENV" "$PUBLIC_ORIGIN" "$INTERNAL_ORIGIN" <<'PY'
 import os
 import pathlib
 import secrets
@@ -227,6 +229,7 @@ identity_path = pathlib.Path(sys.argv[1])
 cloud_path = pathlib.Path(sys.argv[2])
 fastapi_path = pathlib.Path(sys.argv[3])
 origin = sys.argv[4]
+internal_origin = sys.argv[5]
 identity = read_env(identity_path)
 cloud_existing = read_env(cloud_path)
 fastapi_existing = read_env(fastapi_path)
@@ -261,7 +264,7 @@ updates = {
     "TOS_IDENTITY_CLOUD_DRIVE_URL": f"{origin}/tos/cloudreve/",
     "TOS_IDENTITY_SESSION_COOKIE_NAME": "TOS_SESSION",
     "TOS_IDENTITY_SECURE_COOKIE": "false",
-    "TOS_IDENTITY_CORS_ALLOWED_ORIGINS": origin,
+    "TOS_IDENTITY_CORS_ALLOWED_ORIGINS": f"{origin},{internal_origin}",
     "TOS_IDENTITY_ALLOW_SAME_ORIGIN_CLOUD_DRIVE": "true",
     "TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP": "true",
 }

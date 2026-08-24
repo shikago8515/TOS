@@ -298,7 +298,12 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
 
   assert.match(source, /TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK/)
   assert.match(source, /\[ "\$RISK_ACK" = "YES" \]/)
-  assert.match(source, /temporary Beijing origin must be exactly http:\/\/218\.240\.184\.58/)
+  assert.match(
+    source,
+    /expected = \("http:\/\/218\.240\.184\.58", "http:\/\/172\.16\.8\.13"\)/,
+  )
+  assert.match(source, /TOS_INTERNAL_ORIGIN:-http:\/\/172\.16\.8\.13/)
+  assert.match(source, /TOS_IDENTITY_CORS_ALLOWED_ORIGINS.*origin.*internal_origin/)
   assert.match(source, /sqlite3\.connect\(f"file:\{source\}\?mode=ro"/)
   assert.match(source, /PRAGMA integrity_check/)
   assert.match(source, /rollback\(\)/)
