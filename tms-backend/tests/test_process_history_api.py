@@ -1,6 +1,7 @@
 import os
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from api import process_history_api
@@ -9,6 +10,75 @@ from utils import mysql_store
 
 
 class ProcessHistoryApiTests(unittest.TestCase):
+    def test_scoped_process_history_upsert_does_not_require_existing_automation_run(self):
+        class Cursor:
+            def __init__(self):
+                self.queries = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _exc_type, _exc, _traceback):
+                return None
+
+            def execute(self, query, params=None):
+                self.queries.append((query, params))
+
+            def fetchone(self):
+                return None
+
+        class Connection:
+            def __init__(self, cursor):
+                self._cursor = cursor
+                self.committed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _exc_type, _exc, _traceback):
+                return None
+
+            def cursor(self):
+                return self._cursor
+
+            def commit(self):
+                self.committed = True
+
+        cursor = Cursor()
+        connection = Connection(cursor)
+        scope = SimpleNamespace(
+            tenant_id="tenant-a",
+            user_id="user-a",
+            username="alice",
+            is_legacy_all=False,
+        )
+        record = {
+            "record_id": "frontend-history-1",
+            "module_id": "excel-jessca",
+            "module_name": "Jessica Invoice",
+            "status": "success",
+            "created_at": datetime(2026, 8, 24, 12, 0, 0),
+        }
+
+        with (
+            patch.object(mysql_store, "ensure_schema"),
+            patch.object(mysql_store, "get_tos_module", return_value={}),
+            patch.object(mysql_store, "mysql_connection", return_value=connection),
+            patch.object(mysql_store, "assert_activity_not_deleted"),
+            patch.object(
+                mysql_store,
+                "get_process_history_record",
+                return_value={"record_id": record["record_id"]},
+            ),
+        ):
+            saved = mysql_store.upsert_process_history_record(record, scope=scope)
+
+        self.assertEqual(saved["record_id"], record["record_id"])
+        self.assertTrue(connection.committed)
+        self.assertEqual(len(cursor.queries), 2)
+        self.assertIn("SELECT tenant_id, actor_user_id", cursor.queries[0][0])
+        self.assertNotIn("activity_type = 'automation'", cursor.queries[0][0])
+
     def test_save_process_history_record_persists_frontend_payload_with_canonical_module_id(self):
         row = build_history_row()
         payload = ProcessHistoryPayload(

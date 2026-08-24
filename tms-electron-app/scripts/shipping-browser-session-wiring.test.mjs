@@ -42,3 +42,32 @@ test("shipping server injects the shared browser session factory into browser mo
     );
   }
 });
+
+test("shipping server keeps module-local dependencies and preserves pre-page workflow errors", async () => {
+  const source = await readFile(serverPath, "utf8");
+  const dependencyResolverStart = source.indexOf("function requireExecutorDependency(packageName)");
+  const dependencyResolverEnd = source.indexOf("\n}\n\nconst VISIBLE_CHROMIUM_WINDOW_ARGS", dependencyResolverStart);
+  assert.notEqual(dependencyResolverStart, -1, "shipping server must define its runtime dependency resolver");
+  assert.notEqual(dependencyResolverEnd, -1, "shipping dependency resolver must have a stable boundary");
+  const dependencyResolver = source.slice(dependencyResolverStart, dependencyResolverEnd);
+
+  assert.ok(
+    dependencyResolver.indexOf("requireLocal(packageName)") < dependencyResolver.indexOf("requireShared(packageName)"),
+    "the hot-update module must remain self-contained before using the shared fallback",
+  );
+  assert.match(
+    source,
+    /if \(!page\) \{\s*log\("Shipping workflow failed before browser page creation\.", \{/,
+    "pre-page workflow failures must retain their raw error in the module log",
+  );
+
+  const lifecycleStart = source.indexOf("function hasPageLifecycleEnded(page, lifecycle)");
+  const lifecycleEnd = source.indexOf("function describeLifecycleEvents", lifecycleStart);
+  assert.notEqual(lifecycleStart, -1, "shipping server must define lifecycle termination detection");
+  assert.notEqual(lifecycleEnd, -1, "shipping lifecycle termination helper must have a stable boundary");
+  assert.doesNotMatch(
+    source.slice(lifecycleStart, lifecycleEnd),
+    /!page/,
+    "an absent page before launch completes is not evidence that a browser was closed",
+  );
+});

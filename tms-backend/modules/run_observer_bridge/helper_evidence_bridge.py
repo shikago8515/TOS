@@ -239,8 +239,6 @@ class HelperEvidenceBridge:
         with self._lock:
             self._sweep_locked(now)
             previous = self._registrations.get(payload.instanceId)
-            if previous is not None and previous.owner_key != owner_key:
-                raise HTTPException(status_code=409, detail="Helper instance is registered by another user.")
             self._registrations[payload.instanceId] = provisional
 
         observer_payload = {
@@ -262,6 +260,16 @@ class HelperEvidenceBridge:
                     else:
                         self._registrations[payload.instanceId] = previous
             raise
+        with self._lock:
+            if self._registrations.get(payload.instanceId) == provisional:
+                self._pending_responses = {
+                    request_id: pending
+                    for request_id, pending in self._pending_responses.items()
+                    if not (
+                        pending.instance_id == payload.instanceId
+                        and pending.owner_key != owner_key
+                    )
+                }
         return result
 
     async def poll(

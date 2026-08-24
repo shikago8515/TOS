@@ -187,6 +187,64 @@ class RunObserverHelperEvidenceApiTests(unittest.TestCase):
         self.observer.poll_evidence_requests.assert_not_awaited()
         self.observer.ingest_evidence_response.assert_not_awaited()
 
+    def test_shared_browser_instance_can_be_rebound_after_account_switch(self) -> None:
+        self.assertEqual(
+            self.client.post(
+                "/api/run-observer/helpers/register", json=self.registration()
+            ).status_code,
+            200,
+        )
+        self.observer.poll_evidence_requests.return_value = {
+            "ok": True,
+            "requests": [
+                {
+                    "requestId": "request-before-account-switch",
+                    "instanceId": "desktop-a",
+                    "component": "backend",
+                }
+            ],
+        }
+        self.assertEqual(
+            self.client.get(
+                "/api/run-observer/evidence-requests/poll?instanceId=desktop-a&waitSeconds=0"
+            ).status_code,
+            200,
+        )
+
+        self.current_scope = data_scope(TENANT_B, USER_B, "bob")
+        rebound = self.client.post(
+            "/api/run-observer/helpers/register", json=self.registration()
+        )
+        self.assertEqual(rebound.status_code, 200)
+        self.assertEqual(
+            self.observer.register_helper.await_args.args[0]["scope"]["ownerUserId"],
+            USER_B,
+        )
+
+        stale_response = self.client.post(
+            "/api/run-observer/evidence-responses",
+            json={
+                "requestId": "request-before-account-switch",
+                "status": "denied",
+                "reason": "stale account response",
+            },
+        )
+        self.assertEqual(stale_response.status_code, 409)
+        self.observer.poll_evidence_requests.return_value = {"ok": True, "requests": []}
+        self.assertEqual(
+            self.client.get(
+                "/api/run-observer/evidence-requests/poll?instanceId=desktop-a&waitSeconds=0"
+            ).status_code,
+            200,
+        )
+
+        self.current_scope = data_scope(TENANT_A, USER_A, "alice")
+        old_owner_poll = self.client.get(
+            "/api/run-observer/evidence-requests/poll?instanceId=desktop-a&waitSeconds=0"
+        )
+        self.assertEqual(old_owner_poll.status_code, 409)
+        self.observer.ingest_evidence_response.assert_not_awaited()
+
     def test_identity_path_sql_url_and_unknown_fields_are_rejected(self) -> None:
         for field, value in (
             ("localPath", "C:/private/backend.log"),

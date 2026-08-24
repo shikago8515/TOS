@@ -51,8 +51,8 @@ test('identity proxy locations explicitly disable inherited outer authentication
   const source = await readDeploymentFile('nginx-identity.locations.conf')
   const rateLimitSource = await readDeploymentFile('nginx-identity-rate-limit.http.conf')
 
-  assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off', 'off', 'off'])
-  assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off', 'off', 'off'])
+  assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
+  assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
   assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
   assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
@@ -180,6 +180,29 @@ test('automation helpers can anonymously read only the global manifest and exact
     activeConfiguration(source),
     /location\s+\^~\s+\/tos\/desktop-api\/api\/system\/config\/automation-modules\//,
   )
+})
+
+test('Shipping executor checkpoint writes use only a scoped capability boundary', async () => {
+  const source = await readDeploymentFile('nginx-identity.locations.conf')
+  const body = locationBody(
+    source,
+    '^~',
+    '/tos/desktop-api/api/automation-executor/',
+  )
+
+  assert.deepEqual(directiveValues(body, 'auth_request'), ['off'])
+  assert.deepEqual(directiveValues(body, 'auth_basic'), ['off'])
+  assert.deepEqual(directiveValues(body, 'proxy_pass'), [
+    'http://127.0.0.1:18000/api/automation-executor/',
+  ])
+  assert.deepEqual(directiveValues(body, 'proxy_set_header Authorization'), ['""'])
+  assert.deepEqual(directiveValues(body, 'proxy_set_header Cookie'), ['""'])
+  assert.deepEqual(directiveValues(body, 'proxy_set_header X-TOS-Proxy-Secret'), ['""'])
+  assert.deepEqual(
+    directiveValues(body, 'proxy_set_header X-TOS-Automation-Checkpoint-Token'),
+    ['$http_x_tos_automation_checkpoint_token'],
+  )
+  assert.match(body, /limit_except\s+POST\s*\{\s*deny\s+all;/)
 })
 
 test('public TOS include disables inherited Authelia without adding another authenticator', async () => {

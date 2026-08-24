@@ -78,13 +78,29 @@ const execFileAsync = promisify(execFile);
 
 const sharedExecutorRoot = resolveSharedExecutorRoot();
 const sharedPackageJson = path.join(sharedExecutorRoot, "package.json");
+const localPackageJson = path.join(appRoot, "package.json");
 const requireShared = createRequire(sharedPackageJson);
-const { chromium, firefox, webkit } = requireShared("playwright");
-const xlsx = requireShared("xlsx");
+const requireLocal = createRequire(localPackageJson);
+const { chromium, firefox, webkit } = requireExecutorDependency("playwright");
+const xlsx = requireExecutorDependency("xlsx");
 const executorVersion = await resolveExecutorVersion();
 let inforNexusNativeHostRegistrationState = null;
 
 const browserEngines = { chromium, firefox, webkit };
+
+function requireExecutorDependency(packageName) {
+  try {
+    return requireLocal(packageName);
+  } catch (localError) {
+    try {
+      return requireShared(packageName);
+    } catch (sharedError) {
+      sharedError.cause = localError;
+      throw sharedError;
+    }
+  }
+}
+
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
 const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_ARGS = ["--disable-save-password-bubble"];
 const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_FEATURES = [
