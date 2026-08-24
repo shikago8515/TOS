@@ -334,7 +334,90 @@ def _process_reconciliation(
     ytic_file: str,
     output_dir: str,
 ) -> Dict[str, Any]:
-    return eric_reconciliation.process_reconciliation(pack_file, ytic_file, output_dir)
+    result: Dict[str, Any] = {
+        "success": False,
+        "message": "",
+        "logs": [],
+        "output_path": None,
+        "row_count": 0,
+        "difference_count": 0,
+        "po_difference_count": 0,
+        "size_check_count": 0,
+    }
+
+    ensure_dir(output_dir)
+    buffer = StringIO()
+    try:
+        with redirect_stdout(buffer):
+            final_result = self.process_file(pack_file, output_dir)
+            if not final_result["success"] or not final_result["output_path"]:
+                raise ValueError(final_result["message"] or "Final_Data 生成失败")
+
+            final_data = self.read_final_data(final_result["output_path"])
+            ytic_data = self.extract_ytic_tables(ytic_file, final_data["quantity_map"])
+            size_check_rows = self.build_size_check_rows(
+                final_data["quantity_map"],
+                ytic_data["quantity_map"],
+                ytic_data.get("quantity_order", []),
+            )
+            po_check_rows = self.build_po_text_compare_rows(final_data, ytic_data)
+
+            difference_count = sum(1 for row in size_check_rows if row[-1] != CHECK_OK)
+            po_difference_count = sum(1 for row in po_check_rows if row[-1] != CHECK_OK)
+            final_only_count = sum(1 for row in size_check_rows if row[-1] == CHECK_FINAL_ONLY)
+            ytic_only_count = sum(1 for row in size_check_rows if row[-1] == CHECK_YTIC_ONLY)
+            qty_diff_count = sum(1 for row in size_check_rows if row[-1] == CHECK_QTY_DIFF)
+
+            summary_rows = [
+                ["Final_Data 行数", len(final_data["records"])],
+                ["Final_Data PO 数", len(final_data["po_set"])],
+                ["YTIC 尺寸行数", len(ytic_data["size_rows"])],
+                ["YTIC PO 数", len(ytic_data["po_set"])],
+                ["Size_Check 总项", len(size_check_rows)],
+                ["数量完全一致项", len(size_check_rows) - difference_count],
+                ["数量差异项", qty_diff_count],
+                ["Final_Data 独有项", final_only_count],
+                ["YTIC 独有项", ytic_only_count],
+                ["PO 差异项", po_difference_count],
+                ["YTIC 来源 Sheet", ytic_data["source_sheet"]],
+                ["核对状态", "通过" if difference_count == 0 and po_difference_count == 0 else "存在差异"],
+            ]
+
+            base_name = os.path.splitext(os.path.basename(pack_file))[0]
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            output_file = os.path.join(output_dir, f"{base_name}_eric_reconcile_{timestamp}.xlsx")
+            self.write_reconciliation_workbook(
+                output_file,
+                final_data,
+                ytic_data,
+                size_check_rows,
+                po_check_rows,
+                summary_rows,
+            )
+
+            print(f"[4/4] 生成 Eric 核对诊断包: {output_file}")
+            print(f"  Size_Check 总项: {len(size_check_rows)}")
+            print(f"  数量差异项: {difference_count}")
+            print(f"  PO 差异项: {po_difference_count}")
+
+        result.update({
+            "success": True,
+            "message": "Eric 最终核对诊断包生成完成",
+            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()],
+            "output_path": output_file,
+            "row_count": len(final_data["records"]),
+            "difference_count": difference_count,
+            "po_difference_count": po_difference_count,
+            "size_check_count": len(size_check_rows),
+        })
+    except Exception as exc:
+        result.update({
+            "success": False,
+            "message": f"Eric 最终核对失败：{exc}",
+            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
+        })
+
+    return result
 
 
 def _process_file(

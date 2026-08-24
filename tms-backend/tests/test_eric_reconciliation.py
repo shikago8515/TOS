@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import tempfile
 import unittest
 
 from modules.eric_module import EricModule
@@ -36,3 +37,68 @@ class EricReconciliationTests(unittest.TestCase):
             ),
             rows,
         )
+
+    def test_process_reconciliation_uses_instance_helpers(self) -> None:
+        class DispatchingEricModule(EricModule):
+            def __init__(self) -> None:
+                self.process_file_calls = 0
+                self.workbook_calls = 0
+
+            def process_file(self, input_file: str, output_dir: str) -> dict[str, object]:
+                self.process_file_calls += 1
+                return {"success": True, "output_path": "final.xlsx", "message": ""}
+
+            def read_final_data(self, final_file: str) -> dict[str, object]:
+                return {
+                    "records": [{"PO Number": "123"}],
+                    "po_set": {"123"},
+                    "quantity_map": {},
+                }
+
+            def extract_ytic_tables(
+                self,
+                ytic_file: str,
+                final_quantity_map: dict[tuple[str, str, str], int],
+            ) -> dict[str, object]:
+                return {
+                    "size_rows": [],
+                    "po_set": set(),
+                    "quantity_map": {},
+                    "quantity_order": [],
+                    "source_sheet": "YTIC",
+                }
+
+            def build_size_check_rows(
+                self,
+                final_quantity_map: dict[tuple[str, str, str], int],
+                ytic_quantity_map: dict[tuple[str, str, str], int],
+                preferred_order: list[tuple[str, str, str]],
+            ) -> list[list[object]]:
+                return []
+
+            def build_po_text_compare_rows(
+                self,
+                final_data: dict[str, object],
+                ytic_data: dict[str, object],
+            ) -> list[list[object]]:
+                return []
+
+            def write_reconciliation_workbook(
+                self,
+                output_file: str,
+                final_data: dict[str, object],
+                ytic_data: dict[str, object],
+                size_check_rows: list[list[object]],
+                po_check_rows: list[list[object]],
+                summary_rows: list[list[object]],
+            ) -> str:
+                self.workbook_calls += 1
+                return output_file
+
+        module = DispatchingEricModule()
+        with tempfile.TemporaryDirectory() as output_dir:
+            result = module.process_reconciliation("pack.xlsx", "ytic.xlsx", output_dir)
+
+        self.assertTrue(result["success"])
+        self.assertEqual(module.process_file_calls, 1)
+        self.assertEqual(module.workbook_calls, 1)

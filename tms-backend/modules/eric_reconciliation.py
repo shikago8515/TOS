@@ -591,7 +591,7 @@ def process_file(input_file: str, output_dir: str) -> dict[str, Any]:
     return result
 
 
-def process_reconciliation(pack_file: str, ytic_file: str, output_dir: str) -> dict[str, Any]:
+def _process_reconciliation(pack_file: str, ytic_file: str, output_dir: str) -> dict[str, Any]:
     result: dict[str, Any] = {
         "success": False,
         "message": "",
