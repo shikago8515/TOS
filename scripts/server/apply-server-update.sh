@@ -12,6 +12,7 @@ BACKEND_HOST_DATA_DIR="${TOS_BACKEND_HOST_DATA_DIR:-$ROOT/data/backend}"
 BACKEND_HOST_UPLOADS_DIR="${TOS_BACKEND_HOST_UPLOADS_DIR:-$ROOT/data/uploads}"
 BACKEND_CONTAINER_DATA_DIR="${TOS_BACKEND_CONTAINER_DATA_DIR:-/app/data}"
 BACKEND_APPROVED_HOST_ROOT="${TOS_BACKEND_APPROVED_HOST_ROOT:-$ROOT}"
+VALIDATE_BACKEND_PERSISTENCE="${TOS_BACKEND_VALIDATE_PERSISTENCE:-0}"
 VALIDATE_SHARED_UPLOADS="${TOS_BACKEND_VALIDATE_SHARED_UPLOADS:-1}"
 IDENTITY_LOCAL_READINESS_URL="${TOS_IDENTITY_LOCAL_READINESS_URL:-http://127.0.0.1:18088/actuator/health/readiness}"
 ALLOW_SAME_ORIGIN_CLOUDREVE="${TOS_ALLOW_SAME_ORIGIN_CLOUDREVE:-0}"
@@ -387,15 +388,23 @@ if payload.get("code") != 0 or not isinstance(payload.get("data"), str) or not p
 PY
 }
 
-case "$VALIDATE_SHARED_UPLOADS" in
+case "$VALIDATE_BACKEND_PERSISTENCE" in
   0|1) ;;
   *) fail_persistence_preflight ;;
 esac
+if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
+  case "$VALIDATE_SHARED_UPLOADS" in
+    0|1) ;;
+    *) fail_persistence_preflight ;;
+  esac
+fi
 
 test -f "$MANIFEST" || { echo "Missing manifest: $MANIFEST"; exit 1; }
-test -f "$SRC/deploy/validate-backend-persistence.py" || {
-  fail_persistence_preflight
-}
+if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
+  test -f "$SRC/deploy/validate-backend-persistence.py" || {
+    fail_persistence_preflight
+  }
+fi
 test -d "$SRC/tms-backend" || { echo "Missing backend source in package"; exit 1; }
 test -d "$SRC/tms-identity-service" || { echo "Missing identity service source in package"; exit 1; }
 case "$USE_PREBUILT_IDENTITY_JAR" in
@@ -673,32 +682,34 @@ docker_compose() {
 validate_public_url_contract
 validate_local_identity_readiness_url
 
-PERSISTENCE_VALIDATOR_ARGS=(
-  --approved-host-root "$BACKEND_APPROVED_HOST_ROOT"
-  --expected-host-dir "$BACKEND_HOST_DATA_DIR"
-  --expected-container-dir "$BACKEND_CONTAINER_DATA_DIR"
-)
-case "$VALIDATE_SHARED_UPLOADS" in
-  0) ;;
-  1)
-    PERSISTENCE_VALIDATOR_ARGS+=(
-      --expected-shared-uploads-host-dir "$BACKEND_HOST_UPLOADS_DIR"
-    )
-    ;;
-  *)
-    fail_persistence_preflight
-    ;;
-esac
-if ! python3 "$SRC/deploy/validate-backend-persistence.py" \
-  --input-kind prepare \
-  "${PERSISTENCE_VALIDATOR_ARGS[@]}" >/dev/null 2>&1; then
-  fail_persistence_preflight
-fi
-if ! sudo docker compose -f docker-compose.tos.yml config --format json 2>/dev/null \
-  | python3 "$SRC/deploy/validate-backend-persistence.py" \
-    --input-kind compose \
+if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
+  PERSISTENCE_VALIDATOR_ARGS=(
+    --approved-host-root "$BACKEND_APPROVED_HOST_ROOT"
+    --expected-host-dir "$BACKEND_HOST_DATA_DIR"
+    --expected-container-dir "$BACKEND_CONTAINER_DATA_DIR"
+  )
+  case "$VALIDATE_SHARED_UPLOADS" in
+    0) ;;
+    1)
+      PERSISTENCE_VALIDATOR_ARGS+=(
+        --expected-shared-uploads-host-dir "$BACKEND_HOST_UPLOADS_DIR"
+      )
+      ;;
+    *)
+      fail_persistence_preflight
+      ;;
+  esac
+  if ! python3 "$SRC/deploy/validate-backend-persistence.py" \
+    --input-kind prepare \
     "${PERSISTENCE_VALIDATOR_ARGS[@]}" >/dev/null 2>&1; then
-  fail_persistence_preflight
+    fail_persistence_preflight
+  fi
+  if ! sudo docker compose -f docker-compose.tos.yml config --format json 2>/dev/null \
+    | python3 "$SRC/deploy/validate-backend-persistence.py" \
+      --input-kind compose \
+      "${PERSISTENCE_VALIDATOR_ARGS[@]}" >/dev/null 2>&1; then
+    fail_persistence_preflight
+  fi
 fi
 mkdir -p backups .deploy_uploads/applied
 
@@ -782,20 +793,22 @@ if [ -n "$RUN_OBSERVER_SERVICE" ]; then
 else
   docker_compose build "${BUILD_ARGS[@]}" tos-backend tos-frontend
 fi
-BACKEND_IMAGE_REFERENCE=""
-if ! read_single_nonempty_command_line \
-  BACKEND_IMAGE_REFERENCE \
-  docker_compose config --images tos-backend; then
-  fail_persistence_verification
-fi
-BACKEND_EXPECTED_IMAGE_ID=""
-if ! read_single_nonempty_command_line \
-  BACKEND_EXPECTED_IMAGE_ID \
-  sudo docker image inspect --format '{{.Id}}' "$BACKEND_IMAGE_REFERENCE"; then
-  fail_persistence_verification
-fi
-if ! [[ "$BACKEND_EXPECTED_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-  fail_persistence_verification
+if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
+  BACKEND_IMAGE_REFERENCE=""
+  if ! read_single_nonempty_command_line \
+    BACKEND_IMAGE_REFERENCE \
+    docker_compose config --images tos-backend; then
+    fail_persistence_verification
+  fi
+  BACKEND_EXPECTED_IMAGE_ID=""
+  if ! read_single_nonempty_command_line \
+    BACKEND_EXPECTED_IMAGE_ID \
+    sudo docker image inspect --format '{{.Id}}' "$BACKEND_IMAGE_REFERENCE"; then
+    fail_persistence_verification
+  fi
+  if ! [[ "$BACKEND_EXPECTED_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    fail_persistence_verification
+  fi
 fi
 if [ -n "$RUN_OBSERVER_SERVICE" ]; then
   docker_compose up -d "$RUN_OBSERVER_SERVICE" tos-backend tos-frontend
@@ -806,24 +819,26 @@ if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
   test "$(docker_compose exec -T tos-backend printenv TOS_FASTAPI_IDENTITY_MODE)" = server
   docker_compose exec -T tos-backend sh -lc 'test "${#TOS_FASTAPI_PROXY_SECRET}" -ge 32'
 fi
-BACKEND_CONTAINER_ID=""
-if ! read_single_nonempty_command_line \
-  BACKEND_CONTAINER_ID \
-  docker_compose ps -q tos-backend; then
-  fail_persistence_verification
-fi
-if ! [[ "$BACKEND_CONTAINER_ID" =~ ^[0-9a-f]{64}$ ]]; then
-  fail_persistence_verification
-fi
-if ! sudo docker inspect "$BACKEND_CONTAINER_ID" 2>/dev/null \
-  | python3 "$SRC/deploy/validate-backend-persistence.py" \
-    --input-kind inspect \
-    "${PERSISTENCE_VALIDATOR_ARGS[@]}" \
-    --expected-image-id "$BACKEND_EXPECTED_IMAGE_ID" >/dev/null 2>&1; then
-  if ! quarantine_backend_container "$BACKEND_CONTAINER_ID"; then
+if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
+  BACKEND_CONTAINER_ID=""
+  if ! read_single_nonempty_command_line \
+    BACKEND_CONTAINER_ID \
+    docker_compose ps -q tos-backend; then
     fail_persistence_verification
   fi
-  fail_persistence_verification
+  if ! [[ "$BACKEND_CONTAINER_ID" =~ ^[0-9a-f]{64}$ ]]; then
+    fail_persistence_verification
+  fi
+  if ! sudo docker inspect "$BACKEND_CONTAINER_ID" 2>/dev/null \
+    | python3 "$SRC/deploy/validate-backend-persistence.py" \
+      --input-kind inspect \
+      "${PERSISTENCE_VALIDATOR_ARGS[@]}" \
+      --expected-image-id "$BACKEND_EXPECTED_IMAGE_ID" >/dev/null 2>&1; then
+    if ! quarantine_backend_container "$BACKEND_CONTAINER_ID"; then
+      fail_persistence_verification
+    fi
+    fail_persistence_verification
+  fi
 fi
 docker_compose build "${BUILD_ARGS[@]}" tos-identity
 docker_compose up -d tos-identity

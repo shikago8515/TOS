@@ -353,7 +353,9 @@ async function runServerApplyFixture(testContext, {
   inspectImageId = newBuildImageId,
   buildImageReferenceOutput = `${newBuildImageReference}\n`,
   buildImageIdOutput = `${newBuildImageId}\n`,
+  validatePersistence = '1',
   validateSharedUploads = sharedUploads ? '1' : '0',
+  createHostDataDirectories = true,
   cleanupFailureStep = '',
   stoppedStateOutput = 'false\n',
 } = {}) {
@@ -387,9 +389,11 @@ async function runServerApplyFixture(testContext, {
 
   await createApplyPackageSkeleton(packageRoot)
   await createDeploymentSkeleton(deploymentRoot)
-  await mkdir(hostDataDir, { recursive: true })
-  if (hostUploadsDir) {
-    await mkdir(hostUploadsDir, { recursive: true })
+  if (createHostDataDirectories) {
+    await mkdir(hostDataDir, { recursive: true })
+    if (hostUploadsDir) {
+      await mkdir(hostUploadsDir, { recursive: true })
+    }
   }
   await writeText(buildImageReferenceFile, buildImageReferenceOutput)
   await writeText(buildImageIdFile, buildImageIdOutput)
@@ -557,6 +561,7 @@ exec /usr/bin/mv "$@"
     TOS_BACKEND_APPROVED_HOST_ROOT: deploymentRoot,
     TOS_BACKEND_HOST_DATA_DIR: hostDataDir,
     TOS_BACKEND_CONTAINER_DATA_DIR: containerDataDir,
+    TOS_BACKEND_VALIDATE_PERSISTENCE: validatePersistence,
     TOS_BACKEND_VALIDATE_SHARED_UPLOADS: validateSharedUploads,
     TOS_VERIFY_RETRIES: '1',
     TOS_VERIFY_DELAY: '0',
@@ -572,6 +577,9 @@ exec /usr/bin/mv "$@"
     environment.TOS_BACKEND_HOST_UPLOADS_DIR = hostUploadsDir
   } else {
     delete environment.TOS_BACKEND_HOST_UPLOADS_DIR
+  }
+  if (validatePersistence === null) {
+    delete environment.TOS_BACKEND_VALIDATE_PERSISTENCE
   }
 
   const result = spawnSync(
@@ -842,6 +850,41 @@ test('server apply script replaces backend data files from the package', async (
   assert.match(deployScript, /rm -rf .*tms-backend\/data/)
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/data" tms-backend\//)
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/scripts" tms-backend\//)
+})
+
+test('default server apply skips persistence validation when host data directories are absent', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validatePersistence: null,
+    createHostDataDirectories: false,
+  })
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  await assertPathDoesNotExist(join(fixture.deploymentRoot, 'data', 'backend'))
+  await assertPathDoesNotExist(join(fixture.deploymentRoot, 'data', 'uploads'))
+  await stat(fixture.buildMarker)
+  await stat(fixture.upMarker)
+  await stat(fixture.healthMarker)
+
+  const validatorCalls = (await readFile(fixture.pythonArgvLog, 'utf8'))
+    .split(/\r?\n/)
+    .filter((line) => line.includes('validate-backend-persistence.py'))
+  assert.deepEqual(validatorCalls, [])
+
+  const events = await readEventLog(fixture.eventLog)
+  for (const persistenceEvent of [
+    'compose-preflight',
+    'preflight-validator',
+    'config-images',
+    'image-inspect',
+    'container-id',
+    'container-inspect',
+    'runtime-validator',
+  ]) {
+    assert.equal(events.includes(persistenceEvent), false)
+  }
+  assert.equal(events.includes('success'), true)
 })
 
 test('public server apply validates all three mounts before and after deployment', {
@@ -1208,7 +1251,10 @@ test('single-mount mode omits the shared uploads validator argument and still ve
 })
 
 test('server apply script removes deploy-owned top-level files after backup and before copy', async () => {
-  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+  const deployScript = (await readFile(
+    new URL('../server/apply-server-update.sh', import.meta.url),
+    'utf8',
+  )).replace(/\r\n?/g, '\n')
   const backendBackup = 'cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"'
   const frontendBackup = 'cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"'
   const versionBackup = 'cp -a app-version.json "backups/app-version.$DEPLOY_ID.json"'
