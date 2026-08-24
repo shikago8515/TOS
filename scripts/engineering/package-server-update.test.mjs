@@ -209,7 +209,13 @@ test('native Linux behavior runtime executes Bash without treating the executabl
   assert.equal(result.stdout, 'native-linux-runtime-ok')
 })
 
-function createComposeDocument({ hostDataDir, hostUploadsDir, containerDataDir, variant = 'valid' }) {
+function createComposeDocument({
+  hostDataDir,
+  hostUploadsDir,
+  containerDataDir,
+  variant = 'valid',
+  image = newBuildImageReference,
+}) {
   const volumes = [
     { type: 'bind', source: hostDataDir, target: containerDataDir },
   ]
@@ -237,6 +243,7 @@ function createComposeDocument({ hostDataDir, hostUploadsDir, containerDataDir, 
   return {
     services: {
       'tos-backend': {
+        image,
         environment: { TMS_BACKEND_DATA_DIR: containerDataDir },
         volumes,
       },
@@ -439,6 +446,9 @@ async function runServerApplyFixture(testContext, {
     hostUploadsDir: jsonHostUploadsDir,
     containerDataDir,
     variant: composeVariant,
+    image: buildImageReferenceOutput.endsWith('\n')
+      ? buildImageReferenceOutput.slice(0, -1)
+      : buildImageReferenceOutput,
   }))
   await writeJson(inspectJson, createInspectDocument({
     hostDataDir: jsonHostDataDir,
@@ -458,16 +468,16 @@ case "$*" in
     if [ "$COMPOSE_PREFLIGHT_DELAY" != 0 ]; then
       sleep "$COMPOSE_PREFLIGHT_DELAY"
     fi
-    printf '%s\\n' compose-preflight >> "$EVENT_LOG"
+    if [ -f "$BUILD_MARKER" ]; then
+      printf '%s\\n' config-image >> "$EVENT_LOG"
+    else
+      printf '%s\\n' compose-preflight >> "$EVENT_LOG"
+    fi
     cat "$COMPOSE_JSON"
     ;;
   *" compose "*" build "*)
     printf '%s\\n' build >> "$EVENT_LOG"
     touch "$BUILD_MARKER"
-    ;;
-  "docker compose -f docker-compose.tos.yml config --images tos-backend")
-    printf '%s\\n' config-images >> "$EVENT_LOG"
-    cat "$BUILD_IMAGE_REFERENCE_FILE"
     ;;
   "docker image inspect --format {{.Id}} $NEW_BUILD_IMAGE_REFERENCE")
     printf '%s\\n' image-inspect >> "$EVENT_LOG"
@@ -920,7 +930,7 @@ test('default server apply skips persistence validation when host data directori
   for (const persistenceEvent of [
     'compose-preflight',
     'preflight-validator',
-    'config-images',
+    'config-image',
     'image-inspect',
     'container-id',
     'container-inspect',
@@ -962,7 +972,7 @@ test('public server apply validates all three mounts before and after deployment
     'compose-preflight',
     'preflight-validator',
     'build',
-    'config-images',
+    'config-image',
     'image-inspect',
     'up',
     'container-id',
@@ -1060,17 +1070,17 @@ test('build image lookup rejects empty, multiline, whitespace, and invalid outpu
     {
       name: 'empty-image-reference',
       options: { buildImageReferenceOutput: '' },
-      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images'],
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-image'],
     },
     {
       name: 'multiline-image-reference',
       options: { buildImageReferenceOutput: 'first.invalid/tos:one\nsecond.invalid/tos:two\n' },
-      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images'],
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-image'],
     },
     {
       name: 'whitespace-image-reference',
       options: { buildImageReferenceOutput: '   \n' },
-      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images'],
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-image'],
     },
     {
       name: 'invalid-image-reference',
@@ -1079,29 +1089,29 @@ test('build image lookup rejects empty, multiline, whitespace, and invalid outpu
         'compose-preflight',
         'preflight-validator',
         'build',
-        'config-images',
+        'config-image',
         'unexpected-image-inspect',
       ],
     },
     {
       name: 'empty-image-id',
       options: { buildImageIdOutput: '' },
-      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-image', 'image-inspect'],
     },
     {
       name: 'multiline-image-id',
       options: { buildImageIdOutput: `${newBuildImageId}\n${oldContainerImageId}\n` },
-      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-image', 'image-inspect'],
     },
     {
       name: 'invalid-image-id',
       options: { buildImageIdOutput: 'sha256:not-a-docker-image-id\n' },
-      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-image', 'image-inspect'],
     },
     {
       name: 'whitespace-image-id',
       options: { buildImageIdOutput: `${newBuildImageId} extra\n` },
-      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-image', 'image-inspect'],
     },
   ]
 
@@ -1222,7 +1232,7 @@ test('runtime image or uploads mount mismatch stops after up and before health v
         'compose-preflight',
         'preflight-validator',
         'build',
-        'config-images',
+        'config-image',
         'image-inspect',
         'up',
         'container-id',
@@ -1763,9 +1773,9 @@ test('Beijing remote apply invokes the common validator in single-mount mode', {
   }
   assert.match(validatorCalls[2], new RegExp(`\\t--expected-image-id\\t${newBuildImageId}`))
   const dockerCommands = await readFile(fixture.commandLog, 'utf8')
-  assert.match(dockerCommands, /config --images tos-backend/)
+  assert.match(dockerCommands, /config --format json/)
   assert.match(dockerCommands, /docker image inspect --format \{\{\.Id\}\}/)
-  assert.doesNotMatch(dockerCommands, /compose -f docker-compose\.tos\.yml images -q/)
+  assert.doesNotMatch(dockerCommands, /config --images|images -q/)
 })
 
 test('PowerShell runtime resolution returns null when pwsh is unavailable on Linux', () => {

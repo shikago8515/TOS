@@ -758,6 +758,32 @@ docker_compose() {
   sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
 }
 
+resolve_backend_image_reference() {
+  local compose_json=""
+  compose_json="$(docker_compose config --format json 2>/dev/null)" || return 1
+  COMPOSE_CONFIG_JSON="$compose_json" python3 -c '
+import json
+import os
+import re
+
+payload = json.loads(os.environ["COMPOSE_CONFIG_JSON"])
+service_name = "tos-backend"
+service = payload.get("services", {}).get(service_name)
+if not isinstance(service, dict):
+    raise SystemExit("missing tos-backend service")
+if "image" in service:
+    image = service.get("image")
+else:
+    project = payload.get("name")
+    if not isinstance(project, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
+        raise SystemExit("missing or invalid Compose project name")
+    image = f"{project}-{service_name}"
+if not isinstance(image, str):
+    raise SystemExit("invalid tos-backend image reference")
+print(image, end="")
+'
+}
+
 validate_public_url_contract
 validate_local_identity_readiness_url
 
@@ -876,7 +902,7 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
   BACKEND_IMAGE_REFERENCE=""
   if ! read_single_nonempty_command_line \
     BACKEND_IMAGE_REFERENCE \
-    docker_compose config --images tos-backend; then
+    resolve_backend_image_reference; then
     fail_persistence_verification
   fi
   BACKEND_EXPECTED_IMAGE_ID=""
