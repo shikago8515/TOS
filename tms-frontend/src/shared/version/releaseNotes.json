@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.172",
+  "version": "1.0.0-beta.3.173",
   "date": "2026-08-24",
-  "noticeId": "2026-08-24-v1.0.0-beta.3.172",
+  "noticeId": "2026-08-24-v1.0.0-beta.3.173",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "resolve backend image in multi-service deploys"
+    "persist released checkpoint and concurrency updates",
+    "reuse Beijing Ticket SMTP relay"
   ],
   "modules": [],
   "sections": []

@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.173](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.172...v1.0.0-beta.3.173) (2026-08-24)
+
+### Bug Fixes
+
+* **automation:** persist released checkpoint and concurrency updates ([6cfaf50](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6cfaf50e7598df94b7f74d84ca77919af6a74cee))
+* **identity:** reuse Beijing Ticket SMTP relay ([c50de3e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c50de3ecbe1a903d1c35b709643b8394b2ae0475))
+
 ## [1.0.0-beta.3.172](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.171...v1.0.0-beta.3.172) (2026-08-24)
 
 ### Bug Fixes
