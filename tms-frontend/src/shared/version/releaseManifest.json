@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.171",
-  "tag": "v1.0.0-beta.3.171",
-  "gitSha": "a6db7d97b95111c861bd06e96a5736edd34a1204",
+  "version": "1.0.0-beta.3.172",
+  "tag": "v1.0.0-beta.3.172",
+  "gitSha": "ebe34bb004b500014cc1a17bd63d3251808ff35d",
   "releaseDate": "2026-08-24",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.171",
+    "version": "1.0.0-beta.3.172",
     "date": "2026-08-24",
-    "noticeId": "2026-08-24-v1.0.0-beta.3.171",
+    "noticeId": "2026-08-24-v1.0.0-beta.3.172",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "preserve Beijing shared services during full deploy"
+      "resolve backend image in multi-service deploys"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.171",
-    "version": "1.0.0-beta.3.171",
+    "noticeId": "v1.0.0-beta.3.172",
+    "version": "1.0.0-beta.3.172",
     "releaseDate": "2026-08-24",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "preserve Beijing shared services during full deploy"
+          "resolve backend image in multi-service deploys"
         ]
       }
     ]

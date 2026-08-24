@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.172](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.171...v1.0.0-beta.3.172) (2026-08-24)
+
+### Bug Fixes
+
+* resolve backend image in multi-service deploys ([ebe34bb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ebe34bb004b500014cc1a17bd63d3251808ff35d))
+
 ## [1.0.0-beta.3.171](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.170...v1.0.0-beta.3.171) (2026-08-24)
 
 ### Bug Fixes
