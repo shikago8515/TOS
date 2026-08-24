@@ -19,6 +19,11 @@ ALLOW_SAME_ORIGIN_CLOUDREVE="${TOS_ALLOW_SAME_ORIGIN_CLOUDREVE:-0}"
 ALLOW_INSECURE_HTTP="${TOS_ALLOW_INSECURE_HTTP:-0}"
 USE_PREBUILT_IDENTITY_JAR="${TOS_USE_PREBUILT_IDENTITY_JAR:-0}"
 ENABLE_FASTAPI_IDENTITY="${TOS_ENABLE_FASTAPI_IDENTITY:-0}"
+ENABLE_IDENTITY_MINIO_SHARED="${TOS_ENABLE_IDENTITY_MINIO_SHARED:-0}"
+PUBLIC_PROBE_ORIGIN="${TOS_PUBLIC_PROBE_ORIGIN:-}"
+PORTAL_PROBE_URL=""
+IDENTITY_PROBE_BASE_URL=""
+CLOUDREVE_PROBE_BASE_URL=""
 PUBLIC_CURL_PROTOCOL="=https"
 PERSISTENCE_PREFLIGHT_ERROR="Backend data persistence preflight failed."
 PERSISTENCE_VERIFICATION_ERROR="Backend data persistence verification failed."
@@ -185,6 +190,64 @@ elif cloudreve_origin[1] in {portal_origin[1], identity_origin[1]}:
     )
 PY
 
+  mapfile -t PUBLIC_PROBE_URLS < <(
+    python3 - \
+      "$TOS_PORTAL_PUBLIC_URL" \
+      "$TOS_IDENTITY_PUBLIC_BASE_URL" \
+      "$TOS_CLOUDREVE_PUBLIC_BASE_URL" \
+      "$PUBLIC_PROBE_ORIGIN" <<'PY'
+import ipaddress
+import sys
+from urllib.parse import urlsplit, urlunsplit
+
+public_urls = sys.argv[1:4]
+probe_origin = sys.argv[4]
+if not probe_origin:
+    print("\n".join(public_urls))
+    raise SystemExit(0)
+
+parsed_probe = urlsplit(probe_origin)
+if (
+    probe_origin != probe_origin.strip()
+    or parsed_probe.scheme not in {"http", "https"}
+    or not parsed_probe.hostname
+    or parsed_probe.username is not None
+    or parsed_probe.password is not None
+    or parsed_probe.path not in {"", "/"}
+    or parsed_probe.query
+    or parsed_probe.fragment
+):
+    raise SystemExit("TOS_PUBLIC_PROBE_ORIGIN must be an origin without credentials or a path")
+
+try:
+    address = ipaddress.ip_address(parsed_probe.hostname)
+    parsed_probe.port
+except (ValueError, UnicodeError) as error:
+    raise SystemExit(f"TOS_PUBLIC_PROBE_ORIGIN is invalid: {error}") from error
+if not (address.is_private or address.is_loopback):
+    raise SystemExit("TOS_PUBLIC_PROBE_ORIGIN must use a private or loopback IP address")
+
+for public_url in public_urls:
+    parsed_public = urlsplit(public_url)
+    if parsed_public.scheme != parsed_probe.scheme:
+        raise SystemExit("TOS_PUBLIC_PROBE_ORIGIN must use the public URL scheme")
+    print(urlunsplit((
+        parsed_probe.scheme,
+        parsed_probe.netloc,
+        parsed_public.path,
+        parsed_public.query,
+        parsed_public.fragment,
+    )))
+PY
+  )
+  if [ "${#PUBLIC_PROBE_URLS[@]}" -ne 3 ]; then
+    echo "Failed to derive internal deployment probe URLs" >&2
+    return 1
+  fi
+  PORTAL_PROBE_URL="${PUBLIC_PROBE_URLS[0]}"
+  IDENTITY_PROBE_BASE_URL="${PUBLIC_PROBE_URLS[1]}"
+  CLOUDREVE_PROBE_BASE_URL="${PUBLIC_PROBE_URLS[2]}"
+
   if [ "$ALLOW_INSECURE_HTTP" = "1" ]; then
     PUBLIC_CURL_PROTOCOL="=http"
   else
@@ -264,7 +327,7 @@ probe_public_200_without_authelia() {
 verify_public_tos_portal() {
   probe_public_200_without_authelia \
     "TOS portal" \
-    "$TOS_PORTAL_PUBLIC_URL" \
+    "$PORTAL_PROBE_URL" \
     "tos-portal" \
     && python3 - "$PUBLIC_PROBE_DIR/tos-portal.body" <<'PY'
 import re
@@ -307,7 +370,7 @@ verify_local_run_observer_readiness() {
 verify_public_identity_capabilities() {
   probe_public_200_without_authelia \
     "identity capabilities" \
-    "${TOS_IDENTITY_PUBLIC_BASE_URL%/}/api/v1/auth/capabilities" \
+    "${IDENTITY_PROBE_BASE_URL%/}/api/v1/auth/capabilities" \
     "identity-capabilities" \
     && python3 - "$PUBLIC_PROBE_DIR/identity-capabilities.body" <<'PY'
 import json
@@ -345,7 +408,7 @@ verify_public_identity_write_routing() {
     --output "$response_body" \
     --dump-header "$response_headers" \
     --write-out '%{http_code}' \
-    "${TOS_IDENTITY_PUBLIC_BASE_URL%/}/api/v1/auth/login")"; then
+    "${IDENTITY_PROBE_BASE_URL%/}/api/v1/auth/login")"; then
     echo "identity login write-route probe could not complete" >&2
     return 1
   fi
@@ -374,7 +437,7 @@ PY
 verify_public_cloudreve_ping() {
   probe_public_200_without_authelia \
     "Cloudreve ping" \
-    "${TOS_CLOUDREVE_PUBLIC_BASE_URL%/}/api/v4/site/ping" \
+    "${CLOUDREVE_PROBE_BASE_URL%/}/api/v4/site/ping" \
     "cloudreve-ping" \
     && python3 - "$PUBLIC_PROBE_DIR/cloudreve-ping.body" <<'PY'
 import json
@@ -465,6 +528,19 @@ PY
     ;;
   *)
     echo "TOS_ENABLE_FASTAPI_IDENTITY must be exactly 0 or 1" >&2
+    exit 1
+    ;;
+esac
+case "$ENABLE_IDENTITY_MINIO_SHARED" in
+  0) ;;
+  1)
+    test -f "$SRC/deploy/tos-identity/docker-compose.identity-minio-shared.yml" || {
+      echo "Missing identity MinIO shared-network Compose overlay" >&2
+      exit 1
+    }
+    ;;
+  *)
+    echo "TOS_ENABLE_IDENTITY_MINIO_SHARED must be exactly 0 or 1" >&2
     exit 1
     ;;
 esac
@@ -646,7 +722,7 @@ PY
     --env-file "$RUN_OBSERVER_ENV_FILE"
     "${RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS[@]}"
     --profile run-observer
-    -f docker-compose.tos.yml
+    "${ACTIVE_COMPOSE_ARGS[@]}"
     -f "$SRC/deploy/run-observer.compose.yml"
   )
   if ! sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" config >/dev/null; then
@@ -673,6 +749,9 @@ if [ "$USE_PREBUILT_IDENTITY_JAR" = "1" ]; then
 fi
 if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
   ACTIVE_COMPOSE_ARGS+=(-f "$SRC/deploy/tos-identity/docker-compose.fastapi-identity.yml")
+fi
+if [ "$ENABLE_IDENTITY_MINIO_SHARED" = "1" ]; then
+  ACTIVE_COMPOSE_ARGS+=(-f "$SRC/deploy/tos-identity/docker-compose.identity-minio-shared.yml")
 fi
 
 docker_compose() {
