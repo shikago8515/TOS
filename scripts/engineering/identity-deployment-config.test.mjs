@@ -74,6 +74,8 @@ test('identity proxy locations explicitly disable inherited outer authentication
   assertNoAutheliaInclude(source, 'nginx-identity.locations.conf')
 
   const authzBody = locationBody(source, '=', '/_tos_identity_authz')
+  assert.deepEqual(directiveValues(authzBody, 'proxy_method'), ['GET'])
+  assert.deepEqual(directiveValues(authzBody, 'proxy_pass_request_body'), ['off'])
   assert.deepEqual(directiveValues(authzBody, 'proxy_set_header X-TOS-Gateway-Secret'), [
     '"__TOS_IDENTITY_GATEWAY_SECRET__"',
   ])
