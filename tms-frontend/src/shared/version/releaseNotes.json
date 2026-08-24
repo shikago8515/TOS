@@ -1,15 +1,34 @@
 {
-  "version": "1.0.0-beta.3.166",
-  "date": "2026-08-21",
-  "noticeId": "2026-08-21-v1.0.0-beta.3.166",
-  "showPopup": false,
-  "added": [],
-  "improved": [
-    "发布 1.0.0-beta.3.166"
+  "version": "1.0.0-beta.3.167",
+  "date": "2026-08-24",
+  "noticeId": "2026-08-24-v1.0.0-beta.3.167",
+  "showPopup": true,
+  "added": [
+    "integrate Cloudreve with TOS identity edge",
+    "添加后端持久化迁移工具",
+    "complete local automation scheduling and report workflows",
+    "集成身份控制面、运行监控与共享云盘协作"
   ],
+  "improved": [],
   "fixed": [
-    "修复验货报告筛选下载已选择工厂仍被拒绝，以及 TradeBeyond 新格式工厂 domainId 为空导致 HTTP 409 的问题",
-    "修复北京统一登录 POST 请求误入静态前端并返回 HTML 405 的问题，发布验收会验证 Java CSRF 响应"
+    "validate merged persistence compose config",
+    "build prebuilt identity image offline",
+    "include Cloudreve SSO scripts in server package",
+    "修复 NodeSource npm 依赖冲突",
+    "add Beijing HTTP deploy shortcuts",
+    "harden Beijing integrated identity deployment",
+    "回退测试服务器持久化部署门禁",
+    "expose Cloudreve release health probe",
+    "allow Beijing backend data migration",
+    "support backend persistence compose overlay",
+    "support private identity compose deployment",
+    "兼容生产迁移器 sudo Docker",
+    "support scheduled automations without Excel",
+    "校验服务器后端持久化挂载",
+    "require DRCs for provide feedback accept",
+    "allow optional DRCs for provide feedback accept",
+    "修复自动化模块热更新地址校验",
+    "修复 PDF 核对产物丢失与重复误判"
   ],
   "modules": [],
   "sections": []

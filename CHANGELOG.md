@@ -1,3 +1,33 @@
+## [1.0.0-beta.3.167](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.166...v1.0.0-beta.3.167) (2026-08-24)
+
+### Features
+
+* complete local automation scheduling and report workflows ([af86404](http://172.16.48.208:3001/luenthai-ai/TOS/commit/af86404db5696da18d5860ad90340ecb4fe09f5d))
+* integrate Cloudreve with TOS identity edge ([e43f113](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e43f1136ba83ec64aed15d6a7a28ca4b700b887d))
+* 添加后端持久化迁移工具 ([d054271](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d0542713ba9276320df2da7da57fdd8ca529a8ee))
+* 集成身份控制面、运行监控与共享云盘协作 ([36dfddf](http://172.16.48.208:3001/luenthai-ai/TOS/commit/36dfddf868917317784f0f466cb195402542eb00))
+
+### Bug Fixes
+
+* add Beijing HTTP deploy shortcuts ([497c914](http://172.16.48.208:3001/luenthai-ai/TOS/commit/497c9146811a8d52af48e88d9fb3eae45fda95a8))
+* allow Beijing backend data migration ([07f4194](http://172.16.48.208:3001/luenthai-ai/TOS/commit/07f4194da767dfa27c151d3416c4782318826a3a))
+* allow optional DRCs for provide feedback accept ([e4d182e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e4d182ef9bce113354654a6beafe5c75f9452075))
+* build prebuilt identity image offline ([1cbb692](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1cbb692e2803be082ff8a21a548f806379377f9b))
+* **ci:** 修复 NodeSource npm 依赖冲突 ([3d609d5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3d609d553923385e18dba17ee2580f7e8f195600))
+* expose Cloudreve release health probe ([47b1bda](http://172.16.48.208:3001/luenthai-ai/TOS/commit/47b1bdad075450d026dc82ed509e23cbf1531040))
+* harden Beijing integrated identity deployment ([f62d5ac](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f62d5acee391fe233f050c61c27343b1ca6a9a87))
+* include Cloudreve SSO scripts in server package ([e3426c3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e3426c37cd3812691a5940296bcf60de7ae1870c))
+* require DRCs for provide feedback accept ([21303ad](http://172.16.48.208:3001/luenthai-ai/TOS/commit/21303adbb0f2d4e644d577710bc8fb44d89233ab))
+* **shipping:** 修复 PDF 核对产物丢失与重复误判 ([23f945b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/23f945b8154e7cb5d1d76c63e710866b9a8d7498))
+* support backend persistence compose overlay ([553e07c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/553e07cb7cf32313b0b66ea4b8676d6129952151))
+* support private identity compose deployment ([1ce93e3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1ce93e3a840e08a5580347bea88f370241480d39))
+* support scheduled automations without Excel ([c600f40](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c600f4074003a2669f4c69f56f2a1bbe4f739f5a))
+* validate merged persistence compose config ([ff41966](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ff419668431d14cecddae6313b6da50fd2143952))
+* 修复自动化模块热更新地址校验 ([d42d918](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d42d91862a4e682b8246cb680be07a90fa23d0c8))
+* 兼容生产迁移器 sudo Docker ([1af9baa](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1af9baae11e202766cb86b957546eb7a9b4e0568))
+* 回退测试服务器持久化部署门禁 ([093ef22](http://172.16.48.208:3001/luenthai-ai/TOS/commit/093ef22f027308d784cc7496d1060435c3c26e7e))
+* 校验服务器后端持久化挂载 ([dd7933d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dd7933df9f56b38d3c3a1a62489015ee8e798fa3))
+
 ## [1.0.0-beta.3.166](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.165...v1.0.0-beta.3.166) (2026-08-21)
 
 ### Reverts

@@ -1,35 +1,84 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.166",
-  "tag": "v1.0.0-beta.3.166",
-  "gitSha": "4bdabc7a6805838ae944249da24e3300da5b2be9",
-  "releaseDate": "2026-08-21",
+  "version": "1.0.0-beta.3.167",
+  "tag": "v1.0.0-beta.3.167",
+  "gitSha": "5c22cd70dca120df36b486cf3d93814a8233eac3",
+  "releaseDate": "2026-08-24",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.166",
-    "date": "2026-08-21",
-    "noticeId": "2026-08-21-v1.0.0-beta.3.166",
-    "showPopup": false,
-    "added": [],
-    "improved": [
-      "发布 1.0.0-beta.3.166"
+    "version": "1.0.0-beta.3.167",
+    "date": "2026-08-24",
+    "noticeId": "2026-08-24-v1.0.0-beta.3.167",
+    "showPopup": true,
+    "added": [
+      "integrate Cloudreve with TOS identity edge",
+      "添加后端持久化迁移工具",
+      "complete local automation scheduling and report workflows",
+      "集成身份控制面、运行监控与共享云盘协作"
     ],
-    "fixed": [],
+    "improved": [],
+    "fixed": [
+      "validate merged persistence compose config",
+      "build prebuilt identity image offline",
+      "include Cloudreve SSO scripts in server package",
+      "修复 NodeSource npm 依赖冲突",
+      "add Beijing HTTP deploy shortcuts",
+      "harden Beijing integrated identity deployment",
+      "回退测试服务器持久化部署门禁",
+      "expose Cloudreve release health probe",
+      "allow Beijing backend data migration",
+      "support backend persistence compose overlay",
+      "support private identity compose deployment",
+      "兼容生产迁移器 sudo Docker",
+      "support scheduled automations without Excel",
+      "校验服务器后端持久化挂载",
+      "require DRCs for provide feedback accept",
+      "allow optional DRCs for provide feedback accept",
+      "修复自动化模块热更新地址校验",
+      "修复 PDF 核对产物丢失与重复误判"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.166",
-    "version": "1.0.0-beta.3.166",
-    "releaseDate": "2026-08-21",
-    "showPopup": false,
-    "level": "maintenance",
+    "noticeId": "v1.0.0-beta.3.167",
+    "version": "1.0.0-beta.3.167",
+    "releaseDate": "2026-08-24",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "优化",
-        "icon": "activity",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "发布 1.0.0-beta.3.166"
+          "integrate Cloudreve with TOS identity edge",
+          "添加后端持久化迁移工具",
+          "complete local automation scheduling and report workflows",
+          "集成身份控制面、运行监控与共享云盘协作"
+        ]
+      },
+      {
+        "title": "修复",
+        "icon": "check-circle",
+        "items": [
+          "validate merged persistence compose config",
+          "build prebuilt identity image offline",
+          "include Cloudreve SSO scripts in server package",
+          "修复 NodeSource npm 依赖冲突",
+          "add Beijing HTTP deploy shortcuts",
+          "harden Beijing integrated identity deployment",
+          "回退测试服务器持久化部署门禁",
+          "expose Cloudreve release health probe",
+          "allow Beijing backend data migration",
+          "support backend persistence compose overlay",
+          "support private identity compose deployment",
+          "兼容生产迁移器 sudo Docker",
+          "support scheduled automations without Excel",
+          "校验服务器后端持久化挂载",
+          "require DRCs for provide feedback accept",
+          "allow optional DRCs for provide feedback accept",
+          "修复自动化模块热更新地址校验",
+          "修复 PDF 核对产物丢失与重复误判"
         ]
       }
     ]
