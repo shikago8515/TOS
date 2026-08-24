@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.168](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.167...v1.0.0-beta.3.168) (2026-08-24)
+
+### Bug Fixes
+
+* 恢复管理员查看旧版业务数据 ([dcb9fff](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dcb9fff0710855a3bc9d69e7150d0b6fee374a2e))
+
 ## [1.0.0-beta.3.167](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.166...v1.0.0-beta.3.167) (2026-08-24)
 
 ### Features
