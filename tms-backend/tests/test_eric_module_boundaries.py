@@ -5,6 +5,7 @@ import importlib
 import inspect
 import tempfile
 import unittest
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
@@ -45,29 +46,130 @@ EXPECTED_METHODS = {
 }
 
 
+def _import_targets_in_eric_modules(
+    node: ast.Import | ast.ImportFrom,
+    module_name: str,
+    eric_module_names: set[str],
+) -> set[str]:
+    if isinstance(node, ast.Import):
+        return {alias.name for alias in node.names if alias.name in eric_module_names}
+
+    if node.level:
+        package_parts = module_name.split(".")[:-1]
+        base_parts = package_parts[:len(package_parts) - (node.level - 1)]
+        import_base = ".".join((*base_parts, *(node.module or "").split("."))).rstrip(".")
+    else:
+        import_base = node.module or ""
+
+    targets = {import_base} if import_base in eric_module_names else set()
+    for alias in node.names:
+        target = f"{import_base}.{alias.name}".lstrip(".")
+        if target in eric_module_names:
+            targets.add(target)
+    return targets
+
+
+def _build_eric_module_import_graph(
+    source_by_module: Mapping[str, str],
+) -> dict[str, set[str]]:
+    eric_module_names = set(source_by_module)
+    return {
+        module_name: {
+            target
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            for target in _import_targets_in_eric_modules(
+                node, module_name, eric_module_names
+            )
+        }
+        for module_name, source in source_by_module.items()
+    }
+
+
+def _find_directed_cycle(graph: Mapping[str, set[str]]) -> list[str] | None:
+    visit_states: dict[str, str] = {}
+    path: list[str] = []
+
+    def visit(module_name: str) -> list[str] | None:
+        visit_states[module_name] = "visiting"
+        path.append(module_name)
+        for dependency in sorted(graph.get(module_name, set())):
+            if visit_states.get(dependency) == "visiting":
+                return path[path.index(dependency):] + [dependency]
+            if visit_states.get(dependency) is None:
+                cycle = visit(dependency)
+                if cycle is not None:
+                    return cycle
+        path.pop()
+        visit_states[module_name] = "visited"
+        return None
+
+    for module_name in sorted(graph):
+        if visit_states.get(module_name) is None:
+            cycle = visit(module_name)
+            if cycle is not None:
+                return cycle
+    return None
+
+
 class EricModuleBoundaryTests(unittest.TestCase):
+    def test_import_graph_recognizes_absolute_and_relative_eric_imports(self) -> None:
+        source_by_module = {
+            "modules.eric_module": "import modules.eric_workbook_utils\n",
+            "modules.eric_workbook_utils": "from modules import eric_source_processing\n",
+            "modules.eric_source_processing": "from .eric_ytic_parser import extract_ytic_tables\n",
+            "modules.eric_ytic_parser": "from . import eric_reconciliation\n",
+            "modules.eric_reconciliation": "import modules.eric_module\n",
+        }
+
+        graph = _build_eric_module_import_graph(source_by_module)
+
+        self.assertEqual(graph["modules.eric_module"], {"modules.eric_workbook_utils"})
+        self.assertEqual(
+            graph["modules.eric_workbook_utils"], {"modules.eric_source_processing"}
+        )
+        self.assertEqual(
+            graph["modules.eric_source_processing"], {"modules.eric_ytic_parser"}
+        )
+        self.assertEqual(graph["modules.eric_ytic_parser"], {"modules.eric_reconciliation"})
+        self.assertEqual(graph["modules.eric_reconciliation"], {"modules.eric_module"})
+
+    def test_import_graph_reports_an_artificial_directed_cycle(self) -> None:
+        graph = {
+            "modules.eric_module": {"modules.eric_workbook_utils"},
+            "modules.eric_workbook_utils": {"modules.eric_source_processing"},
+            "modules.eric_source_processing": {"modules.eric_workbook_utils"},
+            "modules.eric_ytic_parser": set(),
+            "modules.eric_reconciliation": set(),
+        }
+
+        self.assertEqual(
+            _find_directed_cycle(graph),
+            ["modules.eric_workbook_utils", "modules.eric_source_processing", "modules.eric_workbook_utils"],
+        )
+
     def test_internal_modules_are_acyclic_and_facade_is_thin(self) -> None:
         backend_root = Path(__file__).resolve().parents[1]
-        module_paths = [
-            backend_root / "modules" / "eric_workbook_utils.py",
-            backend_root / "modules" / "eric_source_processing.py",
-            backend_root / "modules" / "eric_ytic_parser.py",
-            backend_root / "modules" / "eric_reconciliation.py",
-        ]
-        for module_path in module_paths:
-            with self.subTest(module=module_path.name):
-                source = module_path.read_text(encoding="utf-8")
-                tree = ast.parse(source)
-                forbidden_imports = [
-                    node
-                    for node in ast.walk(tree)
-                    if isinstance(node, ast.ImportFrom)
-                    and node.module == "modules.eric_module"
-                ]
-                self.assertEqual(forbidden_imports, [])
-                importlib.import_module(f"modules.{module_path.stem}")
+        module_paths = {
+            "modules.eric_module": backend_root / "modules" / "eric_module.py",
+            "modules.eric_workbook_utils": backend_root / "modules" / "eric_workbook_utils.py",
+            "modules.eric_source_processing": backend_root / "modules" / "eric_source_processing.py",
+            "modules.eric_ytic_parser": backend_root / "modules" / "eric_ytic_parser.py",
+            "modules.eric_reconciliation": backend_root / "modules" / "eric_reconciliation.py",
+        }
+        graph = _build_eric_module_import_graph({
+            module_name: module_path.read_text(encoding="utf-8")
+            for module_name, module_path in module_paths.items()
+        })
+        facade_module = "modules.eric_module"
+        for module_name in sorted(set(module_paths) - {facade_module}):
+            with self.subTest(module=module_name):
+                self.assertNotIn(facade_module, graph[module_name])
+                importlib.import_module(module_name)
 
-        facade_path = backend_root / "modules" / "eric_module.py"
+        self.assertIsNone(_find_directed_cycle(graph), graph)
+
+        facade_path = module_paths[facade_module]
         self.assertLessEqual(len(facade_path.read_text(encoding="utf-8").splitlines()), 450)
 
     def test_public_method_surface_and_entrypoint_parameters_are_stable(self) -> None:

@@ -856,7 +856,7 @@ git commit -m "refactor: 提取 Eric 核对逻辑"
 - Consumes: Tasks 2-5 的四个内部模块。
 - Produces: 不超过 450 行的兼容门面、无循环导入约束和更新后的长期维护文档。
 
-**最终状态：** 已完成；`test_excel_upload_format_policy.py` 的 legacy `.xls` 门禁已从兼容门面同步到真实 owner `eric_workbook_utils.py`，避免为通过门禁而恢复无用依赖。
+**最终状态：** 已完成；`test_excel_upload_format_policy.py` 的 legacy `.xls` 门禁已从兼容门面同步到真实 owner `eric_workbook_utils.py`，避免为通过门禁而恢复无用依赖。边界门禁同时解析绝对/相对 `Import` 和 `ImportFrom`，并对五个 Eric 模块的依赖图显式断言无环。
 
 - [ ] **Step 1: 写内部边界的失败测试**
 
@@ -869,28 +869,30 @@ import importlib
 
     def test_internal_modules_are_acyclic_and_facade_is_thin(self) -> None:
         backend_root = Path(__file__).resolve().parents[1]
-        module_paths = [
-            backend_root / "modules" / "eric_workbook_utils.py",
-            backend_root / "modules" / "eric_source_processing.py",
-            backend_root / "modules" / "eric_ytic_parser.py",
-            backend_root / "modules" / "eric_reconciliation.py",
-        ]
-        for module_path in module_paths:
-            with self.subTest(module=module_path.name):
-                source = module_path.read_text(encoding="utf-8")
-                tree = ast.parse(source)
-                forbidden_imports = [
-                    node
-                    for node in ast.walk(tree)
-                    if isinstance(node, ast.ImportFrom)
-                    and node.module == "modules.eric_module"
-                ]
-                self.assertEqual(forbidden_imports, [])
-                importlib.import_module(f"modules.{module_path.stem}")
+        module_paths = {
+            "modules.eric_module": backend_root / "modules" / "eric_module.py",
+            "modules.eric_workbook_utils": backend_root / "modules" / "eric_workbook_utils.py",
+            "modules.eric_source_processing": backend_root / "modules" / "eric_source_processing.py",
+            "modules.eric_ytic_parser": backend_root / "modules" / "eric_ytic_parser.py",
+            "modules.eric_reconciliation": backend_root / "modules" / "eric_reconciliation.py",
+        }
+        graph = _build_eric_module_import_graph({
+            module_name: module_path.read_text(encoding="utf-8")
+            for module_name, module_path in module_paths.items()
+        })
+        facade_module = "modules.eric_module"
+        for module_name in sorted(set(module_paths) - {facade_module}):
+            with self.subTest(module=module_name):
+                self.assertNotIn(facade_module, graph[module_name])
+                importlib.import_module(module_name)
 
-        facade_path = backend_root / "modules" / "eric_module.py"
+        self.assertIsNone(_find_directed_cycle(graph), graph)
+
+        facade_path = module_paths[facade_module]
         self.assertLessEqual(len(facade_path.read_text(encoding="utf-8").splitlines()), 450)
 ```
+
+测试辅助函数必须在测试文件内解析 `ast.Import` 与绝对/相对 `ast.ImportFrom`，只保留五个 Eric 模块之间的边并运行有向环检测；额外用合成源码覆盖 `import modules.eric_module`、`from modules import eric_source_processing`、相对导入，并用人工环覆盖检测失败路径。
 
 - [ ] **Step 2: 运行边界测试并确认 RED 原因正确**
 
