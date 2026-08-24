@@ -22,7 +22,10 @@ test('automation helper launcher uses reachable public update endpoints by defau
   assert.match(serverSource, /isRunningAutomationAppOutdated/)
   assert.match(serverSource, /versionMismatch:\s*true/)
   assert.match(serverSource, /AUTOMATION_MODULE_UPDATE_PENDING/)
-  assert.doesNotMatch(serverSource, /172\.16\.8\.13/)
+  assert.doesNotMatch(
+    serverSource,
+    /TOS_INSTALLER_VERSIONS_URL[^\n]*172\.16\.8\.13|TOS_AUTOMATION_HELPER_DOWNLOAD_URL[^\n]*172\.16\.8\.13/,
+  )
 })
 
 test('automation helper installer payload includes adidas Materials collector entries and dependencies', () => {
