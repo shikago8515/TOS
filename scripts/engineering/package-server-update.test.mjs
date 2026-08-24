@@ -358,6 +358,7 @@ async function runServerApplyFixture(testContext, {
   createHostDataDirectories = true,
   cleanupFailureStep = '',
   stoppedStateOutput = 'false\n',
+  composePreflightDelay = '0',
 } = {}) {
   const bashCommand = resolveBehaviorBashCommand()
   const pythonCommand = resolveFixturePython()
@@ -425,6 +426,9 @@ case "$*" in
     printf '%s\\n' tos-backend tos-frontend tos-identity
     ;;
   "docker compose -f docker-compose.tos.yml config --format json")
+    if [ "$COMPOSE_PREFLIGHT_DELAY" != 0 ]; then
+      sleep "$COMPOSE_PREFLIGHT_DELAY"
+    fi
     printf '%s\\n' compose-preflight >> "$EVENT_LOG"
     cat "$COMPOSE_JSON"
     ;;
@@ -497,8 +501,18 @@ printf '<call>' >> "$PYTHON_ARGV_LOG"
 printf '\\t%s' "$@" >> "$PYTHON_ARGV_LOG"
 printf '\\n' >> "$PYTHON_ARGV_LOG"
 case " $* " in
-  *" --input-kind compose "*) printf '%s\\n' preflight-validator >> "$EVENT_LOG" ;;
-  *" --input-kind inspect "*) printf '%s\\n' runtime-validator >> "$EVENT_LOG" ;;
+  *" --input-kind compose "*)
+    "$FIXTURE_PYTHON" "$@"
+    validator_status=$?
+    printf '%s\\n' preflight-validator >> "$EVENT_LOG"
+    exit "$validator_status"
+    ;;
+  *" --input-kind inspect "*)
+    "$FIXTURE_PYTHON" "$@"
+    validator_status=$?
+    printf '%s\\n' runtime-validator >> "$EVENT_LOG"
+    exit "$validator_status"
+    ;;
 esac
 exec "$FIXTURE_PYTHON" "$@"
 `)
@@ -553,6 +567,7 @@ exec /usr/bin/mv "$@"
     OLD_CONTAINER_IMAGE_ID: oldContainerImageId,
     FIXTURE_BACKEND_CONTAINER_ID: backendContainerId,
     CLEANUP_FAILURE_STEP: cleanupFailureStep,
+    COMPOSE_PREFLIGHT_DELAY: composePreflightDelay,
     FIXTURE_PYTHON: shellPaths.pythonCommand,
     PATH: process.platform === 'win32'
       ? `${toBashPath(bashCommand, stubBin)}:${bashUtilityPath}:/usr/bin:/bin`
@@ -934,6 +949,19 @@ test('public server apply validates all three mounts before and after deployment
     'health',
     'health',
     'success',
+  ])
+})
+
+test('persistence preflight pipeline completes before build when the producer starts slowly', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, { composePreflightDelay: '0.2' })
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  assert.deepEqual((await readEventLog(fixture.eventLog)).slice(0, 3), [
+    'compose-preflight',
+    'preflight-validator',
+    'build',
   ])
 })
 
