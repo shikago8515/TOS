@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.169](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.168...v1.0.0-beta.3.169) (2026-08-24)
+
+### Bug Fixes
+
+* 信任北京双入口来源 ([06a2808](http://172.16.48.208:3001/luenthai-ai/TOS/commit/06a28087ce4d3b26b53f49030a6eb9f6f2e3200c))
+* 统一修复受保护写请求鉴权 ([cf3c73b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cf3c73bcc521612d74731e427ac46c42d2cf2e16))
+
 ## [1.0.0-beta.3.168](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.167...v1.0.0-beta.3.168) (2026-08-24)
 
 ### Bug Fixes

@@ -1,25 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.168",
-  "tag": "v1.0.0-beta.3.168",
-  "gitSha": "dcb9fff0710855a3bc9d69e7150d0b6fee374a2e",
+  "version": "1.0.0-beta.3.169",
+  "tag": "v1.0.0-beta.3.169",
+  "gitSha": "06a28087ce4d3b26b53f49030a6eb9f6f2e3200c",
   "releaseDate": "2026-08-24",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.168",
+    "version": "1.0.0-beta.3.169",
     "date": "2026-08-24",
-    "noticeId": "2026-08-24-v1.0.0-beta.3.168",
+    "noticeId": "2026-08-24-v1.0.0-beta.3.169",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "恢复管理员查看旧版业务数据"
+      "信任北京双入口来源",
+      "统一修复受保护写请求鉴权"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.168",
-    "version": "1.0.0-beta.3.168",
+    "noticeId": "v1.0.0-beta.3.169",
+    "version": "1.0.0-beta.3.169",
     "releaseDate": "2026-08-24",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +30,8 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "恢复管理员查看旧版业务数据"
+          "信任北京双入口来源",
+          "统一修复受保护写请求鉴权"
         ]
       }
     ]

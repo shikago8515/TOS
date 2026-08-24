@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.168",
+  "version": "1.0.0-beta.3.169",
   "date": "2026-08-24",
-  "noticeId": "2026-08-24-v1.0.0-beta.3.168",
+  "noticeId": "2026-08-24-v1.0.0-beta.3.169",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "恢复管理员查看旧版业务数据"
+    "信任北京双入口来源",
+    "统一修复受保护写请求鉴权"
   ],
   "modules": [],
   "sections": []
