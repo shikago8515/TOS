@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import importlib
 import inspect
 import tempfile
 import unittest
@@ -44,6 +46,30 @@ EXPECTED_METHODS = {
 
 
 class EricModuleBoundaryTests(unittest.TestCase):
+    def test_internal_modules_are_acyclic_and_facade_is_thin(self) -> None:
+        backend_root = Path(__file__).resolve().parents[1]
+        module_paths = [
+            backend_root / "modules" / "eric_workbook_utils.py",
+            backend_root / "modules" / "eric_source_processing.py",
+            backend_root / "modules" / "eric_ytic_parser.py",
+            backend_root / "modules" / "eric_reconciliation.py",
+        ]
+        for module_path in module_paths:
+            with self.subTest(module=module_path.name):
+                source = module_path.read_text(encoding="utf-8")
+                tree = ast.parse(source)
+                forbidden_imports = [
+                    node
+                    for node in ast.walk(tree)
+                    if isinstance(node, ast.ImportFrom)
+                    and node.module == "modules.eric_module"
+                ]
+                self.assertEqual(forbidden_imports, [])
+                importlib.import_module(f"modules.{module_path.stem}")
+
+        facade_path = backend_root / "modules" / "eric_module.py"
+        self.assertLessEqual(len(facade_path.read_text(encoding="utf-8").splitlines()), 450)
+
     def test_public_method_surface_and_entrypoint_parameters_are_stable(self) -> None:
         for method_name in EXPECTED_METHODS:
             with self.subTest(method_name=method_name):

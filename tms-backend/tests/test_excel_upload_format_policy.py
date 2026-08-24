@@ -55,7 +55,7 @@ class ExcelUploadFormatPolicyTests(unittest.TestCase):
     def test_openpyxl_upload_modules_prepare_legacy_xls_before_loading(self) -> None:
         backend_root = Path(BACKEND_ROOT)
         module_paths = [
-            "modules/eric_module.py",
+            "modules/eric_workbook_utils.py",
             "modules/jane_bom_compare_module.py",
             "modules/jane_bom_summary_module.py",
             "modules/jane_finished_goods_merge_module.py",

@@ -48,7 +48,7 @@ npm run check:backend
 | Jane BOM Summary | `api/jane_bom_summary_api.py` | `modules/jane_bom_summary_module.py` |
 | Jane PRODUCTION Compare | `api/jane_bom_compare_api.py` | `modules/jane_bom_compare_module.py` |
 | Jane Outbound Compare | `api/jane_outbound_compare_api.py` | `modules/jane_outbound_compare_module.py` |
-| Eric | `api/eric_api.py` | `modules/eric_module.py` |
+| Eric | `api/eric_api.py` | `modules/eric_module.py`（兼容门面）、`modules/eric_workbook_utils.py`、`modules/eric_source_processing.py`、`modules/eric_ytic_parser.py`、`modules/eric_reconciliation.py` |
 | Jason PDF Reorder | `api/it_invoice_pdf_reorder_api.py` | `modules/it_invoice_pdf_reorder_module.py` |
 | Jason Result Set Excel | `api/jason_result_set_excel_api.py` | `modules/jason_result_set_excel_module.py` |
 | Draft & Packing List Compare | `api/draft_packing_compare_api.py` | `modules/draft_packing_compare_module.py` |
@@ -213,7 +213,7 @@ python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos
 
 - 保持现有 FastAPI path、method、form field、下载 URL 和 JSON 字段兼容，除非任务明确要求 breaking change。
 - Jason 模块已先行补充 Pydantic response models；其他高频模块按工程化路线图逐步 schema 化。
-- Excel 业务模块治理按模块推进；Sophia/Tina、Jessca 主流程和 Jane 主流程已完成首轮低风险 helper 拆分与关键中文注释补强，后续继续处理其他模块时仍保持 API、下载 URL 和历史 module id 兼容。
+- Excel 业务模块治理按模块推进；Sophia/Tina、Jessca 主流程、Jane 主流程和 Eric 已完成首轮拆分与关键中文注释补强，后续继续处理其他模块时仍保持 API、下载 URL 和历史 module id 兼容。
 - 文件上传和下载路径必须继续使用现有 basename、扩展名和目录边界校验工具，避免路径遍历。
 - CORS 默认只允许本地前端来源 `http://127.0.0.1:5174` 和 `http://localhost:5174`；服务器或特殊部署通过 `TMS_CORS_ALLOW_ORIGINS` 显式配置允许来源。不要恢复 `allow_origins=["*"]` + `allow_credentials=True`。
 

@@ -8,20 +8,11 @@ Flow:
 3. Unpivot size columns into a normalized Final_Data sheet.
 """
 
-import copy
 import os
-import re
-from collections import defaultdict
 from contextlib import redirect_stdout
-from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from io import StringIO
-from typing import Any, Callable, DefaultDict, Dict, List, Literal, Optional, Sequence, Tuple
-
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
-from openpyxl.styles import numbers
-from openpyxl.utils import get_column_letter
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from modules.eric_workbook_utils import (
     DATE_FORMAT,
@@ -104,30 +95,6 @@ from modules.eric_ytic_parser import (
 
 YTIC_DESTINATION_HEADERS = parser_destination_headers
 YTIC_SP_HEADERS = parser_sp_headers
-# Eric 要求这些国家在 SP_Extract 中整行标浅绿色，便于人工核对。
-ERIC_SP_COUNTRY_HIGHLIGHT_COLOR = "FFEBF1DE"
-ERIC_SP_COUNTRY_HIGHLIGHT_DESTINATIONS = {
-    "GERMANY",
-    "UNITED STATES",
-    "ITALY",
-    "UNITED KINGDOM",
-    "JAPAN",
-    "HONG KONG",
-    "MONACO",
-}
-
-ShipmentModeKey = Tuple[str, str]
-ShipmentModeStatus = Literal["resolved", "missing", "conflict"]
-RowFillResolver = Callable[[Sequence[Any]], Optional[PatternFill]]
-
-
-@dataclass(frozen=True)
-class ShipmentModeResolution:
-    status: ShipmentModeStatus
-    value: str = ""
-    diagnostic: str = ""
-
-
 class EricModule:
     """Excel\u6570\u636e\u5904\u7406\u6574\u5408\u5de5\u5177-Eric."""
 
@@ -287,7 +254,7 @@ def _build_po_text_compare_rows(
 
 def _write_table_sheet(
     self: EricModule,
-    wb: Workbook,
+    wb: Any,
     title: str,
     headers: Sequence[str],
     rows: Sequence[Sequence[Any]],

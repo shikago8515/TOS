@@ -11,6 +11,7 @@
 - Jason、Jessca TC INV Template、Jessca Packing Goods Description、`release-updates`、`system-config` 等接口已先行补齐 response schema，并纳入对应 API 或桌面后端契约测试；后续 schema 化应继续推广到其他高频业务接口。
 - Excel 处理型前端页面已形成共享复用边界：页面壳、上传区、结果提示、历史下载入口和历史面板优先复用 `src/shared/ui/excel-process`、`FilePrecheckPanel`、`ProcessHistoryPanel`、`ResultSummary` 与 `shared/process`；页面内只保留业务字段、API 参数、结果摘要转换和历史 module id。
 - Excel 后端首轮低风险治理已覆盖 Sophia/Tina、Jessca 主流程和 Jane 主流程：只拆模块内部 helper、补关键中文注释并保持 API、下载 URL、response schema 和历史 module id 兼容。
+- Eric 已完成首轮模块拆分：`eric_module.py` 保持兼容门面，工作簿工具、Pack Size 源文件处理、YTIC 解析和核对输出已分离到对应内部模块。
 - 前端已接入低侵入 ESLint 静态门禁，`check:quick` 与 `check:frontend` 会运行 `npm run lint`；Prettier 暂未引入，避免制造全仓格式化 diff。
 - 日常开发验证已按风险分层：小范围前端/后端改动优先运行相关最小检查，发布、部署、CI/CD 和打包链路优先走专项检查；无法安全缩小范围时再使用 `npm run check:quick` 作为兜底门禁。
 - 系统设置页已接入 TOS 轻量在线安装器和完整安装包下载链路；相关 MinIO 下载接口仍属于发布敏感链路。
@@ -24,7 +25,7 @@
 | P1 | Jason / 发票 PDF 重排序源码化 | 将 raw HTML + `new Function` 包装迁移为 Vue 组件 | 已完成；页面状态、上传、预览、处理、下载流程与当前行为一致 |
 | P1 | Jason 前后端 canonical 命名 | 新增 `/#/jason/pdf-reorder` 和 `/api/jason/pdf-reorder/*`，旧入口保留 alias | 已完成；新旧路由/API 均有契约测试；前端只调用 canonical API；旧下载 URL 继续可用 |
 | P1 | Excel 前端复用 | Excel 处理型页面复用共享 page shell、toolbar、历史下载和结果摘要能力 | 已完成首轮；新页面或后续调整继续遵循共享组件边界，不能重新散落历史下载和上传逻辑 |
-| P1 | Excel 后端模块拆分 | 按单模块拆分长函数、补关键注释，保持公开 API 和下载兼容 | Sophia/Tina、Jessca 主流程、Jane 主流程已完成首轮；下一批按 Eric、Jason Result Set、Lucia Finance、iPlex、Excel Template Mapper 等模块逐个推进 |
+| P1 | Excel 后端模块拆分 | 按单模块拆分长函数、补关键注释，保持公开 API 和下载兼容 | Sophia/Tina、Jessca 主流程、Jane 主流程、Eric 已完成首轮；下一批按 Jason Result Set、Lucia Finance、iPlex、Excel Template Mapper 等模块逐个推进 |
 | P1 | 后端 API schema 化 | 为高频业务接口逐步补 typed request/response models | Jason、Jessca TC INV Template、Jessca Packing Goods Description、`release-updates`、`system-config` 已完成；下一批优先继续收口 Jane、Eric、Draft/Packing、Finance 和仍未 schema 化的高频 Jessca 主流程 |
 | P2 | 安全硬化 | 收紧桌面场景下的 CORS、外链打开和本地 executor token 管理 | Electron 外链使用 allowlist；CORS 使用本地 allowlist；executor token 从本机配置或安全存储读取；敏感配置不进入 Git 或发行包 |
 | P2 | 发布验收自动化 | 补齐浏览器 smoke、Electron 启动和外部二进制供应链验证 | 发布前验证脚本能发现缺失外部资源、前端入口异常和关键页面加载失败 |
@@ -43,7 +44,7 @@
 ## 建议实施顺序
 
 1. 保持 P0 入口一致性和 Jason 已完成项的回归测试覆盖。
-2. 继续按单模块推进 Excel 后端拆分，优先选择测试覆盖充分且边界清楚的 Eric、Jason Result Set、Lucia Finance、iPlex 和 Excel Template Mapper；每次只处理一个模块。
+2. 继续按单模块推进 Excel 后端拆分，优先选择测试覆盖充分且边界清楚的 Jason Result Set、Lucia Finance、iPlex 和 Excel Template Mapper；每次只处理一个模块。
 3. 推广后端 response schema 化和桌面后端契约测试，下一批优先 Jane、Eric、Draft/Packing、Finance 和仍未 schema 化的高频 Jessca 主流程。
 4. 单独处理 Electron 外链 allowlist、CORS 本地 allowlist 和 executor token 配置化，补 secret hygiene 测试。
 5. 自动化重复副本治理单独开任务，先核对 Electron 打包、执行器 registry、前端直连白名单和运行记录，再决定是否合并或保留物理副本。

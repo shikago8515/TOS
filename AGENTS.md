@@ -174,9 +174,10 @@
 ## Eric / Infornexus 模块边界
 
 1. Eric Excel 数据处理前端主要位于 `tms-frontend/src/pages/eric/`，后端主要位于 `tms-backend/api/eric_api.py` 和 `tms-backend/modules/eric_module.py`。
-2. iPlex 双表核对前端位于 `tms-frontend/src/pages/iplex-dual-table-compare/`，属于 Eric 组，不属于 Lucia/TMS Finance 组。
-3. Eric Infornexus canonical 前端入口是 `/#/eric-infornexus`，页面组件位于 `tms-frontend/src/pages/infornexus-auto-add/`；旧 `/browser-plugins`、`/jessica-infornexus` 仅保留历史重定向，不得作为新功能入口继续扩展。
-4. 修改 Infornexus 本地自动化直连时，先核对 `scripts/engineering/frontend-direct-fetch-boundary.test.mjs` 白名单、`tms-frontend/src/pages/web-automation/` 共享执行器约束、`tms-electron-app/automation-apps/registry.json` 和对应执行器 README/启动脚本。
+2. Eric Excel 后端公共门面保持 `tms-backend/modules/eric_module.py`；工作簿工具、Pack Size 源文件处理、YTIC 解析和核对输出分别位于 `eric_workbook_utils.py`、`eric_source_processing.py`、`eric_ytic_parser.py` 和 `eric_reconciliation.py`。后续业务调整放入对应内部模块，不把实现重新堆回门面。
+3. iPlex 双表核对前端位于 `tms-frontend/src/pages/iplex-dual-table-compare/`，属于 Eric 组，不属于 Lucia/TMS Finance 组。
+4. Eric Infornexus canonical 前端入口是 `/#/eric-infornexus`，页面组件位于 `tms-frontend/src/pages/infornexus-auto-add/`；旧 `/browser-plugins`、`/jessica-infornexus` 仅保留历史重定向，不得作为新功能入口继续扩展。
+5. 修改 Infornexus 本地自动化直连时，先核对 `scripts/engineering/frontend-direct-fetch-boundary.test.mjs` 白名单、`tms-frontend/src/pages/web-automation/` 共享执行器约束、`tms-electron-app/automation-apps/registry.json` 和对应执行器 README/启动脚本。
 
 ## Lucia / TMS Finance 模块边界
 
