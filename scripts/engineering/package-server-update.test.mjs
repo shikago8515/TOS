@@ -1755,6 +1755,7 @@ test('public server apply validates all three mounts before and after deployment
     'health',
     'health',
     'health',
+    'health',
     'success',
   ])
 })
@@ -2270,7 +2271,6 @@ test('server apply script enforces identity and public URL preflight before chan
   assert.match(deployScript, /TOS_CLOUDREVE_PUBLIC_BASE_URL/)
   assert.match(deployScript, /GRACEFUL_DEPLOY_ENABLED="\$\{TOS_GRACEFUL_DEPLOY_ENABLED:-0\}"/)
   assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED must be exactly 0 or 1/)
-  assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED="\$GRACEFUL_DEPLOY_ENABLED"/)
   assert.match(deployScript, /TOS_PUBLIC_PROBE_ORIGIN:-/)
   assert.match(deployScript, /ipaddress\.ip_address\(parsed_probe\.hostname\)/)
   assert.match(deployScript, /TOS_PUBLIC_PROBE_ORIGIN must use a private or loopback IP address/)
@@ -2310,16 +2310,19 @@ test('server apply script rejects redirects and Authelia before reporting public
   assert.match(deployScript, /Cloudreve ping response does not match the Cloudreve v4 contract/)
 
   const identityStartIndex = deployScript.indexOf('up -d tos-identity')
-  const readinessIndex = deployScript.indexOf('wait_for_command "identity readiness"')
-  const portalProbeIndex = deployScript.indexOf('wait_for_command "public TOS portal"')
-  const capabilitiesProbeIndex = deployScript.indexOf('wait_for_command "public identity capabilities"')
-  const loginWriteProbeIndex = deployScript.indexOf('wait_for_command "public identity login write route"')
-  const cloudreveProbeIndex = deployScript.indexOf('wait_for_command "public Cloudreve ping"')
+  const finalProbeStartIndex = deployScript.indexOf('wait_for_command "backend API"')
+  const readinessIndex = deployScript.indexOf('wait_for_command "identity readiness"', finalProbeStartIndex)
+  const portalProbeIndex = deployScript.indexOf('wait_for_command "public TOS portal"', finalProbeStartIndex)
+  const backendProbeIndex = deployScript.indexOf('wait_for_command "public backend installer versions"', finalProbeStartIndex)
+  const capabilitiesProbeIndex = deployScript.indexOf('wait_for_command "public identity capabilities"', finalProbeStartIndex)
+  const loginWriteProbeIndex = deployScript.indexOf('wait_for_command "public identity login write route"', finalProbeStartIndex)
+  const cloudreveProbeIndex = deployScript.indexOf('wait_for_command "public Cloudreve ping"', finalProbeStartIndex)
   const successIndex = deployScript.indexOf('echo "Applied TOS server update')
 
   assert(identityStartIndex < readinessIndex)
   assert(readinessIndex < portalProbeIndex)
-  assert(portalProbeIndex < capabilitiesProbeIndex)
+  assert(portalProbeIndex < backendProbeIndex)
+  assert(backendProbeIndex < capabilitiesProbeIndex)
   assert(capabilitiesProbeIndex < loginWriteProbeIndex)
   assert(loginWriteProbeIndex < cloudreveProbeIndex)
   assert(cloudreveProbeIndex < successIndex)
@@ -2356,6 +2359,9 @@ test('Gitea main deployment script packages and applies the standard server upda
   assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
   assert.match(deployScript, /TOS_IDENTITY_PUBLIC_BASE_URL/)
   assert.match(deployScript, /TOS_CLOUDREVE_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /GRACEFUL_DEPLOY_ENABLED="\$\{TOS_GRACEFUL_DEPLOY_ENABLED:-0\}"/)
+  assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED must be exactly 0 or 1/)
+  assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED="\$GRACEFUL_DEPLOY_ENABLED"/)
   assert.match(deployScript, /Missing required non-sensitive deployment URL/)
   assert.match(deployScript, /wait_for_command\(\) \{/)
   assert.match(deployScript, /TOS_VERIFY_RETRIES:-30/)
@@ -3122,6 +3128,13 @@ test('creates a server update archive with LF-normalized migration tools and mat
   assert(entries.includes('deploy/configure-beijing-integrated-http-edge.sh'))
   assert(entries.includes('deploy/migrate-backend-data.py'))
   assert(entries.includes('deploy/validate-backend-persistence.py'))
+  for (const gracefulEntry of [
+    'deploy/graceful-deploy-lib.sh',
+    'deploy/configure-graceful-upstreams.sh',
+    'deploy/nginx/tos-active-upstreams.conf.example',
+  ]) {
+    assert(entries.includes(gracefulEntry), `Missing graceful package entry: ${gracefulEntry}`)
+  }
   assert.equal(entries.filter((entry) => entry === 'deploy/migrate-backend-data.py').length, 1)
   assert.equal(entries.filter((entry) => entry === 'deploy/validate-backend-persistence.py').length, 1)
   assert(entries.includes('app-version.json'))
@@ -3155,6 +3168,7 @@ test('creates a server update archive with LF-normalized migration tools and mat
   assert(!entries.some((entry) => entry.includes('nginx.conf')))
   assert(!entries.some((entry) => entry.includes('docker-compose.tos.yml')))
   assert(!entries.some((entry) => entry.includes('authelia/')))
+  assert(!entries.some((entry) => entry.includes('sites-enabled')))
   assert(!entries.some((entry) => entry.includes('deploy/tos-identity/private/')))
   assert(!entries.some((entry) => entry.endsWith('.env')))
 
@@ -3170,6 +3184,14 @@ test('creates a server update archive with LF-normalized migration tools and mat
     'utf8',
   )
   assert.equal(backendDataMigrator.includes('\r'), false)
+  for (const gracefulEntry of [
+    'deploy/graceful-deploy-lib.sh',
+    'deploy/configure-graceful-upstreams.sh',
+    'deploy/nginx/tos-active-upstreams.conf.example',
+  ]) {
+    const gracefulContent = await readFile(join(result.stagingRoot, gracefulEntry), 'utf8')
+    assert.equal(gracefulContent.includes('\r'), false, `${gracefulEntry} must use LF`)
+  }
 
   const archivedMigrator = await extractTarEntry(
     result.archivePath,
@@ -3197,6 +3219,14 @@ test('creates a server update archive with LF-normalized migration tools and mat
   assert(manifest.includedPaths.includes('run-observer/agent_runtime'))
   assert(manifest.includedPaths.includes('deploy/run-observer.compose.yml'))
   assert(manifest.includedPaths.includes('deploy/run-observer.env.example'))
+  for (const gracefulEntry of [
+    'deploy/graceful-deploy-lib.sh',
+    'deploy/configure-graceful-upstreams.sh',
+    'deploy/nginx/tos-active-upstreams.conf.example',
+  ]) {
+    assert(manifest.includedPaths.includes(gracefulEntry))
+  }
+  assert(!manifest.includedPaths.some((entry) => entry.includes('sites-enabled')))
   assert(!manifest.includedPaths.includes('deploy/tos-identity'))
   assert.deepEqual(manifest.migrationTools, [
     {
@@ -3386,6 +3416,18 @@ async function createFixture({
   await writeText(
     join(root, 'scripts', 'server', 'migrate-backend-data.py'),
     'print("migrate backend data")\r\n',
+  )
+  await writeText(
+    join(root, 'scripts', 'server', 'graceful-deploy-lib.sh'),
+    '#!/usr/bin/env bash\r\n',
+  )
+  await writeText(
+    join(root, 'scripts', 'server', 'configure-graceful-upstreams.sh'),
+    '#!/usr/bin/env bash\r\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'nginx', 'tos-active-upstreams.conf.example'),
+    'upstream tos_backend_active {\r\n    server 127.0.0.1:18000;\r\n}\r\n',
   )
   await writeText(join(root, 'tms-backend', 'app_version.py'), `APP_VERSION = "${appVersion}"\n`)
   await writeText(join(root, 'tms-backend', 'main.py'), 'print("main")\n')
