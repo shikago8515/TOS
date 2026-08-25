@@ -159,7 +159,7 @@ class JesscaTcInvTemplateModuleTests(unittest.TestCase):
 
     def test_parse_pdf_pages_keeps_qty_price_amount_on_same_qty_line(self) -> None:
         page_text = """
-Invoice Number FS2602006 Invoice Date 2026-02-02 Ex-Factory Date 2026-02-02
+Invoice Number FS2602006 Invoice Date 2026-02-03 Ex-Factory Date 2026-02-04
 Goods Description WOMEN'S WOVEN PANTS,MAIN MATERIAL 100% POLYESTER
 PO No PO Line Sales Order No Working No Article No Article Description Gender Category Total
 Aggregator Qty
@@ -194,7 +194,76 @@ Invoice Total 1478.84
         self.assertEqual(document.lines[1].quantity, 3)
         self.assertEqual(document.lines[1].price, 218.08)
         self.assertEqual(document.lines[1].total_amount, 654.24)
+        self.assertEqual(document.invoice_date, date(2026, 2, 3))
+        self.assertEqual(document.delivery_date, date(2026, 2, 4))
         self.assertEqual(document.warnings, [])
+
+    def test_extract_date_after_label_rejects_non_date_token_suffixes(self) -> None:
+        self.assertIsNone(
+            self.module._extract_date_after_label(
+                "Invoice Date 2026-08-040",
+                "Invoice Date",
+            )
+        )
+        self.assertIsNone(
+            self.module._extract_date_after_label(
+                "Invoice Date 2026-08-04T12:00:00",
+                "Invoice Date",
+            )
+        )
+        self.assertIsNone(
+            self.module._extract_date_after_label(
+                "Invoice Date 2026-08-04_suffix",
+                "Invoice Date",
+            )
+        )
+
+    def test_parse_pdf_pages_falls_back_to_invoice_date_without_ex_factory_date(self) -> None:
+        page_text = SAMPLE_PAGE_1.replace(
+            "2026-02-02 2026-02-02",
+            "2026-03-02 2026-03-03",
+            1,
+        ).replace(
+            "FCR Date Ex-Factory Date Ship Mode\n2026-02-02 2026-02-02 Air Express\n",
+            "",
+            1,
+        )
+
+        document = self.module.parse_pdf_pages(
+            [TcInvTemplateExtractedPage(text=page_text, tables=[])],
+            "TC INV FS2603003.pdf",
+        )
+
+        self.assertEqual(document.invoice_date, date(2026, 3, 3))
+        self.assertEqual(document.delivery_date, date(2026, 3, 3))
+
+    def test_parse_pdf_pages_maps_invoice_and_ex_factory_dates_by_header_column(self) -> None:
+        document = self.module.parse_pdf_pages(
+            self._date_regression_pages(),
+            "TC INV FS2608005.pdf",
+        )
+
+        self.assertEqual(document.invoice_date, date(2026, 8, 4))
+        self.assertEqual(document.delivery_date, date(2026, 8, 5))
+
+    def test_fill_template_writes_distinct_invoice_and_delivery_dates(self) -> None:
+        document = self.module.parse_pdf_pages(
+            self._date_regression_pages(),
+            "TC INV FS2608005.pdf",
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            template_path = Path(temp_dir) / "template.xlsx"
+            self._write_template_workbook(template_path)
+            module = JesscaTcInvTemplateModule(template_path=template_path)
+            result = module.fill_template(document, temp_dir)
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
+            try:
+                sheet = workbook["TMS INV"]
+                self.assertEqual(sheet["C17"].value.date(), date(2026, 8, 4))
+                self.assertEqual(sheet["J17"].value.date(), date(2026, 8, 5))
+            finally:
+                workbook.close()
 
     def test_fill_template_writes_sample_values_and_preserves_formulas_and_merges(self) -> None:
         document = self.module.parse_pdf_pages(self._sample_pages(), "TC INV FS2602006.pdf")
@@ -351,6 +420,23 @@ Invoice Total 1478.84
     def _sample_pages(self) -> list[TcInvTemplateExtractedPage]:
         return [
             TcInvTemplateExtractedPage(text=SAMPLE_PAGE_1, tables=[]),
+            TcInvTemplateExtractedPage(text=SAMPLE_PAGE_2, tables=[]),
+            TcInvTemplateExtractedPage(text=SAMPLE_PAGE_3, tables=[]),
+            TcInvTemplateExtractedPage(text=SAMPLE_PAGE_4, tables=[]),
+        ]
+
+    def _date_regression_pages(self) -> list[TcInvTemplateExtractedPage]:
+        first_page = SAMPLE_PAGE_1.replace(
+            "2026-02-02 2026-02-02",
+            "2026-08-03 2026-08-04",
+            1,
+        ).replace(
+            "2026-02-02 2026-02-02",
+            "2026-08-06 2026-08-05",
+            1,
+        )
+        return [
+            TcInvTemplateExtractedPage(text=first_page, tables=[]),
             TcInvTemplateExtractedPage(text=SAMPLE_PAGE_2, tables=[]),
             TcInvTemplateExtractedPage(text=SAMPLE_PAGE_3, tables=[]),
             TcInvTemplateExtractedPage(text=SAMPLE_PAGE_4, tables=[]),

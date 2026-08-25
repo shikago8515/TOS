@@ -89,8 +89,16 @@ class JesscaTcInvTemplateModule:
     ) -> TcInvTemplateDocument:
         full_text = "\n".join(page.text for page in pages)
         invoice_number = self._extract_invoice_number(full_text)
-        invoice_date = self._extract_date_after_label(full_text, "Invoice Date")
-        delivery_date = self._extract_date_after_label(full_text, "Ex-Factory Date") or invoice_date
+        invoice_date = self._extract_date_from_header_block(
+            full_text,
+            r"Document Date\s+Invoice Date",
+            date_index=1,
+        ) or self._extract_date_after_label(full_text, "Invoice Date")
+        delivery_date = self._extract_date_from_header_block(
+            full_text,
+            r"FCR Date\s+Ex-Factory Date(?:\s+Ship Mode)?",
+            date_index=1,
+        ) or self._extract_date_after_label(full_text, "Ex-Factory Date") or invoice_date
         descriptions = self._extract_goods_descriptions(full_text)
         detail_rows = self._extract_detail_rows(full_text)
         money_rows = self._extract_money_rows(full_text)
@@ -373,16 +381,37 @@ class JesscaTcInvTemplateModule:
         return candidates[0] if candidates else ""
 
     @classmethod
-    def _extract_date_after_label(cls, text: str, label: str) -> date | None:
-        match = re.search(re.escape(label), text or "", flags=re.IGNORECASE)
+    def _extract_date_from_header_block(
+        cls,
+        text: str,
+        header_pattern: str,
+        date_index: int,
+    ) -> date | None:
+        match = re.search(
+            rf"(?im)^[^\r\n]*{header_pattern}[^\r\n]*\r?\n(?P<values>[^\r\n]*)",
+            text or "",
+        )
         if not match:
             return None
-        nearby_text = text[match.end():match.end() + 160]
-        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", nearby_text)
-        if not dates:
+        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", match.group("values"))
+        if date_index < 0 or date_index >= len(dates):
             return None
         try:
-            return date.fromisoformat(dates[-1])
+            return date.fromisoformat(dates[date_index])
+        except ValueError:
+            return None
+
+    @classmethod
+    def _extract_date_after_label(cls, text: str, label: str) -> date | None:
+        match = re.search(
+            rf"{re.escape(label)}[ \t]*:?[ \t]*(?P<value>\d{{4}}-\d{{2}}-\d{{2}})(?![0-9A-Za-z_])",
+            text or "",
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            return None
+        try:
+            return date.fromisoformat(match.group("value"))
         except ValueError:
             return None
 
