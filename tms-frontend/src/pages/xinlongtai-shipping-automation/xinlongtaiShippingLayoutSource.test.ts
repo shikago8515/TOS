@@ -17,4 +17,9 @@ describe('YUEN TAI+XO workspace scrolling', () => {
     expect(source).toMatch(/padding:\s*0 20px 32px;/)
     expect(source).toMatch(/scroll-padding-bottom:\s*32px;/)
   })
+
+  it('exposes the origin declaration choice to local scheduled runs', () => {
+    expect(source).toContain(':boolean-configuration-fields="shippingScheduleBooleanFields"')
+    expect(source).toMatch(/localScheduleConfiguration[\s\S]*?fillOriginDeclaration:\s*autoFillOriginDeclaration\.value/)
+  })
 })

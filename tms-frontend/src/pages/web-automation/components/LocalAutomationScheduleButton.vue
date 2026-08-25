@@ -126,6 +126,26 @@
             />
           </div>
 
+          <div v-if="booleanConfigurationFields.length" class="local-schedule-options">
+            <label class="local-schedule-form__label">执行选项</label>
+            <div
+              v-for="field in booleanConfigurationFields"
+              :key="field.key"
+              class="local-schedule-options__item"
+            >
+              <div class="local-schedule-options__copy">
+                <strong>{{ field.label }}</strong>
+                <small v-if="field.description">{{ field.description }}</small>
+              </div>
+              <div class="local-schedule-options__control">
+                <span>{{ booleanConfigurationValues[field.key]
+                  ? (field.activeText || '开启')
+                  : (field.inactiveText || '关闭') }}</span>
+                <el-switch v-model="booleanConfigurationValues[field.key]" />
+              </div>
+            </div>
+          </div>
+
           <!-- 调度说明精炼 -->
           <div class="local-schedule-form__notice">
             <span class="local-schedule-form__notice-icon"><AppIcon name="monitor-code" /></span>
@@ -216,11 +236,13 @@ import {
   ElMessageBox,
   ElOption,
   ElSelect,
+  ElSwitch,
   ElTimePicker,
 } from 'element-plus'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import {
   deleteLocalAutomationSchedule,
+  buildLocalAutomationScheduleRequestPayload,
   describeLocalAutomationSchedule,
   listLocalAutomationSchedules,
   requestLocalAutomationScheduleRunNow,
@@ -228,6 +250,7 @@ import {
   setLocalAutomationScheduleEnabled,
   type LocalAutomationSchedule,
   type LocalAutomationScheduleCadence,
+  type LocalAutomationScheduleBooleanConfigurationField,
   type LocalAutomationScheduleFileRequirement,
 } from '../localAutomationSchedule'
 
@@ -239,6 +262,7 @@ const props = withDefaults(defineProps<{
   fileRequirement?: LocalAutomationScheduleFileRequirement
   accountKey?: string
   configuration?: Record<string, unknown>
+  booleanConfigurationFields?: LocalAutomationScheduleBooleanConfigurationField[]
   executorAppId?: string
   executorPath?: string
   executorToken?: string
@@ -249,6 +273,7 @@ const props = withDefaults(defineProps<{
   file: null,
   fileRequirement: 'required',
   configuration: () => ({}),
+  booleanConfigurationFields: () => [],
   executorAppId: '',
   executorPath: '',
   executorToken: '',
@@ -263,6 +288,7 @@ const scheduleFile = ref<File | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const fileDragging = ref(false)
 const schedules = ref<LocalAutomationSchedule[]>([])
+const booleanConfigurationValues = reactive<Record<string, boolean>>({})
 const form = reactive({
   scheduleName: '',
   cadence: 'daily' as LocalAutomationScheduleCadence,
@@ -296,6 +322,9 @@ watch(() => scheduleFile.value?.name, () => {
 
 async function openDialog(): Promise<void> {
   scheduleFile.value = props.fileRequirement === 'none' ? null : props.file || null
+  for (const field of props.booleanConfigurationFields) {
+    booleanConfigurationValues[field.key] = Boolean(props.configuration[field.key])
+  }
   fileDragging.value = false
   if (fileInputRef.value) fileInputRef.value.value = ''
   dialogOpen.value = true
@@ -350,7 +379,11 @@ async function saveSchedule(): Promise<void> {
       appId: props.executorAppId,
       executorPath: props.executorPath,
       executorToken: props.executorToken,
-      requestPayload: props.configuration,
+      requestPayload: buildLocalAutomationScheduleRequestPayload(
+        props.configuration,
+        props.booleanConfigurationFields,
+        booleanConfigurationValues,
+      ),
       credentials: {
         username: String(resolvedCredentials.username || ''),
         password: String(resolvedCredentials.password || ''),
@@ -771,6 +804,50 @@ function defaultRunTime(): string {
 
 .local-schedule-file__input {
   display: none;
+}
+
+.local-schedule-options {
+  margin-top: 18px;
+}
+
+.local-schedule-options__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid #dbeafe;
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: #ffffff;
+}
+
+.local-schedule-options__copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.local-schedule-options__copy strong {
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.local-schedule-options__copy small {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.local-schedule-options__control {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 9px;
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 /* ════════════ 调度提示栏（精练版） ════════════ */
@@ -1242,6 +1319,23 @@ function defaultRunTime(): string {
 
 :global(html.dark .local-schedule-file__info small) {
   color: #a3a6ad;
+}
+
+:global(html.dark .local-schedule-options__item) {
+  border-color: #3d3d3f;
+  background: #1f1f1f;
+}
+
+:global(html.dark .local-schedule-options__copy strong) {
+  color: #e5eaf3;
+}
+
+:global(html.dark .local-schedule-options__copy small) {
+  color: #a3a6ad;
+}
+
+:global(html.dark .local-schedule-options__control) {
+  color: #2dd4bf;
 }
 
 :global(html.dark .local-schedule-form__label) {

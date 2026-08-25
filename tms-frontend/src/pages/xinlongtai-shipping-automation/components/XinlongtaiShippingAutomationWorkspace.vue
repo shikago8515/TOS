@@ -39,6 +39,7 @@
             :file="selectedFile"
             :account-key="selectedCredentialKey"
             :configuration="localScheduleConfiguration"
+            :boolean-configuration-fields="shippingScheduleBooleanFields"
             :executor-app-id="entry?.appId || ''"
             executor-path="/api/run-xinlongtai-shipping-file"
             :executor-token="entry?.localExecutorToken || ''"
@@ -483,8 +484,16 @@ const previewPdfDirectorySelectUrl = computed(() => { const b = String(entry?.ex
 const canSelectPreviewPdfDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || previewPdfDirectorySelectUrl.value))
 const executorSupportsPreviewPdfDirectoryPicker = computed(() => Boolean(window.electronAPI?.selectDirectory || executorHealth.value?.capabilities?.xinlongtaiShippingPreviewPdfDirectoryPicker))
 const canRunShippingAutomation = computed(() => !sending.value && hasRunCredentials.value)
+const shippingScheduleBooleanFields = [{
+  key: 'fillOriginDeclaration',
+  label: '原产地',
+  description: '开启后，定时任务会自动填写原产地声明。',
+  activeText: '自动填写',
+  inactiveText: '不填写',
+}]
 const localScheduleConfiguration = computed(() => ({
   shipmentScanAction: 'assign-equipment-id',
+  fillOriginDeclaration: autoFillOriginDeclaration.value,
   downloadPreviewPdf: true,
   previewPdfSaveDirectory: previewPdfSaveDirectory.value.trim(),
   previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim(),

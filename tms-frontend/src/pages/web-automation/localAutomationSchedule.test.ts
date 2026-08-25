@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildLocalAutomationScheduleRequestBody,
+  buildLocalAutomationScheduleRequestPayload,
   computeLocalAutomationNextRunAt,
   describeLocalAutomationSchedule,
 } from './localAutomationSchedule'
@@ -80,5 +81,18 @@ describe('localAutomationSchedule', () => {
       executorPath: '/api/run-shipping-file',
       credentials: { username: 'user@example.com', password: 'secret' },
     })).rejects.toThrow('请选择本次定时任务使用的 Excel 文件。')
+  })
+
+  it('merges a module-specific boolean option into the scheduled executor payload', () => {
+    const payload = buildLocalAutomationScheduleRequestPayload(
+      { shipmentScanAction: 'remove-change-equipment-id', fillOriginDeclaration: false },
+      [{ key: 'fillOriginDeclaration' }],
+      { fillOriginDeclaration: true },
+    )
+
+    expect(payload).toEqual({
+      shipmentScanAction: 'remove-change-equipment-id',
+      fillOriginDeclaration: true,
+    })
   })
 })

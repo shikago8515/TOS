@@ -44,6 +44,14 @@ export interface LocalAutomationScheduleInput {
   credentials: { username: string; password: string }
 }
 
+export interface LocalAutomationScheduleBooleanConfigurationField {
+  key: string
+  label: string
+  description?: string
+  activeText?: string
+  inactiveText?: string
+}
+
 const launcherBaseUrl = 'http://127.0.0.1:3210'
 
 export function computeLocalAutomationNextRunAt(
@@ -125,6 +133,20 @@ export async function buildLocalAutomationScheduleRequestBody(
     sourceFileMode,
     ...sourceFilePayload,
   }
+}
+
+export function buildLocalAutomationScheduleRequestPayload(
+  configuration: Record<string, unknown>,
+  booleanFields: Array<Pick<LocalAutomationScheduleBooleanConfigurationField, 'key'>>,
+  booleanValues: Record<string, boolean>,
+): Record<string, unknown> {
+  const payload = { ...configuration }
+  for (const field of booleanFields) {
+    const key = String(field.key || '').trim()
+    if (!key || key === '__proto__' || key === 'prototype' || key === 'constructor') continue
+    payload[key] = Boolean(booleanValues[key])
+  }
+  return payload
 }
 
 export async function listLocalAutomationSchedules(

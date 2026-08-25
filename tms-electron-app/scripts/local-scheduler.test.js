@@ -78,7 +78,10 @@ test('local scheduler stores the workbook locally, hides credentials, and execut
     appId: 'shipping-automation-demo',
     executorPath: '/api/run-shipping-file',
     executorToken: 'executor-token',
-    requestPayload: { shipmentScanAction: 'assign-equipment-id' },
+    requestPayload: {
+      shipmentScanAction: 'assign-equipment-id',
+      fillOriginDeclaration: true,
+    },
     credentials: { username: 'user@example.com', password: 'secret-password' },
     sourceFileName: 'shipping.xlsx',
     sourceFileType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -117,6 +120,7 @@ test('local scheduler stores the workbook locally, hides credentials, and execut
   assert.equal(receivedBody.headless, true)
   assert.equal(receivedBody.browserMode, 'local')
   assert.equal(receivedBody.shipmentScanAction, 'assign-equipment-id')
+  assert.equal(receivedBody.fillOriginDeclaration, true)
   const [finished] = await reloadedScheduler.listSchedules('shipping-automation')
   assert.equal(finished.scheduleId, created.scheduleId)
   assert.equal(finished.lastStatus, 'success')
