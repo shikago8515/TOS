@@ -86,6 +86,8 @@ npm run server:package
 
 正式服务器发布前必须先推送并合并到 Gitea `main`。服务器 `~/TOS` 目录不是 Git 仓库，不在 `~/TOS` 执行 `git pull`；只有 `~/TOS-source` 是跟踪 Gitea `main` 的源码目录。手动排障时才进入 `~/TOS-source` 执行 `git pull --ff-only origin main` 和 `bash scripts/server/deploy-gitea-main.sh`。
 
+服务器更新默认保持原有 Compose recreate 路径。只有先按 `docs/server-deployment-runbook.md` 完成一次性 Nginx active-upstream 接入并验证回滚的服务器，才可用 `TOS_GRACEFUL_DEPLOY_ENABLED=1 deploy-tos` 开启候选端口 `18001/18081` 的无中断更新；正式端口仍是 `18000/18080`。当前只在自己的测试服务器启用和验收，北京服务器未启用，本流程不会修改或部署北京服务器。
+
 Gitea 检查环境使用同一套根目录入口：先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，再复用同一 `.venv` 运行 `npm run check`。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持、Java 21、Maven，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 会跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端依赖文件仍保留完整依赖。该远端检查不触发 `npm run pack`、`npm run build:win` 或发布清单写入命令。
 
 版本和发布记录入口只在对应场景使用：`npm run release:dry-run` 用于预演 `semantic-release`，`npm run release` 由 Gitea `main` 发布环境运行，`npm run release:updates:*` 只维护服务器版本记录与本地 fallback。纯文档或规则维护不手改 `releaseNotes.json`、`releaseManifest.json` 或 `app-version.json`。

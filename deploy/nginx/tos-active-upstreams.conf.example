@@ -1,0 +1,7 @@
+upstream tos_backend_active {
+    server 127.0.0.1:18000;
+}
+
+upstream tos_frontend_active {
+    server 127.0.0.1:18080;
+}
