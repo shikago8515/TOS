@@ -246,8 +246,28 @@ graceful_resolve_service_image_id() {
     *) graceful_error "unsupported graceful service: $service"; return 1 ;;
   esac
 
-  local image_id
-  image_id="$(docker_compose images -q "$service")" || return 1
+  local image_reference image_id
+  image_reference="$(docker_compose config --format json 2>/dev/null | python3 -c '
+import json
+import re
+import sys
+
+service_name = sys.argv[1]
+payload = json.load(sys.stdin)
+service = payload.get("services", {}).get(service_name)
+if not isinstance(service, dict):
+    raise SystemExit("missing graceful service")
+image = service.get("image")
+if image is None:
+    project = payload.get("name")
+    if not isinstance(project, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
+        raise SystemExit("missing or invalid Compose project name")
+    image = f"{project}-{service_name}"
+if not isinstance(image, str) or not image or "\n" in image or len(image) > 512:
+    raise SystemExit("invalid graceful service image reference")
+print(image, end="")
+' "$service")" || return 1
+  image_id="$(sudo docker image inspect --format '{{.Id}}' "$image_reference")" || return 1
   graceful_is_image_id "$image_id" || {
     graceful_error "service image id is empty, multiline, or invalid for $service"
     return 1

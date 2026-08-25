@@ -415,6 +415,7 @@ printf 'sleep:%s\\n' "$1" >> "$EVENT_LOG"
   await writeText(join(stubBin, 'docker'), `#!/bin/bash
 printf 'docker %s\\n' "$*" >> "$EVENT_LOG"
 case "$*" in
+  "image inspect --format {{.Id}} tos-tos-backend"|"image inspect --format {{.Id}} tos-tos-frontend") printf '%s\\n' "$EXPECTED_IMAGE_ID" ;;
   "inspect --format {{.Image}} ${candidateContainerId}") printf '%s\\n' "$CANDIDATE_IMAGE_ID" ;;
   "rm -f ${candidateContainerId}") exit 0 ;;
   *) exit 64 ;;
@@ -482,7 +483,7 @@ chmod 0644 "$runtime_active_upstream_file"
 docker_compose() {
   printf 'compose %s\n' "$*" >> "$EVENT_LOG"
   case "$*" in
-    "images -q tos-backend"|"images -q tos-frontend") printf '%s\n' "$EXPECTED_IMAGE_ID" ;;
+    "config --format json") printf '%s\n' '{"name":"tos","services":{"tos-backend":{},"tos-frontend":{}}}' ;;
     run\ -d\ --no-deps\ --name\ *\ -p\ 127.0.0.1:*) printf '%s\n' "$CANDIDATE_CONTAINER_ID" ;;
     *) return 64 ;;
   esac
@@ -602,6 +603,7 @@ function createComposeDocument({
         environment: { TMS_BACKEND_DATA_DIR: containerDataDir },
         volumes,
       },
+      'tos-frontend': { image },
     },
   }
 }
@@ -884,17 +886,6 @@ case "$*" in
   "docker image inspect --format {{.Id}} "*)
     printf '%s\\n' unexpected-image-inspect >> "$EVENT_LOG"
     exit 64
-    ;;
-  "docker compose -f docker-compose.tos.yml images -q tos-backend")
-    if [ "$GRACEFUL_ENABLED" = "1" ]; then
-      printf '%s\\n' "$NEW_BUILD_IMAGE_ID"
-    else
-      printf '%s\\n' legacy-compose-images >> "$EVENT_LOG"
-      printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"
-    fi
-    ;;
-  "docker compose -f docker-compose.tos.yml images -q tos-frontend")
-    printf '%s\\n' "$NEW_BUILD_IMAGE_ID"
     ;;
   *" compose "*" run -d --no-deps --name tos-backend-candidate-fixture-deploy -p 127.0.0.1:18001:8000 tos-backend")
     printf '%s\\n' candidate-backend:start >> "$EVENT_LOG"
@@ -1480,6 +1471,10 @@ test('graceful deploy verifies candidate health and resolves the exact service i
   if (!fixture) return
 
   assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('compose config --format json'), true)
+  assert.equal(events.includes('docker image inspect --format {{.Id}} tos-tos-backend'), true)
+  assert.equal(events.some((event) => event.includes('compose images -q')), false)
 })
 
 test('graceful deploy drain waits for established connections to reach zero', async (testContext) => {
