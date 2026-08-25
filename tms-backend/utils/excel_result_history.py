@@ -184,6 +184,7 @@ def archive_excel_result_history(
     request_id: str,
     original_filename: str,
     content_type: str = DEFAULT_RESULT_CONTENT_TYPE,
+    data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
     history_module_id = normalize_process_history_module_id(module_id)
     remote_url = os.environ.get(REMOTE_ARCHIVE_URL_ENV, "").strip()
@@ -200,6 +201,7 @@ def archive_excel_result_history(
                     original_filename=sanitize_object_segment(original_filename or Path(file_path).name),
                     content_type=content_type,
                 ),
+                data_scope=data_scope,
             )
         except Exception:
             logger.warning(
@@ -302,6 +304,7 @@ def archive_process_output_history(
     request_id: str,
     output_filename: str,
     content_type: str = DEFAULT_RESULT_CONTENT_TYPE,
+    data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
     payload = archive_excel_result_history(
         file_path=Path(upload_dir) / output_filename,
@@ -309,6 +312,7 @@ def archive_process_output_history(
         request_id=request_id,
         original_filename=output_filename,
         content_type=content_type,
+        data_scope=data_scope,
     )
     return process_history_response_fields(request_id, payload)
 
