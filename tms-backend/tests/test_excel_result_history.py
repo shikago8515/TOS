@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from utils.request_identity import DataScope
+
 
 class FakeUpload:
     def __init__(
@@ -168,7 +170,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
 
     def test_archive_helper_binds_local_result_to_current_request_scope(self) -> None:
         history = self._load_history_module()
-        scope = history.DataScope(
+        scope = DataScope(
             tenant_id="61e7980c-6616-47ec-a8fc-83d44d33ae67",
             user_id="9b37e26f-c98a-4f6e-850a-e2a21078306b",
             username="alice",
@@ -187,6 +189,36 @@ class ExcelResultHistoryTests(unittest.TestCase):
                     module_id="jane-bom-compare",
                     request_id="req-scoped-local",
                     original_filename="result.xlsx",
+                )
+
+        self.assertIs(store_history.call_args.kwargs["data_scope"], scope)
+
+    def test_process_output_archive_passes_data_scope_to_local_storage(self) -> None:
+        history = self._load_history_module()
+        scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="jane",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "result.xlsx"
+            output_path.write_bytes(b"result workbook")
+            with patch.dict(os.environ, {}, clear=True), patch.object(
+                history,
+                "store_excel_result_history",
+                return_value={
+                    "resultDownloadPath": "/api/process-history/files/42/download",
+                },
+            ) as store_history:
+                history.archive_process_output_history(
+                    upload_dir=temp_dir,
+                    module_id="jane-bom-compare",
+                    request_id="req-scope",
+                    output_filename="result.xlsx",
+                    data_scope=scope,
                 )
 
         self.assertIs(store_history.call_args.kwargs["data_scope"], scope)
@@ -275,6 +307,8 @@ class ExcelResultHistoryTests(unittest.TestCase):
         self.assertEqual(post_kwargs["data"]["moduleId"], "excel-jane-bom-summary")
         self.assertEqual(post_kwargs["data"]["requestId"], "req-remote-1")
         self.assertEqual(post_kwargs["data"]["originalFilename"], "remote-result.xlsx")
+        self.assertNotIn("tenantId", post_kwargs["data"])
+        self.assertNotIn("userId", post_kwargs["data"])
         self.assertEqual(result["resultFileId"], 84)
         self.assertEqual(result["resultDownloadBackendTarget"], "remote")
 

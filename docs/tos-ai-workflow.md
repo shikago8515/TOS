@@ -70,6 +70,8 @@ npm run check:changed
 npm run check
 ```
 
+根目录 `check:quick` 与 `check` 除前端、FastAPI、身份服务和 Electron 外，还会执行 Run Observer Python/Node SDK、`scripts/local` 和 Source Diagnostics 独立测试。`check:changed` 对 `run-observer/**`、`scripts/local/**`、`integrations/luenthai-source-diagnostics/**` 分别映射到对应专项门禁；Source Diagnostics 只有真实 Hermes/AIAgent 宿主集成用例可在本机未安装 LuenThai Desktop runtime 时明确 skip。
+
 发布、部署、CI/CD、打包或版本链路相关改动先运行：
 
 ```powershell

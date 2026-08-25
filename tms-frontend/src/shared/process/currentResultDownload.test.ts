@@ -18,11 +18,39 @@ describe('downloadCurrentProcessResult', () => {
     vi.mocked(downloadUrlAsFile).mockReset()
   })
 
-  it('prefers archived process history result files over legacy module downloads', async () => {
-    vi.mocked(buildBackendDownloadUrl).mockResolvedValue('https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/files/42/download')
+  it('uses the legacy module download for a current output even when archive metadata exists', async () => {
+    vi.mocked(buildBackendDownloadUrl).mockResolvedValue(
+      'http://127.0.0.1:8000/api/jane/download/local-result.xlsx',
+    )
 
     await downloadCurrentProcessResult({
       outputFile: 'local-result.xlsx',
+      resultDownloadPath: '/api/process-history/files/42/download',
+      resultDownloadBackendTarget: 'remote',
+      resultFile: {
+        id: 42,
+        filename: 'archived-result.xlsx',
+        downloadPath: '/api/process-history/files/42/download',
+      },
+      legacyDownloadPath: (filename) => `/api/jane/download/${encodeURIComponent(filename)}`,
+    })
+
+    expect(buildBackendDownloadUrl).toHaveBeenCalledOnce()
+    expect(buildBackendDownloadUrl).toHaveBeenCalledWith(
+      '/api/jane/download/local-result.xlsx',
+    )
+    expect(downloadUrlAsFile).toHaveBeenCalledWith(
+      'http://127.0.0.1:8000/api/jane/download/local-result.xlsx',
+      'local-result.xlsx',
+    )
+  })
+
+  it('uses the archived result when no current output file is available', async () => {
+    vi.mocked(buildBackendDownloadUrl).mockResolvedValue(
+      'https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/files/42/download',
+    )
+
+    await downloadCurrentProcessResult({
       resultDownloadPath: '/api/process-history/files/42/download',
       resultDownloadBackendTarget: 'remote',
       resultFile: {

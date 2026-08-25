@@ -1,3 +1,18 @@
+## [1.0.0-beta.3.174](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.173...v1.0.0-beta.3.174) (2026-08-24)
+
+### Bug Fixes
+
+* 保留 Eric 核对实例分派 ([988b3c2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/988b3c23598de95c33d5fc9cd521ea76ce38ecf3))
+* 加固跨项目质量门禁 ([d8e3069](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d8e3069f8b2156d80a5fcc8b41d70f496faa4a37))
+* 恢复 Eric 文件处理实例分派 ([830c880](http://172.16.48.208:3001/luenthai-ai/TOS/commit/830c880c165a14ecc364258d0e061596c4443431))
+
+## [1.0.0-beta.3.173](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.172...v1.0.0-beta.3.173) (2026-08-24)
+
+### Bug Fixes
+
+* **automation:** persist released checkpoint and concurrency updates ([6cfaf50](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6cfaf50e7598df94b7f74d84ca77919af6a74cee))
+* **identity:** reuse Beijing Ticket SMTP relay ([c50de3e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c50de3ecbe1a903d1c35b709643b8394b2ae0475))
+
 ## [1.0.0-beta.3.172](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.171...v1.0.0-beta.3.172) (2026-08-24)
 
 ### Bug Fixes

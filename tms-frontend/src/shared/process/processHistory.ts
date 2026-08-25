@@ -463,6 +463,13 @@ export function findLatestDownloadableHistoryRecord(
 export async function downloadCurrentProcessResult(
   options: CurrentProcessResultDownloadOptions,
 ): Promise<void> {
+  const outputFile = String(options.outputFile || '').trim()
+  if (outputFile) {
+    const downloadUrl = await buildBackendDownloadUrl(options.legacyDownloadPath(outputFile))
+    await downloadUrlAsFile(downloadUrl, outputFile)
+    return
+  }
+
   const archivedDownloadPath = options.resultFile?.downloadPath || options.resultDownloadPath
 
   if (archivedDownloadPath) {
@@ -472,18 +479,12 @@ export async function downloadCurrentProcessResult(
     )
     await downloadUrlAsFile(
       downloadUrl,
-      options.resultFile?.filename || options.outputFile || options.fallbackFilename || 'process-result.xlsx',
+      options.resultFile?.filename || options.fallbackFilename || 'process-result.xlsx',
     )
     return
   }
 
-  const outputFile = String(options.outputFile || '').trim()
-  if (!outputFile) {
-    throw new Error('当前结果文件未生成，无法下载。')
-  }
-
-  const downloadUrl = await buildBackendDownloadUrl(options.legacyDownloadPath(outputFile))
-  await downloadUrlAsFile(downloadUrl, outputFile || options.fallbackFilename || 'process-result.xlsx')
+  throw new Error('当前结果文件未生成，无法下载。')
 }
 
 export async function buildProcessHistoryResultDownloadUrl(

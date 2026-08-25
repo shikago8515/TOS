@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 import re
@@ -18,7 +20,6 @@ from plugins.source_diagnostics.transport import ObserverTransport, normalize_ba
 from plugins.source_diagnostics.contracts import WorkspaceConfig
 
 
-router = APIRouter()
 store: DiagnosticsStore | None = None
 service: SourceDiagnosticsService | None = None
 _runtime_lock = threading.Lock()
@@ -35,6 +36,19 @@ def _runtime() -> tuple[DiagnosticsStore, SourceDiagnosticsService]:
         if service is None:
             service = SourceDiagnosticsService(store)
         return store, service
+
+
+@asynccontextmanager
+async def _router_lifespan(_app: object) -> AsyncIterator[None]:
+    _runtime()[1].start()
+    try:
+        yield
+    finally:
+        if service is not None:
+            service.stop()
+
+
+router = APIRouter(lifespan=_router_lifespan)
 
 
 class WorkspaceBody(BaseModel):
@@ -103,17 +117,6 @@ class ConnectionBody(BaseModel):
         ):
             raise ValueError("non-TOS workspaces require explicit logical modules")
         return self
-
-
-@router.on_event("startup")
-def start_service() -> None:
-    _runtime()[1].start()
-
-
-@router.on_event("shutdown")
-def stop_service() -> None:
-    if service is not None:
-        service.stop()
 
 
 @router.get("/status")

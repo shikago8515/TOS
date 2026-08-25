@@ -1,0 +1,536 @@
+from __future__ import annotations
+
+import copy
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Callable, Literal, Optional, Sequence
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from modules.eric_workbook_utils import (
+    EXCEL_DATE_FORMAT,
+    QuantityKey,
+    autofit_columns,
+    index_headers,
+    is_output_date_header,
+    normalize_date_output_value,
+    normalize_po_key,
+    normalize_text_key,
+    row_value,
+)
+from modules.eric_ytic_parser import (
+    CHECK_FINAL_ONLY,
+    CHECK_OK,
+    CHECK_QTY_DIFF,
+    CHECK_YTIC_ONLY,
+    normalize_destination_count_flag,
+    status_for_quantities,
+)
+
+
+ERIC_SP_COUNTRY_HIGHLIGHT_COLOR = "FFEBF1DE"
+ERIC_SP_COUNTRY_HIGHLIGHT_DESTINATIONS = {
+    "GERMANY",
+    "UNITED STATES",
+    "ITALY",
+    "UNITED KINGDOM",
+    "JAPAN",
+    "HONG KONG",
+    "MONACO",
+}
+
+ShipmentModeKey = tuple[str, str]
+ShipmentModeStatus = Literal["resolved", "missing", "conflict"]
+RowFillResolver = Callable[[Sequence[Any]], Optional[PatternFill]]
+
+
+@dataclass(frozen=True)
+class ShipmentModeResolution:
+    status: ShipmentModeStatus
+    value: str = ""
+    diagnostic: str = ""
+
+
+def build_final_shipment_mode_index(
+    final_data: dict[str, Any],
+) -> dict[ShipmentModeKey, ShipmentModeResolution]:
+    modes_by_key: defaultdict[ShipmentModeKey, dict[str, str]] = defaultdict(dict)
+    for record in final_data.get("records", []):
+        po_key = normalize_po_key(record.get("PO Number1") or record.get("PO Number"))
+        style_key = normalize_text_key(record.get("Working Number"))
+        if not po_key or not style_key:
+            continue
+
+        modes_for_key = modes_by_key[(po_key, style_key)]
+        source_value = str(record.get("Shipment Mode") or "").strip()
+        normalized_value = source_value.casefold()
+        if normalized_value and normalized_value not in modes_for_key:
+            modes_for_key[normalized_value] = source_value
+
+    resolutions: dict[ShipmentModeKey, ShipmentModeResolution] = {}
+    for key, modes_for_key in modes_by_key.items():
+        if not modes_for_key:
+            resolutions[key] = ShipmentModeResolution(
+                status="missing",
+                diagnostic="未匹配 Size Breakdown Shipment Mode",
+            )
+            continue
+        if len(modes_for_key) == 1:
+            resolutions[key] = ShipmentModeResolution(
+                status="resolved",
+                value=next(iter(modes_for_key.values())),
+            )
+            continue
+
+        conflict_values = sorted(modes_for_key.values(), key=str.casefold)
+        resolutions[key] = ShipmentModeResolution(
+            status="conflict",
+            diagnostic=f"运输方式冲突：{' / '.join(conflict_values)}",
+        )
+    return resolutions
+
+
+def size_check_remark(status: str) -> Optional[str]:
+    if status == CHECK_YTIC_ONLY:
+        return "Final_Data 未匹配到对应 PO/Article/Size"
+    if status == CHECK_FINAL_ONLY:
+        return "YTIC Size 未匹配到对应 PO/Article/Size"
+    if status == CHECK_QTY_DIFF:
+        return "数量不一致"
+    return None
+
+
+def build_size_check_rows(
+    final_quantity_map: dict[QuantityKey, int],
+    ytic_quantity_map: dict[QuantityKey, int],
+    preferred_order: Optional[Sequence[QuantityKey]] = None,
+) -> list[list[Any]]:
+    rows: list[list[Any]] = []
+    all_keys = set(final_quantity_map) | set(ytic_quantity_map)
+    ordered_keys: list[QuantityKey] = []
+    seen_keys = set()
+    if preferred_order is not None:
+        # reconciliation 主表以 Check Excel 的尺寸行作为范围，Final_Data 独有项留给 PO 诊断表。
+        for key in preferred_order:
+            if key in all_keys and key not in seen_keys:
+                ordered_keys.append(key)
+                seen_keys.add(key)
+    else:
+        ordered_keys.extend(sorted(all_keys))
+
+    for key in ordered_keys:
+        final_qty = final_quantity_map.get(key)
+        ytic_qty = ytic_quantity_map.get(key)
+        status = status_for_quantities(final_qty, ytic_qty)
+        difference = None
+        if final_qty is not None and ytic_qty is not None:
+            difference = final_qty - ytic_qty
+        rows.append([
+            key[0],
+            key[1],
+            key[2],
+            final_qty,
+            ytic_qty,
+            difference,
+            status,
+        ])
+    return rows
+
+
+def build_po_check_rows(
+    final_po_set: set[str],
+    ytic_po_set: set[str],
+    preferred_order: Optional[Sequence[str]] = None,
+) -> list[list[Any]]:
+    rows: list[list[Any]] = []
+    all_po = final_po_set | ytic_po_set
+    ordered_po: list[str] = []
+    seen_po = set()
+    for po_key in preferred_order or []:
+        if po_key in all_po and po_key not in seen_po:
+            ordered_po.append(po_key)
+            seen_po.add(po_key)
+    ordered_po.extend(sorted(all_po - seen_po))
+
+    for po_key in ordered_po:
+        in_final = po_key in final_po_set
+        in_ytic = po_key in ytic_po_set
+        if in_final and in_ytic:
+            status = CHECK_OK
+        elif in_final:
+            status = CHECK_FINAL_ONLY
+        else:
+            status = CHECK_YTIC_ONLY
+        rows.append([po_key, in_final, in_ytic, status])
+    return rows
+
+
+def normalize_compare_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else str(value).strip()
+    text = str(value).strip()
+    if re.fullmatch(r"\d+\.0", text):
+        return text[:-2]
+    return text
+
+
+def ordered_unique_text(values: Sequence[Any]) -> list[str]:
+    ordered: list[str] = []
+    seen = set()
+    for value in values:
+        text = normalize_compare_text(value)
+        if text and text not in seen:
+            ordered.append(text)
+            seen.add(text)
+    return ordered
+
+
+def build_po_text_compare_rows(
+    final_data: dict[str, Any],
+    ytic_data: dict[str, Any],
+) -> list[list[Any]]:
+    final_po_values = [
+        record.get("PO Number")
+        for record in final_data.get("records", [])
+    ]
+    destination_headers = ytic_data.get("destination_headers", [])
+    destination_header_index = index_headers(destination_headers)
+    destination_po_index = destination_header_index.get("CUSTOMER PO NUMBER")
+    ytic_po_values = []
+    if destination_po_index is not None:
+        ytic_po_values = [
+            row_value(row, destination_po_index)
+            for row in ytic_data.get("destination_rows", [])
+        ]
+
+    final_po_order = ordered_unique_text(final_po_values)
+    ytic_po_order = ordered_unique_text(ytic_po_values)
+    final_po_set = set(final_po_order)
+    ytic_po_set = set(ytic_po_order)
+
+    ordered_po: list[str] = []
+    seen_po = set()
+    # 按 YTIC 目的地表顺序优先输出，方便和来源表人工核对。
+    for po_text in [*ytic_po_order, *final_po_order]:
+        if po_text and po_text not in seen_po:
+            ordered_po.append(po_text)
+            seen_po.add(po_text)
+
+    rows: list[list[Any]] = []
+    for po_text in ordered_po:
+        in_final = po_text in final_po_set
+        in_ytic = po_text in ytic_po_set
+        if in_final and in_ytic:
+            status = CHECK_OK
+        elif in_final:
+            status = CHECK_FINAL_ONLY
+        else:
+            status = CHECK_YTIC_ONLY
+        rows.append([po_text, in_final, in_ytic, status])
+    return rows
+
+
+def po_text_compare_status_label(status: str) -> str:
+    if status == CHECK_FINAL_ONLY:
+        return "Size Breakdown Excel only"
+    if status == CHECK_YTIC_ONLY:
+        return "Check Excel only"
+    return status
+
+
+def write_table_sheet(
+    wb: Workbook,
+    title: str,
+    headers: Sequence[str],
+    rows: Sequence[Sequence[Any]],
+    row_fill_resolver: Optional[RowFillResolver] = None,
+    freeze_panes: str = "A2",
+) -> None:
+    ws = wb.create_sheet(title[:31])
+    ws.append(list(headers))
+    date_column_indexes = {
+        index
+        for index, header in enumerate(headers, start=1)
+        if is_output_date_header(header)
+    }
+    for row in rows:
+        normalized_row = [
+            normalize_date_output_value(value) if index in date_column_indexes else value
+            for index, value in enumerate(row, start=1)
+        ]
+        ws.append(normalized_row)
+        current_row = ws.max_row
+        for column in date_column_indexes:
+            cell = ws.cell(row=current_row, column=column)
+            if isinstance(cell.value, (datetime, date)):
+                cell.number_format = EXCEL_DATE_FORMAT
+        if row_fill_resolver:
+            row_fill = row_fill_resolver(normalized_row)
+            if row_fill:
+                for column in range(1, len(headers) + 1):
+                    ws.cell(row=current_row, column=column).fill = copy.copy(row_fill)
+
+    if headers:
+        max_col_letter = get_column_letter(len(headers))
+        ws.auto_filter.ref = f"A1:{max_col_letter}{max(ws.max_row, 1)}"
+        ws.freeze_panes = freeze_panes
+        header_fill = PatternFill("solid", fgColor="1F4E78")
+        header_font = Font(bold=True, color="FFFFFF")
+        for cell in ws[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+
+    autofit_columns(ws, min_width=8, max_width=42)
+
+
+def build_ytic_sp_row_fill_resolver(headers: Sequence[str]) -> RowFillResolver:
+    header_index = index_headers(headers)
+    destination_index = header_index.get("*DESTINATION")
+    if destination_index is None:
+        destination_index = header_index.get("DESTINATION")
+    highlight_fill = PatternFill("solid", fgColor=ERIC_SP_COUNTRY_HIGHLIGHT_COLOR)
+
+    def resolve(row: Sequence[Any]) -> Optional[PatternFill]:
+        if destination_index is None:
+            return None
+        destination = row_value(row, destination_index)
+        destination_key = normalize_text_key(destination)
+        if destination_key in ERIC_SP_COUNTRY_HIGHLIGHT_DESTINATIONS:
+            return highlight_fill
+        return None
+
+    return resolve
+
+
+def build_final_data_rows_for_reconciliation(
+    final_data: dict[str, Any],
+) -> list[list[Any]]:
+    final_headers = final_data["headers"]
+    return [
+        [record.get(header) for header in final_headers]
+        for record in final_data["records"]
+    ]
+
+
+def build_final_podd_by_po(final_data: dict[str, Any]) -> dict[str, Any]:
+    podd_by_po: dict[str, Any] = {}
+    for record in final_data.get("records", []):
+        po_key = normalize_po_key(record.get("PO Number1") or record.get("PO Number"))
+        if not po_key or po_key in podd_by_po:
+            continue
+        podd = normalize_date_output_value(record.get("PODD"))
+        if podd in (None, ""):
+            continue
+        podd_by_po[po_key] = podd
+    return podd_by_po
+
+
+def build_destination_rows_for_reconciliation(
+    final_data: dict[str, Any],
+    ytic_data: dict[str, Any],
+) -> list[list[Any]]:
+    destination_headers = ytic_data["destination_headers"]
+    header_index = index_headers(destination_headers)
+    po_index = header_index.get("CUSTOMER PO NUMBER")
+    style_index = header_index.get("*STYLE NUMBER")
+    customer_date_index = header_index.get("*CUSTOMER DELIVERY DATE")
+    podd_index = header_index.get("PODD")
+    if podd_index is None:
+        podd_index = header_index.get("DELIVERY DATE")
+    date_margin_index = header_index.get("DATE MARGIN")
+    destination_count_index = header_index.get("DESTINATION COUNT")
+    source_ship_mode_index = header_index.get("*SHIP MODE")
+    ship_mode_index = header_index.get("SHIP MODE")
+    ship_mode_note_index = header_index.get("SHIP MODE NOTE")
+    podd_by_po = build_final_podd_by_po(final_data)
+    shipment_mode_index = build_final_shipment_mode_index(final_data)
+    missing_shipment_mode = ShipmentModeResolution(
+        status="missing",
+        diagnostic="未匹配 Size Breakdown Shipment Mode",
+    )
+
+    destination_rows: list[list[Any]] = []
+    for row_index, row in enumerate(ytic_data["destination_rows"], start=2):
+        export_row = list(row)
+        if podd_index is not None:
+            while len(export_row) <= podd_index:
+                export_row.append(None)
+            po_key = (
+                normalize_po_key(row_value(export_row, po_index))
+                if po_index is not None
+                else ""
+            )
+            export_row[podd_index] = podd_by_po.get(po_key)
+        if (
+            customer_date_index is not None
+            and podd_index is not None
+            and date_margin_index is not None
+        ):
+            while len(export_row) <= date_margin_index:
+                export_row.append(None)
+            customer_date_cell = f"{get_column_letter(customer_date_index + 1)}{row_index}"
+            podd_cell = f"{get_column_letter(podd_index + 1)}{row_index}"
+            export_row[date_margin_index] = (
+                f'=IF(OR({customer_date_cell}="",{podd_cell}=""),"",'
+                f"{customer_date_cell}-{podd_cell})"
+            )
+        if destination_count_index is not None:
+            while len(export_row) <= destination_count_index:
+                export_row.append(None)
+            if export_row[destination_count_index] not in (None, ""):
+                export_row[destination_count_index] = normalize_destination_count_flag(
+                    export_row[destination_count_index]
+                )
+        shipment_mode_resolution = missing_shipment_mode
+        if po_index is not None and style_index is not None:
+            shipment_mode_key = (
+                normalize_po_key(row_value(export_row, po_index)),
+                normalize_text_key(row_value(export_row, style_index)),
+            )
+            shipment_mode_resolution = shipment_mode_index.get(
+                shipment_mode_key,
+                missing_shipment_mode,
+            )
+        if ship_mode_index is not None:
+            while len(export_row) <= ship_mode_index:
+                export_row.append(None)
+            export_row[ship_mode_index] = (
+                shipment_mode_resolution.value
+                if shipment_mode_resolution.status == "resolved"
+                else None
+            )
+        if ship_mode_note_index is not None:
+            while len(export_row) <= ship_mode_note_index:
+                export_row.append(None)
+            is_by_sea_ocean = (
+                source_ship_mode_index is not None
+                and ship_mode_index is not None
+                and normalize_text_key(row_value(export_row, source_ship_mode_index)) == "BY SEA"
+                and normalize_text_key(row_value(export_row, ship_mode_index)) == "OCEAN"
+            )
+            export_row[ship_mode_note_index] = (
+                True
+                if shipment_mode_resolution.status == "resolved" and is_by_sea_ocean
+                else (
+                    None
+                    if shipment_mode_resolution.status == "resolved"
+                    else shipment_mode_resolution.diagnostic
+                )
+            )
+        destination_rows.append(export_row)
+    return destination_rows
+
+
+def write_reconciliation_workbook(
+    output_file: str,
+    final_data: dict[str, Any],
+    ytic_data: dict[str, Any],
+    size_check_rows: list[list[Any]],
+    po_check_rows: list[list[Any]],
+    summary_rows: list[list[Any]],
+) -> str:
+    wb = Workbook()
+    ws_summary = wb.active
+    ws_summary.title = "Summary"
+    ws_summary.append(["项目", "值"])
+    for row in summary_rows:
+        ws_summary.append(row)
+
+    for cell in ws_summary[1]:
+        cell.fill = PatternFill("solid", fgColor="1F4E78")
+        cell.font = Font(bold=True, color="FFFFFF")
+    ws_summary.freeze_panes = "A2"
+    autofit_columns(ws_summary, min_width=12, max_width=46)
+
+    size_check_export_rows = [
+        [
+            row[0], row[1], row[2], row[4], row[3],
+            f"=E{row_index}-D{row_index}", size_check_remark(row[6]),
+        ]
+        for row_index, row in enumerate(size_check_rows, start=2)
+    ]
+    if size_check_export_rows:
+        last_detail_row = len(size_check_export_rows) + 1
+        total_row = last_detail_row + 1
+        size_check_export_rows.append([
+            None, None, None, f"=SUM(D2:D{last_detail_row})",
+            f"=SUM(E2:E{last_detail_row})", f"=E{total_row}-D{total_row}", None,
+        ])
+    write_table_sheet(
+        wb,
+        "Size_Check",
+        ["PO Number", "Article Number", "Size", "PO Quantity", "Final Quantity", "margin", "Remarks"],
+        size_check_export_rows,
+    )
+    write_table_sheet(
+        wb,
+        "PO_Check",
+        ["PO Number", "In Final_Data", "In YTIC", "Status"],
+        po_check_rows,
+    )
+
+    final_headers = final_data["headers"]
+    final_rows = build_final_data_rows_for_reconciliation(final_data)
+    write_table_sheet(wb, "Final_Data", final_headers, final_rows)
+
+    ytic_size_rows = [
+        [
+            row["po"], row["article"], row["size"], row["quantity"],
+            row["actual_quantity"], row["margin"], row["status"],
+        ]
+        for row in ytic_data["size_rows"]
+    ]
+    write_table_sheet(
+        wb,
+        "YTIC_Size_Extract",
+        ["PO NO", "COLOR", "SIZE", "QTY", "Actual QTY", "QTY Margin", "Status"],
+        ytic_size_rows,
+    )
+    ytic_destination_rows = build_destination_rows_for_reconciliation(final_data, ytic_data)
+    write_table_sheet(
+        wb,
+        "Destination_Extract",
+        ytic_data["destination_headers"],
+        ytic_destination_rows,
+        freeze_panes="C2",
+    )
+    ytic_sp_rows = []
+    for row_index, row in enumerate(ytic_data["sp_rows"], start=2):
+        export_row = list(row)
+        if len(export_row) > 9 and export_row[9] not in (None, ""):
+            # J 列日期差值由当前行和下一行的 *CUSTOMER DELIVERY DATE 公式计算。
+            export_row[9] = f"=I{row_index}-I{row_index + 1}"
+        ytic_sp_rows.append(export_row)
+    write_table_sheet(
+        wb,
+        "SP_Extract",
+        ytic_data["sp_headers"],
+        ytic_sp_rows,
+        row_fill_resolver=build_ytic_sp_row_fill_resolver(ytic_data["sp_headers"]),
+        freeze_panes="C2",
+    )
+    for sheet_name in ("Summary", "PO_Check", "YTIC_Size_Extract"):
+        if sheet_name in wb.sheetnames:
+            del wb[sheet_name]
+    write_table_sheet(
+        wb,
+        "PO_Text_Compare",
+        ["PO Number", "In Size Breakdown Excel", "In Check Excel", "Status"],
+        [
+            [row[0], row[1], row[2], po_text_compare_status_label(row[3])]
+            for row in build_po_text_compare_rows(final_data, ytic_data)
+        ],
+    )
+
+    wb.save(output_file)
+    return output_file

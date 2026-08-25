@@ -1,13 +1,22 @@
 {
-  "version": "1.0.0-beta.3.172",
+  "version": "1.0.0-beta.3.174",
   "date": "2026-08-25",
-  "noticeId": "2026-08-25-v1.0.0-beta.3.172-cloud-drive-notification-checkpoint",
+  "noticeId": "2026-08-25-v1.0.0-beta.3.174-cloud-drive-notification-checkpoint",
   "showPopup": false,
   "added": [],
-  "improved": [],
+  "improved": [
+    "收口 Eric 模块门面",
+    "提取 Eric 核对逻辑",
+    "提取 Eric YTIC 解析",
+    "提取 Eric 源文件处理",
+    "提取 Eric 工作簿工具"
+  ],
   "fixed": [
     "修复共享云盘上传成功后未产生站内通知和邮件的问题；首次文件登记、通知 Inbox 与邮件 Outbox 现在同事务提交，重复登记不会重复发送。",
-    "修复北京身份网关上线后，验货报告、Packing List、Dispatch 和 Ticket Statistics 的本机执行器断点写入被 401 拦截的问题。"
+    "修复北京身份网关上线后，验货报告、Packing List、Dispatch 和 Ticket Statistics 的本机执行器断点写入被 401 拦截的问题。",
+    "恢复 Eric 文件处理实例分派",
+    "保留 Eric 核对实例分派",
+    "加固跨项目质量门禁"
   ],
   "modules": [],
   "sections": []

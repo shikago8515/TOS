@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import base64
+import json
 import sys
 import time
 import unittest
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -109,9 +110,18 @@ class SourceAgentCredentialUnitTests(unittest.TestCase):
         self.assertEqual("tenant-a", verified.scopeId)
         self.assertEqual(["shipping", "identity"], verified.workspaces[0].modules)
 
-        replacement = "A" if token[-1] != "A" else "B"
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        signature_segment = token.rsplit(".", maxsplit=1)[1]
+        final_index = alphabet.index(signature_segment[-1])
+        self.assertEqual(0, final_index % 4)
+        replacement = alphabet[final_index + 1]
+        tampered = token[:-1] + replacement
+        self.assertEqual(
+            base64.urlsafe_b64decode(signature_segment + "=="),
+            base64.urlsafe_b64decode(tampered.rsplit(".", maxsplit=1)[1] + "=="),
+        )
         with self.assertRaises(SourceAgentCredentialError):
-            verify_source_agent_credential(SIGNING_KEY, token[:-1] + replacement, now=now)
+            verify_source_agent_credential(SIGNING_KEY, tampered, now=now)
 
     def test_expired_future_and_overlong_credentials_are_rejected(self) -> None:
         now = int(time.time())

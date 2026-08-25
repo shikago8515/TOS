@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import re
 import threading
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -499,11 +501,80 @@ def test_plugin_api_import_is_side_effect_free(monkeypatch, tmp_path: Path) -> N
         service.stop()
 
 
+def test_plugin_router_lifespan_starts_and_stops_runtime_service() -> None:
+    from plugins.source_diagnostics.dashboard import plugin_api
+
+    class LifecycleService:
+        def __init__(self) -> None:
+            self.store = object()
+            self.start_calls = 0
+            self.stop_calls = 0
+
+        def start(self) -> None:
+            self.start_calls += 1
+
+        def stop(self) -> None:
+            self.stop_calls += 1
+
+    lifecycle_service = LifecycleService()
+    plugin_api.store = lifecycle_service.store
+    plugin_api.service = lifecycle_service
+    app = FastAPI()
+    app.include_router(plugin_api.router, prefix="/plugins/source-diagnostics")
+
+    try:
+        with TestClient(app):
+            assert lifecycle_service.start_calls == 1
+            assert lifecycle_service.stop_calls == 0
+        assert lifecycle_service.stop_calls == 1
+    finally:
+        plugin_api.store = None
+        plugin_api.service = None
+
+
+def _import_hermes_plugins() -> Any:
+    for module_name in ("hermes_cli", "hermes_cli.plugins"):
+        if importlib.util.find_spec(module_name) is None:
+            pytest.skip("LuenThai Desktop Hermes runtime is not installed.")
+    return importlib.import_module("hermes_cli.plugins")
+
+
+@pytest.mark.parametrize("missing_module", ["hermes_cli", "hermes_cli.plugins"])
+def test_import_hermes_plugins_skips_only_when_required_module_is_absent(
+    monkeypatch, missing_module: str
+) -> None:
+    def find_spec(module_name: str) -> object | None:
+        return None if module_name == missing_module else object()
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+
+    with pytest.raises(pytest.skip.Exception, match="Hermes runtime is not installed"):
+        _import_hermes_plugins()
+
+
+def test_import_hermes_plugins_propagates_internal_import_failure(monkeypatch) -> None:
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _module_name: object())
+    internal_error = ModuleNotFoundError(
+        "No module named 'hermes_internal_dependency'",
+        name="hermes_internal_dependency",
+    )
+
+    def fail_import(_module_name: str) -> object:
+        raise internal_error
+
+    monkeypatch.setattr(importlib, "import_module", fail_import)
+
+    with pytest.raises(ModuleNotFoundError) as raised:
+        _import_hermes_plugins()
+    assert raised.value is internal_error
+
+
 def test_actual_aiagent_resolves_only_the_restricted_tool_search_bridge(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes-home"))
-    from hermes_cli.plugins import discover_plugins
+    hermes_plugins = _import_hermes_plugins()
+    discover_plugins = hermes_plugins.discover_plugins
     from model_tools import handle_function_call
     from run_agent import AIAgent
     from plugins.source_diagnostics.contracts import WorkspaceConfig

@@ -174,6 +174,31 @@ test('Electron script test changes use the Electron check without full project g
   ])
 })
 
+test('Run Observer changes use the focused observability gate', () => {
+  assert.deepEqual(commandIds([
+    'run-observer/app/service.py',
+    'run-observer/sdk/node/src/client.mjs',
+  ]), [
+    'root:check:observability',
+  ])
+})
+
+test('local service changes use the focused local scripts gate', () => {
+  assert.deepEqual(commandIds([
+    'scripts/local/start-local-services.ps1',
+  ]), [
+    'root:check:local-scripts',
+  ])
+})
+
+test('Source Diagnostics changes use the focused plugin gate', () => {
+  assert.deepEqual(commandIds([
+    'integrations/luenthai-source-diagnostics/plugins/source_diagnostics/store.py',
+  ]), [
+    'root:check:source-diagnostics',
+  ])
+})
+
 test('commands and input files are deduplicated', () => {
   assert.deepEqual(commandIds([
     'tms-frontend/src/app/router.ts',
