@@ -1714,6 +1714,7 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /deploy\/apply-server-update\.sh/)
   assert.match(deployScript, /deploy\/configure-beijing-integrated-http-edge\.sh/)
   assert.match(deployScript, /TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES/)
+  assert.match(deployScript, /TOS_IDENTITY_COMPOSE_FILE=docker-compose\.identity-staging\.yml/)
   assert.match(deployScript, /TOS_USE_PREBUILT_IDENTITY_JAR="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /TOS_ENABLE_FASTAPI_IDENTITY="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /TOS_ENABLE_IDENTITY_MINIO_SHARED="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
