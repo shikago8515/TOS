@@ -44,6 +44,21 @@ wait_for_command() {
   done
 }
 
+run_server_package_tests() {
+  local -a unset_args=()
+  local variable_name
+
+  # 发布参数属于被测脚本的外部输入；测试夹具必须在干净环境中自行声明输入，
+  # 否则实际部署使用的 overlay、端口或灰度开关会污染测试结果。
+  while IFS='=' read -r variable_name _; do
+    if [[ "$variable_name" == TOS_* ]]; then
+      unset_args+=(-u "$variable_name")
+    fi
+  done < <(env)
+
+  env "${unset_args[@]}" npm run test:server-package
+}
+
 require_command git
 require_command npm
 require_command tar
@@ -109,7 +124,7 @@ else
 fi
 
 log "Running deployment package checks"
-npm run test:server-package
+run_server_package_tests
 npm run server:package:dry-run
 
 if [ "${TOS_RUN_DEPLOY_TESTS:-0}" = "1" ]; then

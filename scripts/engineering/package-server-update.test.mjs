@@ -2346,7 +2346,10 @@ test('Gitea main deployment script packages and applies the standard server upda
 
   assert.match(deployScript, /npm run ci:install/)
   assert.doesNotMatch(deployScript, /npm run check:quick/)
-  assert.match(deployScript, /npm run test:server-package/)
+  assert.match(deployScript, /run_server_package_tests\(\) \{/)
+  assert.match(deployScript, /\[\[ "\$variable_name" == TOS_\* \]\]/)
+  assert.match(deployScript, /unset_args\+=\(-u "\$variable_name"\)/)
+  assert.match(deployScript, /env "\$\{unset_args\[@\]\}" npm run test:server-package/)
   assert.match(deployScript, /if \[ "\$\{TOS_RUN_DEPLOY_TESTS:-0\}" = "1" \]; then/)
   assert.match(deployScript, /Running extended deploy tests because TOS_RUN_DEPLOY_TESTS=1/)
   assert.match(deployScript, /Skipping extended deploy tests because TOS_RUN_DEPLOY_TESTS!=1/)
