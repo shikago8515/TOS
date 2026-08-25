@@ -122,7 +122,7 @@ class IplexDualTableCompareModule:
             file_label=main_label,
         )
         lookup_sheet = self._select_sheet(
-            self._read_workbook(lookup_path),
+            self._read_workbook(lookup_path, data_only=True),
             config.lookup_sheet_name,
             file_label=lookup_label,
         )
@@ -194,17 +194,27 @@ class IplexDualTableCompareModule:
             **summary,
         }
 
-    def _read_workbook(self, workbook_path: str | os.PathLike[str]) -> list[SheetData]:
+    def _read_workbook(
+        self,
+        workbook_path: str | os.PathLike[str],
+        *,
+        data_only: bool = False,
+    ) -> list[SheetData]:
         path = Path(workbook_path)
         suffix = path.suffix.lower()
         if suffix == ".xls":
             return self._read_xls_workbook(path)
         if suffix in {".xlsx", ".xlsm"}:
-            return self._read_openpyxl_workbook(path)
+            return self._read_openpyxl_workbook(path, data_only=data_only)
         raise ValueError("仅支持 .xls / .xlsx / .xlsm 文件")
 
-    def _read_openpyxl_workbook(self, path: Path) -> list[SheetData]:
-        workbook = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    def _read_openpyxl_workbook(
+        self,
+        path: Path,
+        *,
+        data_only: bool = False,
+    ) -> list[SheetData]:
+        workbook = openpyxl.load_workbook(path, data_only=data_only, read_only=True)
         try:
             sheets: list[SheetData] = []
             for worksheet in workbook.worksheets:

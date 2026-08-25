@@ -2,6 +2,8 @@ import os
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ElementTree
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,6 +54,54 @@ class IplexDualTableCompareModuleTests(unittest.TestCase):
         self.assertIn("main.xlsx", message)
         self.assertIn("Main", message)
         self.assertIn("可用 sheet", message)
+
+    def test_process_reads_cached_lookup_formula_values_without_changing_inspection(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_path = Path(temp_dir) / "main.xlsx"
+            lookup_path = Path(temp_dir) / "lookup.xlsx"
+            self._write_formula_value_main_xlsx(main_path)
+            self._write_cached_formula_lookup_xlsx(lookup_path)
+
+            module = IplexDualTableCompareModule()
+            lookup_inspection = module.inspect_workbook(lookup_path, header_row=1)
+            result = module.process_files(
+                main_path=main_path,
+                lookup_path=lookup_path,
+                config=IplexDualTableCompareConfig(
+                    main_sheet_name="Main",
+                    lookup_sheet_name="Result Set",
+                    main_header_row=1,
+                    lookup_header_row=1,
+                    main_key_column=1,
+                    lookup_key_column=1,
+                    four_digit_main_column=2,
+                    four_digit_lookup_column=2,
+                    two_digit_main_column=3,
+                    two_digit_lookup_column=3,
+                ),
+                output_dir=temp_dir,
+            )
+            output_workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
+            exception_sheet = output_workbook["核对异常列表"]
+            helper_sheet = output_workbook["_iplex_lookup"]
+
+            self.assertEqual(
+                lookup_inspection["selected_sheet"]["headers"][1]["sample_value"],
+                "=C2/303",
+            )
+            self.assertEqual(result["four_digit_mismatch_count"], 1)
+            self.assertEqual(
+                result["preview_rows"][0]["four_digit"],
+                {
+                    "main_value": "0.0488",
+                    "lookup_value": "0.0104",
+                    "difference": "0.0384",
+                },
+            )
+            self.assertAlmostEqual(helper_sheet.cell(row=2, column=2).value, 3.15 / 303)
+            self.assertEqual(exception_sheet.cell(row=2, column=5).value, 0.0104)
+            self.assertEqual(exception_sheet.cell(row=2, column=6).value, 0.0384)
+            output_workbook.close()
 
     def test_process_writes_formula_columns_helper_sheet_filter_and_freeze_panes(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -304,6 +354,54 @@ class IplexDualTableCompareModuleTests(unittest.TestCase):
         self.assertEqual(sheet.cell(row=1, column=6).value, "CREATE DATE")
         self.assertEqual(sheet.cell(row=2, column=6).value.date().isoformat(), "2026-06-23")
         self.assertEqual(sheet.cell(row=2, column=6).number_format, "yyyy-mm-dd")
+
+    def _write_formula_value_main_xlsx(self, path: Path) -> None:
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Main"
+        sheet.append(["BUYER ORDER NO.", "SHAS PRICE PER UNIT", "TOTAL ADJUSTMENT"])
+        sheet.append(["0902886249", 0.0488, 14.78])
+        workbook.save(path)
+        workbook.close()
+
+    def _write_cached_formula_lookup_xlsx(self, path: Path) -> None:
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Result Set"
+        sheet.append(["PO Number", "Shas Vas Price Per Unit", "Total Adjustments"])
+        sheet.append(["0902886249", "=C2/303", 3.15])
+        workbook.save(path)
+        workbook.close()
+
+        cached_path = path.with_name(f"{path.stem}.cached.xlsx")
+        replaced = False
+        spreadsheet_namespace = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+        with zipfile.ZipFile(path, "r") as source_archive, zipfile.ZipFile(
+            cached_path,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+        ) as cached_archive:
+            for entry in source_archive.infolist():
+                payload = source_archive.read(entry.filename)
+                if entry.filename == "xl/worksheets/sheet1.xml":
+                    worksheet = ElementTree.fromstring(payload)
+                    formula_cell = worksheet.find(
+                        f".//{spreadsheet_namespace}c[@r='B2']",
+                    )
+                    self.assertIsNotNone(formula_cell)
+                    formula = formula_cell.find(f"{spreadsheet_namespace}f")
+                    cached_value = formula_cell.find(f"{spreadsheet_namespace}v")
+                    self.assertIsNotNone(formula)
+                    self.assertIsNotNone(cached_value)
+                    self.assertEqual(formula.text, "C2/303")
+                    cached_value.text = "0.010396039603960397"
+                    payload = ElementTree.tostring(worksheet, encoding="utf-8")
+                    replaced = True
+                cached_archive.writestr(entry, payload)
+
+        self.assertTrue(replaced)
+        os.replace(cached_path, path)
 
     def _write_main_xlsx(self, path: Path) -> None:
         workbook = openpyxl.Workbook()
