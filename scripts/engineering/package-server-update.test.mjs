@@ -180,6 +180,27 @@ function toLinuxBehaviorPath(runtime, filePath) {
   return converted.stdout.trim()
 }
 
+function toLinuxBehaviorPaths(runtime, filePaths) {
+  if (process.platform !== 'win32') {
+    return filePaths
+  }
+
+  const converted = spawnSync(
+    runtime.command,
+    [
+      ...runtime.prefixArguments,
+      'sh',
+      '-c',
+      'for path do wslpath -a "$path"; done',
+      'fixture',
+      ...filePaths,
+    ],
+    { encoding: 'utf8' },
+  )
+  assert.equal(converted.status, 0, converted.stderr)
+  return converted.stdout.trim().split(/\r?\n/)
+}
+
 function buildLinuxBehaviorBashArguments(runtime, behaviorScript, scriptArguments = []) {
   return [
     ...runtime.prefixArguments,
@@ -189,6 +210,122 @@ function buildLinuxBehaviorBashArguments(runtime, behaviorScript, scriptArgument
     'fixture',
     ...scriptArguments,
   ]
+}
+
+async function runGracefulNginxConfiguratorFixture(testContext, {
+  apply = false,
+  nginxExitCode = 0,
+  siteContent = `server {
+    location /tos/desktop-api/ {
+        proxy_pass http://127.0.0.1:18000;
+    }
+    location /tos/ {
+        proxy_pass http://127.0.0.1:18080;
+    }
+    location /identity/ {
+        proxy_pass http://127.0.0.1:18089;
+    }
+    location /cloudreve/ {
+        proxy_pass http://127.0.0.1:15212;
+    }
+}
+`,
+  siteSymlink = false,
+} = {}) {
+  const linuxRuntime = resolveLinuxBehaviorRuntime()
+  if (!linuxRuntime) {
+    testContext.skip('No Linux runtime is available for graceful Nginx behavior.')
+    return null
+  }
+
+  const fixtureRoot = await mkdtemp(join(tmpdir(), 'tos-graceful-nginx-'))
+  testContext.after(() => rm(fixtureRoot, { recursive: true, force: true }))
+  const configRoot = join(fixtureRoot, 'nginx')
+  const stubBin = join(fixtureRoot, 'bin')
+  const realSiteFile = join(configRoot, siteSymlink ? 'tos-site-real.conf' : 'tos-site.conf')
+  const siteFile = join(configRoot, 'tos-site.conf')
+  const upstreamFile = join(configRoot, 'tos-active-upstreams.conf')
+  const backupRoot = join(fixtureRoot, 'backups')
+  const eventLog = join(fixtureRoot, 'events.log')
+  const scriptPath = fileURLToPath(new URL('../server/configure-graceful-upstreams.sh', import.meta.url))
+
+  await writeText(realSiteFile, siteContent)
+  await writeText(join(stubBin, 'sudo'), `#!/bin/bash
+printf 'sudo %s\\n' "$*" >> "$EVENT_LOG"
+exec "$@"
+`)
+  await writeText(join(stubBin, 'nginx'), `#!/bin/bash
+printf 'nginx-test\\n' >> "$EVENT_LOG"
+exit "$NGINX_EXIT_CODE"
+`)
+  await writeText(join(stubBin, 'systemctl'), `#!/bin/bash
+printf 'systemctl %s\\n' "$*" >> "$EVENT_LOG"
+exit 0
+`)
+  await Promise.all([
+    chmod(join(stubBin, 'sudo'), 0o755),
+    chmod(join(stubBin, 'nginx'), 0o755),
+    chmod(join(stubBin, 'systemctl'), 0o755),
+  ])
+
+  const linuxPaths = toLinuxBehaviorPaths(linuxRuntime, [
+    scriptPath,
+    fixtureRoot,
+    stubBin,
+    siteFile,
+    realSiteFile,
+    upstreamFile,
+    backupRoot,
+    eventLog,
+  ])
+  const behaviorScript = String.raw`
+set -u
+script_path="$1"
+fixture_root="$2"
+stub_bin="$3"
+site_file="$4"
+real_site_file="$5"
+upstream_file="$6"
+backup_root="$7"
+event_log="$8"
+site_symlink="$9"
+shift 9
+apply_mode="$1"
+nginx_exit_code="$2"
+if [ "$site_symlink" = "1" ]; then
+  ln -s -- "$real_site_file" "$site_file"
+fi
+set +e
+PATH="$stub_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+EVENT_LOG="$event_log" \
+NGINX_EXIT_CODE="$nginx_exit_code" \
+TOS_GRACEFUL_NGINX_BACKUP_ROOT="$backup_root" \
+bash "$script_path" $apply_mode --site-file "$site_file" --upstream-file "$upstream_file"
+status=$?
+set -e
+exit "$status"
+`
+  const result = spawnSync(
+    linuxRuntime.command,
+    buildLinuxBehaviorBashArguments(linuxRuntime, behaviorScript, [
+      ...linuxPaths,
+      siteSymlink ? '1' : '0',
+      apply ? '--apply' : '',
+      String(nginxExitCode),
+    ]),
+    { encoding: 'utf8' },
+  )
+
+  return {
+    backupRoot,
+    eventLog,
+    fixtureRoot,
+    originalSite: siteContent,
+    realSiteFile,
+    result,
+    siteFile,
+    upstreamFile,
+  }
 }
 
 test('native Linux behavior runtime executes Bash without treating the executable as a script file', {
@@ -843,6 +980,81 @@ const gitInfo = {
   shortSha: '4e1c3e5',
   dirty: false,
 }
+
+test('graceful upstream configurator is dry-run by default and rewrites only approved TOS origins', async (testContext) => {
+  const fixture = await runGracefulNginxConfiguratorFixture(testContext)
+  if (!fixture) return
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  assert.match(fixture.result.stdout, /dry-run/i)
+  assert.equal(await readFile(fixture.siteFile, 'utf8'), fixture.originalSite)
+  assert.equal(existsSync(fixture.upstreamFile), false)
+})
+
+test('graceful upstream configurator applies named upstreams without changing identity or Cloudreve', async (testContext) => {
+  const fixture = await runGracefulNginxConfiguratorFixture(testContext, { apply: true })
+  if (!fixture) return
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const rewrittenSite = await readFile(fixture.siteFile, 'utf8')
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos_backend_active;/)
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos_frontend_active;/)
+  assert.match(rewrittenSite, /proxy_pass http:\/\/127\.0\.0\.1:18089;/)
+  assert.match(rewrittenSite, /proxy_pass http:\/\/127\.0\.0\.1:15212;/)
+  assert.doesNotMatch(rewrittenSite, /http:\/\/127\.0\.0\.1:1800[08]/)
+  const upstreamConfig = await readFile(fixture.upstreamFile, 'utf8')
+  assert.match(upstreamConfig, /upstream tos_backend_active[\s\S]*127\.0\.0\.1:18000/)
+  assert.match(upstreamConfig, /upstream tos_frontend_active[\s\S]*127\.0\.0\.1:18080/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('nginx-test'), true)
+  assert.equal(events.includes('systemctl reload nginx'), true)
+})
+
+test('graceful upstream configurator rejects missing approved origins without mutation', async (testContext) => {
+  const originalSite = `server {
+    location /tos/desktop-api/ { proxy_pass http://127.0.0.1:18000; }
+    location /identity/ { proxy_pass http://127.0.0.1:18089; }
+}
+`
+  const fixture = await runGracefulNginxConfiguratorFixture(testContext, {
+    apply: true,
+    siteContent: originalSite,
+  })
+  if (!fixture) return
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.equal(await readFile(fixture.siteFile, 'utf8'), originalSite)
+  assert.equal(existsSync(fixture.upstreamFile), false)
+  assert.equal(existsSync(fixture.eventLog), false)
+})
+
+test('graceful upstream configurator rejects a symlink site without mutation', async (testContext) => {
+  const fixture = await runGracefulNginxConfiguratorFixture(testContext, {
+    apply: true,
+    siteSymlink: true,
+  })
+  if (!fixture) return
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.equal(await readFile(fixture.realSiteFile, 'utf8'), fixture.originalSite)
+  assert.equal(existsSync(fixture.upstreamFile), false)
+  assert.equal(existsSync(fixture.eventLog), false)
+})
+
+test('graceful upstream configurator rolls back both files when nginx validation fails', async (testContext) => {
+  const fixture = await runGracefulNginxConfiguratorFixture(testContext, {
+    apply: true,
+    nginxExitCode: 1,
+  })
+  if (!fixture) return
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.equal(await readFile(fixture.siteFile, 'utf8'), fixture.originalSite)
+  assert.equal(existsSync(fixture.upstreamFile), false)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.filter((event) => event === 'nginx-test').length, 2)
+  assert.equal(events.some((event) => event === 'systemctl reload nginx'), false)
+})
 
 test('builds deterministic server archive names', () => {
   assert.equal(
