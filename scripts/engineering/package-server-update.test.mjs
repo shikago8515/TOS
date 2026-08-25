@@ -2939,7 +2939,11 @@ test('server package builds the Identity JAR locally for the prebuilt runtime im
   assert.match(packageScript, /'mvn\.cmd'\s*:\s*'mvn'/)
   assert.match(packageScript, /\['-B', '-DskipTests', 'package'\]/)
   assert.match(packageScript, /tms-identity-service-0\.1\.0-SNAPSHOT\.jar/)
-  assert.match(prebuiltDockerfile, /^FROM eclipse-temurin:21-jre-alpine/m)
+  assert.match(
+    prebuiltDockerfile,
+    /^ARG TOS_IDENTITY_RUNTIME_BASE=eclipse-temurin:21-jre-alpine$/m,
+  )
+  assert.match(prebuiltDockerfile, /^FROM \$\{TOS_IDENTITY_RUNTIME_BASE\}$/m)
   assert.match(
     prebuiltDockerfile,
     /COPY --chown=10001:10001 target\/tms-identity-service-\*\.jar \/app\/app\.jar/,
@@ -2948,6 +2952,10 @@ test('server package builds the Identity JAR locally for the prebuilt runtime im
   assert.doesNotMatch(prebuiltDockerfile, /^\s*RUN\s+apk\b/m)
   assert.match(prebuiltDockerfile, /USER 10001:10001/)
   assert.match(prebuiltCompose, /dockerfile:\s*Dockerfile\.prebuilt/)
+  assert.match(
+    prebuiltCompose,
+    /TOS_IDENTITY_RUNTIME_BASE:\s*\$\{TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine\}/,
+  )
   assert.match(prebuiltCompose, /test:\s*\["CMD-SHELL",\s*"kill -0 1"\]/)
 })
 

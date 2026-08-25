@@ -6,6 +6,8 @@ services:
     build:
       context: ./tms-identity-service
       dockerfile: Dockerfile.prebuilt
+      args:
+        TOS_IDENTITY_RUNTIME_BASE: ${TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine}
     # 预置镜像不在线安装 wget；公共发布脚本会另行校验真实 readiness URL。
     healthcheck:
       test: ["CMD-SHELL", "kill -0 1"]
