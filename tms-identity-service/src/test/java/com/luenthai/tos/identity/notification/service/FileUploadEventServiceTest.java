@@ -66,9 +66,12 @@ class FileUploadEventServiceTest {
         emailOutboxMapper = mock(NotificationEmailOutboxMapper.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
         auditService = mock(AuditService.class);
+        FactoryFileNotificationCommandService commandService = new FactoryFileNotificationCommandService(
+                organizationService, subscriptionMapper, inboxMapper, notificationMapper,
+                emailOutboxMapper, eventPublisher, auditService
+        );
         service = new FileUploadEventService(
-                secretVerifier, identityLinkService, organizationService, cloudDriveGroupService, subscriptionMapper,
-                inboxMapper, notificationMapper, emailOutboxMapper, eventPublisher, auditService
+                secretVerifier, identityLinkService, cloudDriveGroupService, commandService
         );
     }
 

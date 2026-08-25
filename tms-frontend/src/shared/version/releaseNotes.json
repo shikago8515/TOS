@@ -1,12 +1,13 @@
 {
   "version": "1.0.0-beta.3.172",
-  "date": "2026-08-24",
-  "noticeId": "2026-08-24-v1.0.0-beta.3.172",
+  "date": "2026-08-25",
+  "noticeId": "2026-08-25-v1.0.0-beta.3.172-cloud-drive-notification-checkpoint",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "resolve backend image in multi-service deploys"
+    "修复共享云盘上传成功后未产生站内通知和邮件的问题；首次文件登记、通知 Inbox 与邮件 Outbox 现在同事务提交，重复登记不会重复发送。",
+    "修复北京身份网关上线后，验货报告、Packing List、Dispatch 和 Ticket Statistics 的本机执行器断点写入被 401 拦截的问题。"
   ],
   "modules": [],
   "sections": []

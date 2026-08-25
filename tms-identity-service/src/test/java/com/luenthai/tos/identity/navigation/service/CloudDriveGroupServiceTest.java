@@ -3,20 +3,24 @@ package com.luenthai.tos.identity.navigation.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.luenthai.tos.identity.audit.model.AuditContext;
 import com.luenthai.tos.identity.common.error.BusinessException;
 import com.luenthai.tos.identity.common.error.ErrorCode;
 import com.luenthai.tos.identity.common.dto.PageResponse;
 import com.luenthai.tos.identity.integration.service.ExternalIdentityLinkService;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFilePageResponse;
+import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFileRequest;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFileRelocateItem;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFileRelocateRequest;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFileRelocateResponse;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupInvitationRequest;
+import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupRecipientsResponse;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupResponse;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupUserOptionResponse;
 import com.luenthai.tos.identity.navigation.mapper.CloudDriveGroupMapper;
@@ -24,6 +28,8 @@ import com.luenthai.tos.identity.navigation.model.CloudDriveGroupFileRecord;
 import com.luenthai.tos.identity.navigation.model.CloudDriveGroupMemberRecord;
 import com.luenthai.tos.identity.navigation.model.CloudDriveGroupRecord;
 import com.luenthai.tos.identity.notification.dto.NotificationPublishRequest;
+import com.luenthai.tos.identity.notification.model.FactoryFileUploadedEvent;
+import com.luenthai.tos.identity.notification.service.FactoryFileNotificationCommandService;
 import com.luenthai.tos.identity.notification.service.PersonalNotificationCommandService;
 import com.luenthai.tos.identity.user.dto.UserResponse;
 import com.luenthai.tos.identity.user.service.UserQueryService;
@@ -43,6 +49,7 @@ class CloudDriveGroupServiceTest {
     private ExternalIdentityLinkService identityLinkService;
     private UserQueryService userQueryService;
     private PersonalNotificationCommandService notificationCommandService;
+    private FactoryFileNotificationCommandService factoryFileNotificationCommandService;
     private CloudDriveGroupService service;
 
     @BeforeEach
@@ -51,10 +58,67 @@ class CloudDriveGroupServiceTest {
         identityLinkService = mock(ExternalIdentityLinkService.class);
         userQueryService = mock(UserQueryService.class);
         notificationCommandService = mock(PersonalNotificationCommandService.class);
+        factoryFileNotificationCommandService = mock(FactoryFileNotificationCommandService.class);
         service = new CloudDriveGroupService(
-                groupMapper, identityLinkService, userQueryService, notificationCommandService
+                groupMapper, identityLinkService, userQueryService, notificationCommandService,
+                factoryFileNotificationCommandService
         );
         when(identityLinkService.resolve("CLOUDREVE", "cloud-user")).thenReturn(activeUser());
+    }
+
+    @Test
+    void firstFileRegistrationDispatchesOneStableFactoryNotification() {
+        CloudDriveGroupRecord group = enabledGroup();
+        AuditContext auditContext = new AuditContext("127.0.0.1", "Cloudreve", "trace-42");
+        when(groupMapper.selectById(GROUP_ID)).thenReturn(group);
+        when(groupMapper.countEnabledMembership(GROUP_ID, "user-1")).thenReturn(1);
+        when(groupMapper.claimFactoryNotification(GROUP_ID, "cloud-file-99")).thenReturn(1);
+        when(groupMapper.selectRecipientExternalSubjects(GROUP_ID, "CLOUDREVE"))
+                .thenReturn(List.of("cloud-user"));
+
+        CloudDriveGroupRecipientsResponse response = service.registerFile(
+                GROUP_ID,
+                new CloudDriveGroupFileRequest(
+                        "cloud-user", "cloud-file-99", "cloudreve://share-id@share",
+                        "packing-list.xlsx", "shipping", 4096L
+                ),
+                auditContext
+        );
+
+        assertEquals(List.of("cloud-user"), response.externalSubjects());
+        ArgumentCaptor<FactoryFileUploadedEvent> event =
+                ArgumentCaptor.forClass(FactoryFileUploadedEvent.class);
+        verify(factoryFileNotificationCommandService).dispatch(event.capture(), eq(activeUser()), eq(auditContext));
+        assertEquals(
+                FactoryFileUploadedEvent.registeredFile(
+                        "cloud-user", "cloud-file-99", GROUP_ID, group.getGroupName(),
+                        "packing-list.xlsx", 4096L, event.getValue().occurredAt(), "trace-42"
+                ).eventId(),
+                event.getValue().eventId()
+        );
+        assertEquals("Factory Documents", event.getValue().groupName());
+        assertEquals("packing-list.xlsx", event.getValue().fileName());
+    }
+
+    @Test
+    void repeatedFileRegistrationDoesNotDispatchFactoryNotificationAgain() {
+        CloudDriveGroupRecord group = enabledGroup();
+        when(groupMapper.selectById(GROUP_ID)).thenReturn(group);
+        when(groupMapper.countEnabledMembership(GROUP_ID, "user-1")).thenReturn(1);
+        when(groupMapper.claimFactoryNotification(GROUP_ID, "cloud-file-99")).thenReturn(0);
+        when(groupMapper.selectRecipientExternalSubjects(GROUP_ID, "CLOUDREVE"))
+                .thenReturn(List.of("cloud-user"));
+
+        service.registerFile(
+                GROUP_ID,
+                new CloudDriveGroupFileRequest(
+                        "cloud-user", "cloud-file-99", "cloudreve://share-id@share",
+                        "packing-list.xlsx", "shipping", 4096L
+                ),
+                new AuditContext("127.0.0.1", "Cloudreve", "trace-42")
+        );
+
+        verify(factoryFileNotificationCommandService, never()).dispatch(any(), any(), any());
     }
 
     @Test
@@ -334,7 +398,7 @@ class CloudDriveGroupServiceTest {
         file.setGroupId("group-1");
         file.setGroupName("采购组");
         file.setExternalFileId(externalFileId);
-        file.setShareUri("cloudreve://share/share-id");
+        file.setShareUri("cloudreve://share-id@share");
         file.setFileName(externalFileId + ".xlsx");
         file.setSizeBytes(10);
         file.setUploaderExternalSubject("owner-1");

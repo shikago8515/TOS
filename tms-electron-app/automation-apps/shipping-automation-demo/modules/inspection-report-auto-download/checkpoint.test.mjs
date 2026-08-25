@@ -6,6 +6,57 @@ import test from "node:test";
 
 import { persistInspectionReportAutoDownloadCheckpoint } from "./workflow.mjs";
 
+test("uses the scoped executor checkpoint path and capability header", async () => {
+  const requests = [];
+  const checkpointPath = "/api/automation-executor/inspection-report-auto-download/batches/irad-capability/checkpoint";
+  const checkpointToken = "toscp1.test-capability";
+  const result = await persistInspectionReportAutoDownloadCheckpoint({
+    activeRun: { runId: "run-capability" },
+    checkpointFetch: async (url, init) => {
+      requests.push({ url, init });
+      const payload = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            ok: true,
+            batch: {
+              totalCount: payload.checkpoint.totalCount,
+              completedCount: payload.checkpoint.completedCount,
+              failedCount: payload.checkpoint.failedCount,
+            },
+            storedFiles: [],
+          });
+        },
+      };
+    },
+    checkpoint: {
+      enabled: true,
+      backendBaseUrl: "https://beijing.example/tos/desktop-api",
+      checkpointPath,
+      checkpointToken,
+      batchId: "irad-capability",
+      attemptId: "attempt-capability",
+      runId: "run-capability",
+      mode: "new",
+    },
+  }, {
+    allGroups: [{ no: "0902769037", poNumbers: ["0902769037"] }],
+    groupResults: [],
+    status: "running",
+    message: "checkpoint capability acceptance",
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, `https://beijing.example/tos/desktop-api${checkpointPath}`);
+  assert.equal(
+    requests[0].init.headers["X-TOS-Automation-Checkpoint-Token"],
+    checkpointToken,
+  );
+});
+
 test("persists each completed PO once and keeps an interrupted summary resumable", async () => {
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), "tos-irad-checkpoint-"));
   const pdfPath = path.join(tempDirectory, "0902769037.pdf");

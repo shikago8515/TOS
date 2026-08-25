@@ -453,6 +453,45 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(response["result_download_path"], "/api/process-history/files/84/download")
         self.assertEqual(response["result_download_backend_target"], "local")
 
+    def test_save_result_file_uses_claimed_user_scope_from_trusted_archive_writer(self):
+        upload = FakeUpload("result.xlsx", b"server result")
+        tenant_id = "61e7980c-6616-47ec-a8fc-83d44d33ae67"
+        user_id = "9b37e26f-c98a-4f6e-850a-e2a21078306b"
+
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token",
+            "TOS_FASTAPI_IDENTITY_MODE": "server",
+        }, clear=True), patch.object(
+            process_history_api,
+            "store_uploaded_process_result_file",
+            return_value={},
+        ) as store_file:
+            process_history_api.save_process_history_result_file(
+                moduleId="jane-bom-compare",
+                requestId="a" * 32,
+                originalFilename="result.xlsx",
+                moduleName="Jane PRODUCTION",
+                status="success",
+                durationMs=0,
+                message="completed",
+                inputFiles="[]",
+                outputFile="result.xlsx",
+                summary="[]",
+                createdAt=None,
+                contentType="",
+                tenantId=tenant_id,
+                actorUserId=user_id,
+                actorUsername="jane",
+                file=upload,
+                history_write_token="server-token",
+            )
+
+        scope = store_file.call_args.kwargs["data_scope"]
+        self.assertEqual(scope.tenant_id, tenant_id)
+        self.assertEqual(scope.user_id, user_id)
+        self.assertEqual(scope.username, "jane")
+        self.assertEqual(scope.visibility, "tenant")
+
     def test_save_process_history_result_file_passes_optional_archive_key(self):
         upload = FakeUpload("result.xlsx", b"server result")
         archive_payload = {

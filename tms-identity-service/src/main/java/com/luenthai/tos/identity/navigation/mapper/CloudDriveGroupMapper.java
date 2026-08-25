@@ -65,6 +65,11 @@ public interface CloudDriveGroupMapper {
     int deleteMember(@Param("groupId") String groupId, @Param("userId") String userId);
     int upsertFolder(CloudDriveGroupFolderRecord record);
     int upsertFile(CloudDriveGroupFileRecord record);
+    /** 原子领取新登记文件的工厂通知；返回 1 表示当前事务负责写入通知 Inbox/Outbox。 */
+    int claimFactoryNotification(
+            @Param("groupId") String groupId,
+            @Param("externalFileId") String externalFileId
+    );
     int updateFileRelativePathIfCurrent(
             @Param("groupId") String groupId,
             @Param("externalFileId") String externalFileId,

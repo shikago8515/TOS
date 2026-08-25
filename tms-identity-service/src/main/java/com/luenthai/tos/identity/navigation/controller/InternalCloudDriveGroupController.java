@@ -1,5 +1,6 @@
 package com.luenthai.tos.identity.navigation.controller;
 
+import com.luenthai.tos.identity.common.web.AuditContextFactory;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFileRequest;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFilePageResponse;
 import com.luenthai.tos.identity.navigation.dto.CloudDriveGroupFileRelocateRequest;
@@ -18,6 +19,7 @@ import com.luenthai.tos.identity.navigation.service.CloudDriveSsoService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -38,13 +40,16 @@ public class InternalCloudDriveGroupController {
 
     private final CloudDriveSsoService ssoService;
     private final CloudDriveGroupService groupService;
+    private final AuditContextFactory auditContextFactory;
 
     public InternalCloudDriveGroupController(
             CloudDriveSsoService ssoService,
-            CloudDriveGroupService groupService
+            CloudDriveGroupService groupService,
+            AuditContextFactory auditContextFactory
     ) {
         this.ssoService = ssoService;
         this.groupService = groupService;
+        this.auditContextFactory = auditContextFactory;
     }
 
     @GetMapping
@@ -171,10 +176,11 @@ public class InternalCloudDriveGroupController {
     public CloudDriveGroupRecipientsResponse registerFile(
             @RequestHeader(value = "X-TOS-Cloud-Sso-Secret", required = false) String serviceSecret,
             @PathVariable String groupId,
-            @Valid @RequestBody CloudDriveGroupFileRequest request
+            @Valid @RequestBody CloudDriveGroupFileRequest request,
+            HttpServletRequest servletRequest
     ) {
         ssoService.authenticateBridge(serviceSecret);
-        return groupService.registerFile(groupId, request);
+        return groupService.registerFile(groupId, request, auditContextFactory.from(servletRequest));
     }
 
     @PostMapping("/{groupId}/files/relocate")

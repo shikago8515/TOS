@@ -2284,7 +2284,7 @@ function collectPackingListPoNumbers(groups) {
   return values;
 }
 
-async function persistPackingListAutoDownloadCheckpoint(options, input = {}) {
+export async function persistPackingListAutoDownloadCheckpoint(options, input = {}) {
   const checkpointConfig = options?.checkpoint;
   if (!checkpointConfig?.enabled || !checkpointConfig.backendBaseUrl || !checkpointConfig.batchId) {
     return;
@@ -2310,11 +2310,16 @@ async function persistPackingListAutoDownloadCheckpoint(options, input = {}) {
     result: input.result || null,
     files: await buildPackingListAutoDownloadCheckpointFiles(input),
   };
-  const url = `${String(checkpointConfig.backendBaseUrl).replace(/\/+$/, "")}/api/automation/packing-list-auto-download/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
+  const url = resolvePackingListCheckpointUrl(checkpointConfig);
   try {
+    const headers = { "Content-Type": "application/json" };
+    const checkpointToken = String(checkpointConfig.checkpointToken || "").trim();
+    if (checkpointToken) {
+      headers["X-TOS-Automation-Checkpoint-Token"] = checkpointToken;
+    }
     const response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     });
     if (!response.ok) {
@@ -2328,6 +2333,33 @@ async function persistPackingListAutoDownloadCheckpoint(options, input = {}) {
       message: error instanceof Error ? error.message : String(error || ""),
     });
   }
+}
+
+function resolvePackingListCheckpointUrl(checkpointConfig) {
+  const backendBaseUrl = String(checkpointConfig.backendBaseUrl || "").replace(/\/+$/, "");
+  let parsed;
+  try {
+    parsed = new URL(backendBaseUrl);
+  } catch {
+    throw new Error("Packing List checkpoint 后端地址必须是绝对 HTTP(S) URL。");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("Packing List checkpoint 后端地址必须是绝对 HTTP(S) URL。");
+  }
+  const checkpointPath = String(checkpointConfig.checkpointPath || "").trim();
+  if (!checkpointPath) {
+    return `${backendBaseUrl}/api/automation/packing-list-auto-download/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
+  }
+  if (
+    !checkpointPath.startsWith("/api/automation-executor/")
+    || !checkpointPath.endsWith("/checkpoint")
+    || checkpointPath.includes("?")
+    || checkpointPath.includes("#")
+    || checkpointPath.includes("\\")
+  ) {
+    throw new Error("Packing List checkpoint 执行器路径不受信任。");
+  }
+  return `${backendBaseUrl}${checkpointPath}`;
 }
 
 function buildPackingListAutoDownloadCheckpointSnapshot({

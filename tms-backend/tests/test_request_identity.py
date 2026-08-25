@@ -31,6 +31,7 @@ from utils.request_identity import (  # noqa: E402
     MAX_USERNAME_LENGTH,
     UNTRUSTED_PROXY_IDENTITY,
     build_request_identity,
+    current_request_data_scope,
     request_identity_middleware,
     require_admin_data_scope,
     require_portal_data_scope,
@@ -383,6 +384,36 @@ class RequestIdentityMiddlewareTests(unittest.TestCase):
             response.json(),
             {"source": "untrusted_proxy", "trusted": False},
         )
+
+    def test_middleware_exposes_trusted_scope_only_during_request(self) -> None:
+        probe_app = FastAPI()
+        probe_app.middleware("http")(request_identity_middleware)
+
+        @probe_app.get("/probe")
+        async def probe() -> dict[str, str]:
+            scope = current_request_data_scope()
+            assert scope is not None
+            return {
+                "tenantId": str(scope.tenant_id),
+                "userId": str(scope.user_id),
+                "username": scope.username,
+            }
+
+        with patch.dict(
+            os.environ,
+            {
+                "TOS_FASTAPI_IDENTITY_MODE": "server",
+                "TOS_FASTAPI_PROXY_SECRET": PROXY_SECRET,
+            },
+            clear=True,
+        ):
+            response = TestClient(probe_app).get("/probe", headers=_trusted_headers())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["tenantId"], TENANT_ID)
+        self.assertEqual(response.json()["userId"], USER_ID)
+        self.assertEqual(response.json()["username"], "alice")
+        self.assertIsNone(current_request_data_scope())
 
 
 class NginxFastApiIdentityContractTests(unittest.TestCase):

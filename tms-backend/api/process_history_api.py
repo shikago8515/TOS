@@ -195,11 +195,19 @@ def save_process_history_result_file(
     summary: str = Form("[]"),
     createdAt: str | None = Form(None),
     contentType: str = Form(""),
+    tenantId: str = Form(""),
+    actorUserId: str = Form(""),
+    actorUsername: str = Form(""),
     file: UploadFile = File(...),
     history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
 ) -> dict[str, Any]:
     _verify_history_write_token(history_write_token)
-    data_scope = _resolve_history_write_scope(request)
+    data_scope = _resolve_history_write_scope(
+        request,
+        tenant_id_claim=tenantId,
+        user_id_claim=actorUserId,
+        username_claim=actorUsername,
+    )
     module_id = normalize_process_history_module_id(_required_form_value(moduleId, "moduleId"))
     request_id = _required_form_value(requestId, "requestId")
     safe_filename = sanitize_object_segment(originalFilename or file.filename or "result.xlsx")
@@ -260,11 +268,19 @@ def save_excel_source_file(
     fileRole: str = Form(...),
     originalFilename: str = Form(""),
     contentType: str = Form(""),
+    tenantId: str = Form(""),
+    actorUserId: str = Form(""),
+    actorUsername: str = Form(""),
     file: UploadFile = File(...),
     history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
 ) -> dict[str, Any]:
     _verify_history_write_token(history_write_token)
-    data_scope = _resolve_history_write_scope(request)
+    data_scope = _resolve_history_write_scope(
+        request,
+        tenant_id_claim=tenantId,
+        user_id_claim=actorUserId,
+        username_claim=actorUsername,
+    )
     module_id = _validated_pattern_value(moduleId, MODULE_ID_PATTERN, "moduleId")
     request_id = _validated_pattern_value(requestId, REQUEST_ID_PATTERN, "requestId")
     archive_key = _validated_pattern_value(archiveKey, ARCHIVE_KEY_PATTERN, "archiveKey")
@@ -387,17 +403,41 @@ def _verify_history_write_token(token: str | None) -> None:
         raise HTTPException(status_code=401, detail="处理结果历史归档无权限。")
 
 
-def _resolve_history_write_scope(request: Request | None) -> DataScope:
+def _resolve_history_write_scope(
+    request: Request | None,
+    *,
+    tenant_id_claim: object = "",
+    user_id_claim: object = "",
+    username_claim: object = "",
+) -> DataScope:
     """把服务令牌写入绑定到一个部署时明确配置的 IAM 主体。"""
 
-    if request is None and os.environ.get("TOS_FASTAPI_IDENTITY_MODE", "local").strip().lower() == "local":
-        return LEGACY_LOCAL_DATA_SCOPE
+    claimed_scope = _claimed_history_write_scope(
+        tenant_id_claim=tenant_id_claim,
+        user_id_claim=user_id_claim,
+        username_claim=username_claim,
+    )
     identity = getattr(request.state, "tos_identity", None) if request is not None else None
     if isinstance(identity, RequestIdentity):
         if identity.is_legacy_local:
-            return LEGACY_LOCAL_DATA_SCOPE
+            return claimed_scope or LEGACY_LOCAL_DATA_SCOPE
         if identity.is_trusted:
-            return require_portal_data_scope(request)
+            request_scope = require_portal_data_scope(request)
+            if claimed_scope and (
+                claimed_scope.tenant_id != request_scope.tenant_id
+                or claimed_scope.user_id != request_scope.user_id
+                or claimed_scope.username != request_scope.username
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="处理历史归档身份与当前登录账号不一致。",
+                )
+            return request_scope
+
+    if claimed_scope:
+        return claimed_scope
+    if request is None and os.environ.get("TOS_FASTAPI_IDENTITY_MODE", "local").strip().lower() == "local":
+        return LEGACY_LOCAL_DATA_SCOPE
 
     tenant_id = _canonical_service_uuid(os.environ.get(HISTORY_SERVICE_TENANT_ID_ENV))
     user_id = _canonical_service_uuid(os.environ.get(HISTORY_SERVICE_USER_ID_ENV))
@@ -407,6 +447,31 @@ def _resolve_history_write_scope(request: Request | None) -> DataScope:
             status_code=503,
             detail="处理历史服务身份未配置，请联系管理员。",
         )
+    return DataScope(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        username=username,
+        permissions=("tos.portal.use",),
+        visibility="tenant",
+    )
+
+
+def _claimed_history_write_scope(
+    *,
+    tenant_id_claim: object,
+    user_id_claim: object,
+    username_claim: object,
+) -> DataScope | None:
+    tenant_value = tenant_id_claim.strip() if isinstance(tenant_id_claim, str) else ""
+    user_value = user_id_claim.strip() if isinstance(user_id_claim, str) else ""
+    username = username_claim.strip() if isinstance(username_claim, str) else ""
+    if not tenant_value and not user_value and not username:
+        return None
+
+    tenant_id = _canonical_service_uuid(tenant_value)
+    user_id = _canonical_service_uuid(user_value)
+    if not tenant_id or not user_id or not username or len(username) > 64:
+        raise HTTPException(status_code=400, detail="处理历史归档身份格式无效。")
     return DataScope(
         tenant_id=tenant_id,
         user_id=user_id,

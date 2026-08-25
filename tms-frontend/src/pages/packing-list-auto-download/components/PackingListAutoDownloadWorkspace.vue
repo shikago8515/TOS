@@ -323,7 +323,7 @@ import LocalAutomationScheduleButton from '../../web-automation/components/Local
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from './PackingListBatchResumeCard.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
-import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
+import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchAttempt, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
 import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../download-center/downloadCenterApi'
 import {
   createAutomationRunRecord,
@@ -1313,6 +1313,8 @@ async function runPackingListAutoDownload(
       checkpoint: {
         enabled: true,
         backendBaseUrl: batchContext.backendBaseUrl,
+        checkpointPath: batchContext.attempt.checkpointPath || '',
+        checkpointToken: batchContext.attempt.checkpointToken || '',
         batchId: batchContext.batch.batchId,
         attemptId: batchContext.attempt.attemptId,
         runId: runRecord?.runId || '',
@@ -1492,7 +1494,7 @@ async function preparePackingListBatchContext(input: {
   resumeMode: 'new' | 'continue' | 'retry-failed' | 'restart'
   runRecord: AutomationRunRecord | null
 }): Promise<{
-  attempt: { attemptId: string }
+  attempt: PackingListBatchAttempt
   backendBaseUrl: string
   batch: PackingListBatchRecord
   fileBase64: string

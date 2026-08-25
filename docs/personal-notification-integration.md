@@ -71,17 +71,17 @@ Content-Type: application/json
 
 ## 共享云盘工厂上传链路
 
-Cloudreve 只在“新文件首次提交成功”后写入持久任务；导入已有文件、覆盖版本和任务重试不会制造新的业务事件。任务向 Java 调用：
+Cloudreve 在文件提交成功后调用共享群组文件登记接口；Java 以群组与 Cloudreve 文件标识为幂等键，在同一个 MySQL 事务内更新文件清单、原子领取首次通知，并写入事件 Inbox、个人通知和邮件 Outbox。历史文件在数据库迁移时统一标记为已处理，因此导入已有文件、覆盖版本、移动文件和重复登记都不会补发或制造重复通知：
 
 ```http
-POST /api/v1/internal/events/file-uploaded
-X-TOS-Notification-Secret: <service-only-secret>
+POST /api/v1/internal/cloud-drive/groups/{groupId}/files
+X-TOS-Cloud-Drive-Secret: <service-only-secret>
 Content-Type: application/json
 ```
 
-事件中的 `externalActorId` 是 Cloudreve 稳定用户 ID。TOS 在 SSO 建链时把它与 Java 账号及工厂租户绑定；Cloudreve 不提交租户，也不按邮箱猜测账号。Java 只接受仍为 `FACTORY`、账号角色仍为 `FACTORY_CLOUD` 的映射，并只向主动订阅该工厂的、已启用的总部 `TOS_BUSINESS` 账号扇出。
+请求中的 `actorExternalSubject` 是 Cloudreve 稳定用户 ID。TOS 在 SSO 建链时把它与 Java 账号及工厂租户绑定；Cloudreve 不提交租户，也不按邮箱猜测账号。Java 只接受仍属于目标共享群组的启用账号，并且只有仍为 `FACTORY`、账号角色仍为 `FACTORY_CLOUD` 的上传者才会向主动订阅该工厂的、已启用的总部 `TOS_BUSINESS` 账号扇出。
 
-上传请求不等待通知结果。Cloudreve 对临时网络错误和服务端 `5xx` 进行持久化指数退避，间隔从 5 秒增长到最多 1 小时；进程重启后继续恢复。非法请求、鉴权失败和幂等冲突属于永久错误，需要运维处理。Java 使用事件收件箱和唯一键去重，同一个事件重试不会生成重复通知或重复邮件。
+文件登记与 Inbox/Outbox 要么一起提交，要么一起回滚；SMTP 仍由 Outbox 调度器异步发送，上传链路不等待邮件。`POST /api/v1/internal/events/file-uploaded` 保留为其他可信事件生产方的兼容入口，使用 `X-TOS-Notification-Secret`，但共享群组上传不再依赖一个未落地的 Cloudreve 通知持久任务。两个入口最终复用同一通知命令服务和事件 Inbox，同一个事件重试不会生成重复通知或重复邮件。
 
 ## 共享文件夹邀请提醒
 

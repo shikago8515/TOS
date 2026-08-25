@@ -96,7 +96,7 @@ IdP 中登记的回调地址必须与用户实际访问身份服务时生成的�
 
 - `GET|PUT /profile/notification-preferences`：当前 `TOS_BUSINESS` 用户读取或更新已订阅工厂及 `factoryEmailEnabled`。邮件默认关闭，调用方不能替其他用户提交偏好。
 - `GET /notifications/stream`：当前用户的 SSE 通知唤醒流；Redis 仅负责跨实例实时信号，客户端仍从 MySQL 通知分页接口读取正文。
-- `POST /internal/events/file-uploaded`：Cloudreve 持久任务提交新文件事件，使用 `X-TOS-Notification-Secret`。TOS 根据 SSO 建立的外部用户映射识别工厂，不接受调用方提交租户或收件人。
+- `POST /internal/cloud-drive/groups/{groupId}/files`：Cloudreve 提交成功后登记共享群组文件。Java 在同一事务内更新文件清单并为首次登记写入通知 Inbox/Outbox；历史文件、覆盖版本、移动和重复登记不会补发。`POST /internal/events/file-uploaded` 继续作为其他可信生产方的兼容事件入口，使用 `X-TOS-Notification-Secret`。两个入口都根据 SSO 外部用户映射识别工厂，不接受调用方提交租户或收件人。
 
 Java 只向主动订阅该工厂的已启用总部业务账号写入个人通知。开启邮件的账号同时生成 MySQL Outbox，调度器异步投递并最多重试 8 次，因此 Cloudreve 上传与站内通知均不等待 SMTP。接口、幂等键、Redis 降级和日志约定详见 `../docs/personal-notification-integration.md`。
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hmac
 import os
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
@@ -108,12 +109,44 @@ LEGACY_LOCAL_DATA_SCOPE = DataScope(
 )
 
 
+_CURRENT_REQUEST_DATA_SCOPE: ContextVar[DataScope | None] = ContextVar(
+    "tos_current_request_data_scope",
+    default=None,
+)
+
+
 def can_access_legacy_unscoped_data(scope: DataScope | None) -> bool:
     """仅允许平台管理员兼容读取身份接入前留下的无归属业务数据。"""
 
     return bool(
         scope
         and LEGACY_UNSCOPED_DATA_PERMISSION in scope.permissions
+    )
+
+
+def current_request_data_scope() -> DataScope | None:
+    """返回当前 HTTP 请求可信的数据范围；后台线程默认没有隐式身份。"""
+
+    return _CURRENT_REQUEST_DATA_SCOPE.get()
+
+
+def _optional_portal_data_scope(identity: RequestIdentity) -> DataScope | None:
+    if identity.is_legacy_local:
+        return LEGACY_LOCAL_DATA_SCOPE
+    if (
+        not identity.is_trusted
+        or "tos.portal.use" not in identity.permissions
+        or not identity.tenant_id
+        or not identity.user_id
+        or not identity.username
+    ):
+        return None
+    return DataScope(
+        tenant_id=identity.tenant_id,
+        user_id=identity.user_id,
+        username=identity.username,
+        permissions=identity.permissions,
+        visibility="tenant",
     )
 
 
@@ -299,5 +332,12 @@ async def request_identity_middleware(
 ) -> Response:
     """只注入身份上下文；由逐步迁移的业务端点决定何时强制授权。"""
 
-    request.state.tos_identity = resolve_request_identity(request)
-    return await call_next(request)
+    identity = resolve_request_identity(request)
+    request.state.tos_identity = identity
+    scope_token = _CURRENT_REQUEST_DATA_SCOPE.set(
+        _optional_portal_data_scope(identity)
+    )
+    try:
+        return await call_next(request)
+    finally:
+        _CURRENT_REQUEST_DATA_SCOPE.reset(scope_token)

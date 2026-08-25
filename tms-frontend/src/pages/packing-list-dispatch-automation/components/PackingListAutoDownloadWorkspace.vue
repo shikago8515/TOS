@@ -315,7 +315,7 @@ import {
   interruptPackingListDispatchBatch,
 } from '../packingListDispatchAutomationApi'
 import type { AutomationAppInfo } from '../../../types/electronApi'
-import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
+import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchAttempt, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
 import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../download-center/downloadCenterApi'
 import {
   createAutomationRunRecord,
@@ -1124,6 +1124,8 @@ async function runPackingListAutoDownload(
       checkpoint: {
         enabled: true,
         backendBaseUrl: batchContext.backendBaseUrl,
+        checkpointPath: batchContext.attempt.checkpointPath || '',
+        checkpointToken: batchContext.attempt.checkpointToken || '',
         batchId: batchContext.batch.batchId,
         attemptId: batchContext.attempt.attemptId,
         runId: runRecord?.runId || '',
@@ -1300,7 +1302,7 @@ async function preparePackingListBatchContext(input: {
   resumeMode: 'new' | 'continue' | 'retry-failed' | 'restart'
   runRecord: AutomationRunRecord | null
 }): Promise<{
-  attempt: { attemptId: string }
+  attempt: PackingListBatchAttempt
   backendBaseUrl: string
   batch: PackingListBatchRecord
   fileBase64: string
@@ -1335,6 +1337,7 @@ async function preparePackingListBatchContext(input: {
   const attempt = await createPackingListDispatchAttempt(batch.batchId, {
     runId: input.runRecord?.runId || '',
     mode: input.resumeMode,
+    backendBaseUrl,
   })
   latestBatch.value = batch
   return {

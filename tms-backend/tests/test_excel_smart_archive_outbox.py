@@ -16,6 +16,21 @@ from modules.excel_smart_dispatch.archive_outbox import (
     ExcelSmartArchiveWorker,
 )
 from modules.excel_smart_dispatch.archive_uploader import ExcelSmartArchiveUploader
+from utils.request_identity import DataScope
+
+
+TENANT_ID = "61e7980c-6616-47ec-a8fc-83d44d33ae67"
+USER_ID = "9b37e26f-c98a-4f6e-850a-e2a21078306b"
+
+
+def _data_scope() -> DataScope:
+    return DataScope(
+        tenant_id=TENANT_ID,
+        user_id=USER_ID,
+        username="alice",
+        permissions=("tos.portal.use",),
+        visibility="tenant",
+    )
 
 
 class RecordingUploader:
@@ -74,6 +89,34 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertNotIn(str(source), manifest_text)
             self.assertNotIn("token", manifest_text.lower())
             self.assertEqual((task_dir / "payload.xlsx").read_bytes(), b"excel-content")
+
+    def test_enqueue_persists_minimal_user_scope_for_background_retry(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            root = Path(temp_dir) / "outbox"
+            source = Path(temp_dir) / "source.xlsx"
+            source.write_bytes(b"excel-content")
+            outbox = ExcelSmartArchiveOutbox(root)
+            result = outbox.enqueue_result(
+                module_id="jane-outbound-compare",
+                request_id="1" * 32,
+                file_path=source,
+                original_filename="source.xlsx",
+                data_scope=_data_scope(),
+            )
+
+            manifest = json.loads(
+                (root / "jobs" / ("1" * 32) / result.archive_key / "manifest.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+
+        self.assertEqual(manifest["schema_version"], 2)
+        self.assertEqual(manifest["data_scope"], {
+            "tenant_id": TENANT_ID,
+            "user_id": USER_ID,
+            "username": "alice",
+        })
+        self.assertNotIn("permissions", manifest["data_scope"])
 
     def test_worker_processes_result_before_source_and_removes_completed_payloads(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
@@ -302,6 +345,11 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
                 "file_role": "outbound_file",
                 "original_filename": "source.xlsx",
                 "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "data_scope": {
+                    "tenant_id": TENANT_ID,
+                    "user_id": USER_ID,
+                    "username": "alice",
+                },
             }
             response = Mock()
             response.status_code = 200
@@ -325,6 +373,9 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             "https://site.example/tos/desktop-api/api/process-history/source-files",
         )
         self.assertEqual(post.call_args.kwargs["data"]["archiveKey"], "b" * 32)
+        self.assertEqual(post.call_args.kwargs["data"]["tenantId"], TENANT_ID)
+        self.assertEqual(post.call_args.kwargs["data"]["actorUserId"], USER_ID)
+        self.assertEqual(post.call_args.kwargs["data"]["actorUsername"], "alice")
         self.assertEqual(
             post.call_args.kwargs["headers"]["X-TOS-History-Write-Token"],
             "secret-token",
@@ -369,6 +420,11 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
                 "file_role": "result_file",
                 "original_filename": "result.xlsx",
                 "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "data_scope": {
+                    "tenant_id": TENANT_ID,
+                    "user_id": USER_ID,
+                    "username": "alice",
+                },
             }
             uploader = ExcelSmartArchiveUploader(ArchiveDestination(mode="local"))
             archive_payload = {
@@ -390,6 +446,10 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
 
         context = store_result.call_args.args[1]
         self.assertEqual(context.archive_key, "b" * 32)
+        scope = store_result.call_args.kwargs["data_scope"]
+        self.assertEqual(scope.tenant_id, TENANT_ID)
+        self.assertEqual(scope.user_id, USER_ID)
+        self.assertEqual(scope.username, "alice")
         self.assertEqual(result["result_file_id"], 21)
         self.assertEqual(result["result_download_backend_target"], "local")
 

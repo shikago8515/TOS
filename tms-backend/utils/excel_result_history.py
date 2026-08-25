@@ -16,7 +16,7 @@ from utils.minio_storage import (
     sanitize_object_segment,
 )
 from utils.mysql_store import insert_process_result_file, upsert_process_history_record
-from utils.request_identity import DataScope
+from utils.request_identity import DataScope, current_request_data_scope
 
 
 logger = logging.getLogger(__name__)
@@ -90,6 +90,7 @@ def store_excel_result_history(
     history_record: dict[str, Any] | None = None,
     data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
+    effective_data_scope = data_scope or current_request_data_scope()
     path = Path(file_path)
     safe_filename = sanitize_object_segment(context.original_filename or path.name)
     content_type = context.content_type or DEFAULT_RESULT_CONTENT_TYPE
@@ -111,7 +112,7 @@ def store_excel_result_history(
     upsert_process_history_record(
         _build_process_history_record(clean_context, safe_filename, history_record),
         preserve_existing_details=bool(clean_context.archive_key),
-        scope=data_scope,
+        scope=effective_data_scope,
     )
     file_record = insert_process_result_file({
         "request_id": clean_context.request_id,
@@ -134,6 +135,7 @@ def store_uploaded_process_result_file(
     history_record: dict[str, Any] | None = None,
     data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
+    effective_data_scope = data_scope or current_request_data_scope()
     safe_filename = sanitize_object_segment(context.original_filename or getattr(file, "filename", "") or "result.xlsx")
     content_type = context.content_type or getattr(file, "content_type", "") or DEFAULT_RESULT_CONTENT_TYPE
     clean_context = ExcelResultHistoryContext(
@@ -161,7 +163,7 @@ def store_uploaded_process_result_file(
     upsert_process_history_record(
         _build_process_history_record(clean_context, safe_filename, history_record),
         preserve_existing_details=bool(clean_context.archive_key),
-        scope=data_scope,
+        scope=effective_data_scope,
     )
     file_record = insert_process_result_file({
         "request_id": clean_context.request_id,
@@ -184,7 +186,9 @@ def archive_excel_result_history(
     request_id: str,
     original_filename: str,
     content_type: str = DEFAULT_RESULT_CONTENT_TYPE,
+    data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
+    effective_data_scope = data_scope or current_request_data_scope()
     history_module_id = normalize_process_history_module_id(module_id)
     remote_url = os.environ.get(REMOTE_ARCHIVE_URL_ENV, "").strip()
     remote_token = os.environ.get(REMOTE_ARCHIVE_TOKEN_ENV, "").strip()
@@ -200,6 +204,7 @@ def archive_excel_result_history(
                     original_filename=sanitize_object_segment(original_filename or Path(file_path).name),
                     content_type=content_type,
                 ),
+                data_scope=effective_data_scope,
             )
         except Exception:
             logger.warning(
@@ -222,6 +227,7 @@ def archive_excel_result_history(
             ),
             archive_url=remote_url,
             archive_token=remote_token,
+            data_scope=effective_data_scope,
         )
     except Exception:
         logger.warning(
@@ -244,6 +250,7 @@ def archive_excel_result_history_remotely(
     context: ExcelResultHistoryContext,
     archive_url: str,
     archive_token: str,
+    data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
     path = Path(file_path)
     safe_filename = sanitize_object_segment(context.original_filename or path.name)
@@ -254,16 +261,24 @@ def archive_excel_result_history_remotely(
         original_filename=safe_filename,
         content_type=content_type,
     )
+    form_data = {
+        "moduleId": clean_context.module_id,
+        "requestId": clean_context.request_id,
+        "originalFilename": safe_filename,
+        "contentType": content_type,
+    }
+    if data_scope and not data_scope.is_legacy_all:
+        form_data.update({
+            "tenantId": str(data_scope.tenant_id or ""),
+            "actorUserId": str(data_scope.user_id or ""),
+            "actorUsername": data_scope.username,
+        })
+
     with path.open("rb") as file_obj:
         response = httpx.post(
             archive_url,
             headers={"X-TOS-History-Write-Token": archive_token},
-            data={
-                "moduleId": clean_context.module_id,
-                "requestId": clean_context.request_id,
-                "originalFilename": safe_filename,
-                "contentType": content_type,
-            },
+            data=form_data,
             files={
                 "file": (safe_filename, file_obj, content_type),
             },
@@ -302,6 +317,7 @@ def archive_process_output_history(
     request_id: str,
     output_filename: str,
     content_type: str = DEFAULT_RESULT_CONTENT_TYPE,
+    data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
     payload = archive_excel_result_history(
         file_path=Path(upload_dir) / output_filename,
@@ -309,6 +325,7 @@ def archive_process_output_history(
         request_id=request_id,
         original_filename=output_filename,
         content_type=content_type,
+        data_scope=data_scope,
     )
     return process_history_response_fields(request_id, payload)
 

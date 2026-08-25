@@ -20,6 +20,7 @@
    - MinIO bucket：`tos-results`
    - object key：`process-results/{moduleId}/{yyyy}/{mm}/{dd}/{requestId}/result_file/{timestamp}-{filename}`
    - MySQL：`tos_activity_records` 和 `tos_activity_files`，其中 `file_role='result_file'`
+   - 当前可信请求的 `tenant_id`、`actor_user_id` 和用户名快照；结果记录创建时即写入归属，不依赖前端随后补写
 6. 服务器返回 `history_id`、`result_file_id`、`result_download_path`、`result_file` 和 `result_download_backend_target='remote'`。
 7. 前端把记录合并到本机最近 20 条缓存；有远程下载路径时，顶部“下载历史结果”走服务器后端下载。
 
@@ -87,6 +88,9 @@ TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true
 - 不要提交 `settings.yaml`、`.env.server`、MinIO 密钥、MySQL 密码或归档 token。
 - 不要把 token 写入命令历史、remote URL、日志或提交信息。
 - `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE` 只用于本地测试隔离；服务器真实归档仍应使用远程归档接口或服务器侧受控 MinIO/MySQL 配置。
+- 服务端页面直接处理 Excel 时，身份中间件会把当前可信租户/用户范围传给共享归档函数，所有复用该函数的模块自动继承。
+- 通用 Excel 智能处理的后台归档队列只持久化租户 ID、用户 ID 和用户名快照，不写权限、Cookie、Token 或代理密钥；后台重试和服务重启后继续使用原任务归属。
+- 远程归档可在服务令牌保护下携带上述三项归属字段；三项必须完整且 UUID/用户名格式有效，登录态请求中的归属还必须与当前登录用户完全一致。
 
 ## 前端规则
 

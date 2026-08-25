@@ -54,13 +54,14 @@ export async function fetchPackingListDispatchBatch(batchId: string): Promise<Pa
 
 export async function createPackingListDispatchAttempt(
   batchId: string,
-  input: { runId?: string; mode?: string },
+  input: { runId?: string; mode?: string; backendBaseUrl?: string },
 ): Promise<PackingListBatchAttempt> {
   const payload = await requestBackendJson<{ attempt?: PackingListBatchAttempt }>({
     method: 'POST',
     path: `${API_ROOT}/${encodeURIComponent(batchId)}/attempts`,
     body: { runId: input.runId || '', mode: input.mode || 'continue' },
-    backendTarget: 'local',
+    baseUrl: input.backendBaseUrl,
+    backendTarget: input.backendBaseUrl ? undefined : 'local',
   })
   if (!payload.attempt) throw new Error('Dispatch 自动化续跑 attempt 创建失败。')
   return payload.attempt

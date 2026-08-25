@@ -2711,7 +2711,21 @@ async function persistPackingListAutoDownloadCheckpointNow({
     if (!["http:", "https:"].includes(parsedBackendBaseUrl.protocol)) {
       throw new Error("Packing List checkpoint 后端地址必须是绝对 HTTP(S) URL。");
     }
-    url = `${backendBaseUrl}/api/automation/packing-list-auto-download/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
+    const checkpointPath = String(checkpointConfig.checkpointPath || "").trim();
+    if (checkpointPath) {
+      if (
+        !checkpointPath.startsWith("/api/automation-executor/")
+        || !checkpointPath.endsWith("/checkpoint")
+        || checkpointPath.includes("?")
+        || checkpointPath.includes("#")
+        || checkpointPath.includes("\\")
+      ) {
+        throw new Error("Packing List checkpoint 执行器路径不受信任。");
+      }
+      url = `${backendBaseUrl}${checkpointPath}`;
+    } else {
+      url = `${backendBaseUrl}/api/automation/packing-list-auto-download/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
+    }
 
     for (const [no, pendingGroupResult] of Array.from(state.pendingResults.entries())) {
       const signature = buildPackingListCheckpointResultSignature(pendingGroupResult);
@@ -2933,9 +2947,14 @@ async function postPackingListCheckpointWithRetry({
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const headers = { "Content-Type": "application/json" };
+      const checkpointToken = String(checkpointConfig.checkpointToken || "").trim();
+      if (checkpointToken) {
+        headers["X-TOS-Automation-Checkpoint-Token"] = checkpointToken;
+      }
       const requestResult = await waitForAsyncResult(() => request(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
         ...(controller ? { signal: controller.signal } : {}),
       }), requestTimeoutMs);

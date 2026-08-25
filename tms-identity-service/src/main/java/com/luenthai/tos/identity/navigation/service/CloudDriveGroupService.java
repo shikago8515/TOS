@@ -1,5 +1,6 @@
 package com.luenthai.tos.identity.navigation.service;
 
+import com.luenthai.tos.identity.audit.model.AuditContext;
 import com.luenthai.tos.identity.common.error.BusinessException;
 import com.luenthai.tos.identity.common.error.ErrorCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
@@ -28,6 +29,8 @@ import com.luenthai.tos.identity.navigation.model.CloudDriveGroupFolderRecord;
 import com.luenthai.tos.identity.navigation.model.CloudDriveGroupMemberRecord;
 import com.luenthai.tos.identity.navigation.model.CloudDriveGroupRecord;
 import com.luenthai.tos.identity.notification.dto.NotificationPublishRequest;
+import com.luenthai.tos.identity.notification.model.FactoryFileUploadedEvent;
+import com.luenthai.tos.identity.notification.service.FactoryFileNotificationCommandService;
 import com.luenthai.tos.identity.notification.service.PersonalNotificationCommandService;
 import com.luenthai.tos.identity.user.dto.UserResponse;
 import com.luenthai.tos.identity.user.service.UserQueryService;
@@ -59,17 +62,20 @@ public class CloudDriveGroupService {
     private final ExternalIdentityLinkService identityLinkService;
     private final UserQueryService userQueryService;
     private final PersonalNotificationCommandService notificationCommandService;
+    private final FactoryFileNotificationCommandService factoryFileNotificationCommandService;
 
     public CloudDriveGroupService(
             CloudDriveGroupMapper groupMapper,
             ExternalIdentityLinkService identityLinkService,
             UserQueryService userQueryService,
-            PersonalNotificationCommandService notificationCommandService
+            PersonalNotificationCommandService notificationCommandService,
+            FactoryFileNotificationCommandService factoryFileNotificationCommandService
     ) {
         this.groupMapper = groupMapper;
         this.identityLinkService = identityLinkService;
         this.userQueryService = userQueryService;
         this.notificationCommandService = notificationCommandService;
+        this.factoryFileNotificationCommandService = factoryFileNotificationCommandService;
     }
 
     /** 返回管理员可见的全部共享群组及其现有账号成员。 */
@@ -286,9 +292,13 @@ public class CloudDriveGroupService {
         );
     }
 
-    /** 幂等登记群组文件，并返回当前投递目标。 */
+    /** 幂等登记群组文件，并在首次登记事务内可靠写入工厂通知 Inbox/邮件 Outbox。 */
     @Transactional(rollbackFor = Exception.class, timeout = 8)
-    public CloudDriveGroupRecipientsResponse registerFile(String groupId, CloudDriveGroupFileRequest request) {
+    public CloudDriveGroupRecipientsResponse registerFile(
+            String groupId,
+            CloudDriveGroupFileRequest request,
+            AuditContext auditContext
+    ) {
         UserResponse actor = activeLinkedUser(request.actorExternalSubject());
         CloudDriveGroupRecord group = requireEnabledMembership(groupId, actor.id());
         CloudDriveGroupFileRecord file = new CloudDriveGroupFileRecord();
@@ -299,7 +309,17 @@ public class CloudDriveGroupService {
         file.setRelativePath(normalizeRelativePath(request.relativePath(), true));
         file.setSizeBytes(request.sizeBytes());
         file.setUploaderUserId(actor.id());
+        file.setUploaderExternalSubject(normalizeExternalId(request.actorExternalSubject()));
         groupMapper.upsertFile(file);
+        // 迁移会把历史文件标记为已处理；只有新文件的 NULL 标记能被一个事务原子领取。
+        if (groupMapper.claimFactoryNotification(groupId, file.getExternalFileId()) == 1) {
+            FactoryFileUploadedEvent event = FactoryFileUploadedEvent.registeredFile(
+                    file.getUploaderExternalSubject(), file.getExternalFileId(), group.getGroupId(),
+                    group.getGroupName(), file.getFileName(), file.getSizeBytes(), Instant.now(),
+                    auditContext.traceId()
+            );
+            factoryFileNotificationCommandService.dispatch(event, actor, auditContext);
+        }
         return new CloudDriveGroupRecipientsResponse(
                 group.getGroupId(),
                 group.getGroupName(),

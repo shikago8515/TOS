@@ -6,6 +6,9 @@ export function createTicketOwnerCheckpointWriter(body = {}) {
     ""
   );
   const batchId = String(checkpoint.batchId || body.batchId || "").trim();
+  // capability 只允许存在于专用 checkpoint 配置，避免被复制到通用执行参数或产物。
+  const checkpointPath = String(checkpoint.checkpointPath || "").trim();
+  const checkpointToken = String(checkpoint.checkpointToken || "").trim();
   const attemptId = String(checkpoint.attemptId || body.attemptId || "").trim();
   const runId = String(checkpoint.runId || body.backendRunId || body.runId || "").trim();
   const mode = String(checkpoint.mode || body.resumeMode || "new").trim() || "new";
@@ -37,9 +40,17 @@ export function createTicketOwnerCheckpointWriter(body = {}) {
       files: Array.isArray(input.files) ? input.files : [],
     });
 
-    const response = await fetch(`${backendBaseUrl}/api/automation/ticket-owner-statistics/batches/${encodeURIComponent(batchId)}/checkpoint`, {
+    const headers = { "Content-Type": "application/json" };
+    if (checkpointToken) {
+      headers["X-TOS-Automation-Checkpoint-Token"] = checkpointToken;
+    }
+    const response = await fetch(resolveTicketOwnerCheckpointUrl({
+      backendBaseUrl,
+      batchId,
+      checkpointPath,
+    }), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     });
     if (!response.ok) {
@@ -135,6 +146,31 @@ export function createTicketOwnerCheckpointWriter(body = {}) {
     writeItemResult,
     shouldSkipItem,
   };
+}
+
+function resolveTicketOwnerCheckpointUrl({ backendBaseUrl, batchId, checkpointPath }) {
+  let parsed;
+  try {
+    parsed = new URL(backendBaseUrl);
+  } catch {
+    throw new Error("ticket-owner checkpoint backend URL must be absolute HTTP(S)");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("ticket-owner checkpoint backend URL must be absolute HTTP(S)");
+  }
+  if (!checkpointPath) {
+    return `${backendBaseUrl}/api/automation/ticket-owner-statistics/batches/${encodeURIComponent(batchId)}/checkpoint`;
+  }
+  if (
+    !checkpointPath.startsWith("/api/automation-executor/")
+    || !checkpointPath.endsWith("/checkpoint")
+    || checkpointPath.includes("?")
+    || checkpointPath.includes("#")
+    || checkpointPath.includes("\\")
+  ) {
+    throw new Error("ticket-owner checkpoint executor path is not trusted");
+  }
+  return `${backendBaseUrl}${checkpointPath}`;
 }
 
 export function buildTicketOwnerCheckpointFromCollection(collection = {}, extra = {}) {

@@ -166,6 +166,31 @@ class ExcelResultHistoryTests(unittest.TestCase):
         self.assertEqual(result["resultDownloadBackendTarget"], "local")
         store_history.assert_called_once()
 
+    def test_archive_helper_binds_local_result_to_current_request_scope(self) -> None:
+        history = self._load_history_module()
+        scope = history.DataScope(
+            tenant_id="61e7980c-6616-47ec-a8fc-83d44d33ae67",
+            user_id="9b37e26f-c98a-4f6e-850a-e2a21078306b",
+            username="alice",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "result.xlsx"
+            source_path.write_bytes(b"result workbook")
+            with patch.dict(os.environ, {}, clear=True), \
+                 patch.object(history, "current_request_data_scope", return_value=scope), \
+                 patch.object(history, "store_excel_result_history", return_value={}) as store_history:
+                history.archive_excel_result_history(
+                    file_path=source_path,
+                    module_id="jane-bom-compare",
+                    request_id="req-scoped-local",
+                    original_filename="result.xlsx",
+                )
+
+        self.assertIs(store_history.call_args.kwargs["data_scope"], scope)
+
     def test_archive_helper_can_disable_local_archive_attempt_for_tests(self) -> None:
         history = self._load_history_module()
 
@@ -252,6 +277,38 @@ class ExcelResultHistoryTests(unittest.TestCase):
         self.assertEqual(post_kwargs["data"]["originalFilename"], "remote-result.xlsx")
         self.assertEqual(result["resultFileId"], 84)
         self.assertEqual(result["resultDownloadBackendTarget"], "remote")
+
+    def test_remote_archive_forwards_current_request_scope(self) -> None:
+        history = self._load_history_module()
+        scope = history.DataScope(
+            tenant_id="61e7980c-6616-47ec-a8fc-83d44d33ae67",
+            user_id="9b37e26f-c98a-4f6e-850a-e2a21078306b",
+            username="alice",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "result.xlsx"
+            source_path.write_bytes(b"result workbook")
+            remote_response = FakeHttpResponse({})
+            with patch.dict(os.environ, {
+                "TOS_PROCESS_HISTORY_ARCHIVE_URL": "https://site.example/api/process-history/result-files",
+                "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN": "archive-token",
+            }, clear=True), \
+                 patch.object(history, "current_request_data_scope", return_value=scope), \
+                 patch.object(history.httpx, "post", return_value=remote_response) as post:
+                history.archive_excel_result_history(
+                    file_path=source_path,
+                    module_id="jane-bom-compare",
+                    request_id="req-scoped-remote",
+                    original_filename="result.xlsx",
+                )
+
+        form_data = post.call_args.kwargs["data"]
+        self.assertEqual(form_data["tenantId"], scope.tenant_id)
+        self.assertEqual(form_data["actorUserId"], scope.user_id)
+        self.assertEqual(form_data["actorUsername"], scope.username)
 
     def test_jane_process_response_includes_history_download_metadata(self) -> None:
         from api import jane_api

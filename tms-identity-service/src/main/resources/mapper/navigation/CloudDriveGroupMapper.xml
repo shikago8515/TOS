@@ -284,6 +284,14 @@
             updated_at = CURRENT_TIMESTAMP(6)
     </insert>
 
+    <update id="claimFactoryNotification">
+        UPDATE iam_cloud_drive_group_file
+        SET factory_notification_dispatched_at = CURRENT_TIMESTAMP(6)
+        WHERE group_id = #{groupId}
+          AND external_file_id = #{externalFileId}
+          AND factory_notification_dispatched_at IS NULL
+    </update>
+
     <update id="updateFileRelativePathIfCurrent">
         UPDATE iam_cloud_drive_group_file
         SET relative_path = #{destinationRelativePath},

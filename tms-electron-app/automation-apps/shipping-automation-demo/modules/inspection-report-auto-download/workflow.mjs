@@ -199,7 +199,7 @@ async function persistCheckpointNow({
   }
 
   const backendBaseUrl = String(checkpointConfig.backendBaseUrl || "").replace(/\/+$/, "");
-  const url = buildCheckpointUrl(backendBaseUrl, checkpointConfig.batchId);
+  const url = buildCheckpointUrl(backendBaseUrl, checkpointConfig, checkpointConfig.batchId);
   const startedWrites = state.writes;
   const startedRetries = state.retries;
 
@@ -420,7 +420,7 @@ function buildCheckpointPayload({
   };
 }
 
-function buildCheckpointUrl(backendBaseUrl, batchId) {
+function buildCheckpointUrl(backendBaseUrl, checkpointConfig, batchId) {
   let parsed;
   try {
     parsed = new URL(backendBaseUrl);
@@ -430,7 +430,20 @@ function buildCheckpointUrl(backendBaseUrl, batchId) {
   if (!["http:", "https:"].includes(parsed.protocol)) {
     throw new Error("验货报告断点后端地址必须是绝对 HTTP(S) URL。");
   }
-  return `${backendBaseUrl}/api/automation/inspection-report-auto-download/batches/${encodeURIComponent(batchId)}/checkpoint`;
+  const checkpointPath = String(checkpointConfig?.checkpointPath || "").trim();
+  if (!checkpointPath) {
+    return `${backendBaseUrl}/api/automation/inspection-report-auto-download/batches/${encodeURIComponent(batchId)}/checkpoint`;
+  }
+  if (
+    !checkpointPath.startsWith("/api/automation-executor/")
+    || !checkpointPath.endsWith("/checkpoint")
+    || checkpointPath.includes("?")
+    || checkpointPath.includes("#")
+    || checkpointPath.includes("\\")
+  ) {
+    throw new Error("验货报告断点执行器路径不受信任。");
+  }
+  return `${backendBaseUrl}${checkpointPath}`;
 }
 
 async function postCheckpointWithRetry({
@@ -458,9 +471,14 @@ async function postCheckpointWithRetry({
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const headers = { "Content-Type": "application/json" };
+      const checkpointToken = String(checkpointConfig.checkpointToken || "").trim();
+      if (checkpointToken) {
+        headers["X-TOS-Automation-Checkpoint-Token"] = checkpointToken;
+      }
       const responseResult = await waitForResult(() => request(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
         ...(controller ? { signal: controller.signal } : {}),
       }), timeoutMs);

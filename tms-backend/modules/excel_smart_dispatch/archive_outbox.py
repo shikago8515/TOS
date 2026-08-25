@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from utils.request_identity import DataScope, current_request_data_scope
+
 
 REQUEST_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 MODULE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
@@ -69,6 +71,7 @@ class ExcelSmartArchiveOutbox:
         file_path: str | Path,
         original_filename: str,
         content_type: str = DEFAULT_CONTENT_TYPE,
+        data_scope: DataScope | None = None,
     ) -> ArchiveSpoolResult:
         return self._enqueue(
             module_id=module_id,
@@ -78,6 +81,7 @@ class ExcelSmartArchiveOutbox:
             file_path=file_path,
             original_filename=original_filename,
             content_type=content_type,
+            data_scope=data_scope,
         )
 
     def enqueue_result(
@@ -88,6 +92,7 @@ class ExcelSmartArchiveOutbox:
         file_path: str | Path,
         original_filename: str,
         content_type: str = DEFAULT_CONTENT_TYPE,
+        data_scope: DataScope | None = None,
     ) -> ArchiveSpoolResult:
         return self._enqueue(
             module_id=module_id,
@@ -97,6 +102,7 @@ class ExcelSmartArchiveOutbox:
             file_path=file_path,
             original_filename=original_filename,
             content_type=content_type,
+            data_scope=data_scope,
         )
 
     def get_request_status(self, request_id: str) -> dict[str, Any]:
@@ -258,6 +264,7 @@ class ExcelSmartArchiveOutbox:
         file_path: str | Path,
         original_filename: str,
         content_type: str,
+        data_scope: DataScope | None,
     ) -> ArchiveSpoolResult:
         self._validate_request_id(request_id)
         if not MODULE_ID_PATTERN.fullmatch(module_id):
@@ -289,7 +296,7 @@ class ExcelSmartArchiveOutbox:
                     spool_method = "copy"
                 now = self._now_iso()
                 manifest = {
-                    "schema_version": 1,
+                    "schema_version": 2,
                     "archive_key": archive_key,
                     "module_id": module_id,
                     "request_id": request_id,
@@ -306,6 +313,13 @@ class ExcelSmartArchiveOutbox:
                     "updated_at": now,
                     "result_metadata": {},
                 }
+                effective_data_scope = data_scope or current_request_data_scope()
+                if effective_data_scope and not effective_data_scope.is_legacy_all:
+                    manifest["data_scope"] = {
+                        "tenant_id": str(effective_data_scope.tenant_id or ""),
+                        "user_id": str(effective_data_scope.user_id or ""),
+                        "username": effective_data_scope.username,
+                    }
                 self._write_manifest(staging_dir, manifest)
                 os.replace(staging_dir, task_dir)
             except Exception:

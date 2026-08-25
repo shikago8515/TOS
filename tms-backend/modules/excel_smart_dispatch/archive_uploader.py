@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 
@@ -16,6 +17,7 @@ from utils.excel_result_history import (
     store_excel_result_history,
 )
 from utils.excel_upload_backup import ExcelUploadBackupContext, store_excel_upload_backup
+from utils.request_identity import DataScope
 
 
 ARCHIVE_TIMEOUT = httpx.Timeout(connect=3.0, read=60.0, write=300.0, pool=3.0)
@@ -38,6 +40,7 @@ class ExcelSmartArchiveUploader:
         payload_path: Path,
     ) -> dict[str, object]:
         try:
+            data_scope = self._task_data_scope(task)
             if task["artifact_type"] == "source":
                 store_excel_upload_backup(
                     payload_path,
@@ -61,6 +64,7 @@ class ExcelSmartArchiveUploader:
                     content_type=str(task.get("content_type") or ""),
                     archive_key=str(task["archive_key"]),
                 ),
+                data_scope=data_scope,
             )
             return process_history_response_fields(str(task["request_id"]), archive_payload)
         except Exception as exc:
@@ -83,6 +87,13 @@ class ExcelSmartArchiveUploader:
             "originalFilename": str(task["original_filename"]),
             "contentType": str(task.get("content_type") or ""),
         }
+        data_scope = self._task_data_scope(task)
+        if data_scope:
+            data.update({
+                "tenantId": str(data_scope.tenant_id or ""),
+                "actorUserId": str(data_scope.user_id or ""),
+                "actorUsername": data_scope.username,
+            })
         if artifact_type == "source":
             data["fileRole"] = str(task["file_role"])
         else:
@@ -138,3 +149,35 @@ class ExcelSmartArchiveUploader:
             ),
             "result_file": result_file if isinstance(result_file, dict) else None,
         }
+
+    @staticmethod
+    def _task_data_scope(task: dict[str, object]) -> DataScope | None:
+        raw_scope = task.get("data_scope")
+        if raw_scope in (None, {}):
+            return None
+        if not isinstance(raw_scope, dict):
+            raise ArchivePermanentError("archive identity is invalid")
+        tenant_id = str(raw_scope.get("tenant_id") or "").strip().lower()
+        user_id = str(raw_scope.get("user_id") or "").strip().lower()
+        username = str(raw_scope.get("username") or "").strip()
+        if (
+            not ExcelSmartArchiveUploader._canonical_uuid(tenant_id)
+            or not ExcelSmartArchiveUploader._canonical_uuid(user_id)
+            or not username
+            or len(username) > 64
+        ):
+            raise ArchivePermanentError("archive identity is invalid")
+        return DataScope(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            username=username,
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+
+    @staticmethod
+    def _canonical_uuid(value: str) -> bool:
+        try:
+            return str(UUID(value)) == value
+        except ValueError:
+            return False

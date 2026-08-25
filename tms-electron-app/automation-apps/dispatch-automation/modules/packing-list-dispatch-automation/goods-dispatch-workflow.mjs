@@ -268,11 +268,16 @@ export async function persistGoodsDispatchCheckpoint(options, input = {}) {
     result,
     files: await buildCheckpointFiles(input.files),
   };
-  const url = `${String(checkpointConfig.backendBaseUrl).replace(/\/+$/, "")}/api/automation/packing-list-dispatch-automation/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
+  const url = resolveGoodsDispatchCheckpointUrl(checkpointConfig);
   try {
+    const headers = { "Content-Type": "application/json" };
+    const checkpointToken = String(checkpointConfig.checkpointToken || "").trim();
+    if (checkpointToken) {
+      headers["X-TOS-Automation-Checkpoint-Token"] = checkpointToken;
+    }
     const response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     });
     const raw = await response.text().catch(() => "");
@@ -299,6 +304,33 @@ export async function persistGoodsDispatchCheckpoint(options, input = {}) {
       storedFiles: [],
     };
   }
+}
+
+function resolveGoodsDispatchCheckpointUrl(checkpointConfig) {
+  const backendBaseUrl = String(checkpointConfig.backendBaseUrl || "").replace(/\/+$/, "");
+  let parsed;
+  try {
+    parsed = new URL(backendBaseUrl);
+  } catch {
+    throw new Error("Dispatch checkpoint 后端地址必须是绝对 HTTP(S) URL。");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("Dispatch checkpoint 后端地址必须是绝对 HTTP(S) URL。");
+  }
+  const checkpointPath = String(checkpointConfig.checkpointPath || "").trim();
+  if (!checkpointPath) {
+    return `${backendBaseUrl}/api/automation/packing-list-dispatch-automation/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
+  }
+  if (
+    !checkpointPath.startsWith("/api/automation-executor/")
+    || !checkpointPath.endsWith("/checkpoint")
+    || checkpointPath.includes("?")
+    || checkpointPath.includes("#")
+    || checkpointPath.includes("\\")
+  ) {
+    throw new Error("Dispatch checkpoint 执行器路径不受信任。");
+  }
+  return `${backendBaseUrl}${checkpointPath}`;
 }
 
 export function buildGoodsDispatchCheckpointSnapshot({ allGroups, groupResults, message, mode, result, status }) {

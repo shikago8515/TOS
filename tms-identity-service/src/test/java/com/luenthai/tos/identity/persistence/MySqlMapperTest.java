@@ -24,6 +24,7 @@ import com.luenthai.tos.identity.common.security.IdentityPrincipal;
 import com.luenthai.tos.identity.notification.mapper.PersonalNotificationMapper;
 import com.luenthai.tos.identity.notification.model.PersonalNotificationRecord;
 import com.luenthai.tos.identity.navigation.mapper.CloudDriveGroupMapper;
+import com.luenthai.tos.identity.navigation.model.CloudDriveGroupFileRecord;
 import com.luenthai.tos.identity.navigation.model.CloudDriveGroupRecord;
 import com.luenthai.tos.identity.profile.dto.ProfileUpdateRequest;
 import com.luenthai.tos.identity.profile.mapper.ProfileMapper;
@@ -489,6 +490,44 @@ class MySqlMapperTest {
 
     @Test
     @Order(8)
+    void cloudDriveFileNotificationClaimIsAtomicAndSurvivesRepeatedRegistration() {
+        UserResponse owner = userQueryService.requireUser(
+                userMapper.selectByUsernameForUpdate("integration-admin").getUserId()
+        );
+        CloudDriveGroupRecord group = new CloudDriveGroupRecord();
+        group.setGroupId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        group.setGroupName("文件通知幂等集成测试");
+        group.setDescription("");
+        group.setOwnerUserId(owner.id());
+        group.setEnabled(true);
+        assertEquals(1, cloudDriveGroupMapper.insertGroup(group));
+        assertEquals(1, cloudDriveGroupMapper.insertMember(group.getGroupId(), owner.id(), "OWNER"));
+
+        CloudDriveGroupFileRecord file = new CloudDriveGroupFileRecord();
+        file.setGroupId(group.getGroupId());
+        file.setExternalFileId("cloud-file-claim-1");
+        file.setShareUri("cloudreve://claim-1@share");
+        file.setFileName("packing-list.xlsx");
+        file.setRelativePath("");
+        file.setSizeBytes(4096L);
+        file.setUploaderUserId(owner.id());
+        assertEquals(1, cloudDriveGroupMapper.upsertFile(file));
+        assertEquals(1, cloudDriveGroupMapper.claimFactoryNotification(
+                group.getGroupId(), file.getExternalFileId()
+        ));
+        assertEquals(0, cloudDriveGroupMapper.claimFactoryNotification(
+                group.getGroupId(), file.getExternalFileId()
+        ));
+
+        file.setSizeBytes(8192L);
+        cloudDriveGroupMapper.upsertFile(file);
+        assertEquals(0, cloudDriveGroupMapper.claimFactoryNotification(
+                group.getGroupId(), file.getExternalFileId()
+        ));
+    }
+
+    @Test
+    @Order(9)
     void tenantMapperDeletesOnlyMatchingVersion() {
         TenantRecord tenant = new TenantRecord();
         tenant.setTenantId("88888888-8888-8888-8888-888888888888");
