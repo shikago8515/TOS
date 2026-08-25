@@ -253,6 +253,9 @@ release/server/tos-server-update-v<version>-<yyyyMMddHHmmss>-<gitShortSha>.tar.g
 ```text
 deploy/manifest.json
 deploy/apply-server-update.sh
+deploy/graceful-deploy-lib.sh
+deploy/configure-graceful-upstreams.sh
+deploy/nginx/tos-active-upstreams.conf.example
 app-version.json
 tms-backend/
 tms-frontend/dist/
@@ -283,6 +286,13 @@ deploy-tos
 ```
 
 `deploy-tos` 指向 `/home/obito_li/server-scripts/deploy-tos.sh`，通过 `TOS_GITEA_REMOTE_URL=ssh://git@gitea-tos/luenthai-ai/TOS.git` 使用只读 deploy key 免密拉取 Gitea `main`，再调用 `scripts/server/deploy-gitea-main.sh`。脚本会在服务器本地运行部署包检查、生成 `tos-server-update-*.tar.gz`，复制到 `~/TOS/.deploy_uploads/`，再部署到 `~/TOS` 并重建重启 `tos-backend`、`tos-frontend`。默认不重复运行前端/后端全量测试，必要时用 `TOS_RUN_DEPLOY_TESTS=1 deploy-tos` 显式开启；Docker 构建默认复用缓存，必要时用 `TOS_DOCKER_NO_CACHE=1 deploy-tos` 强制无缓存重建。
+
+默认 `TOS_GRACEFUL_DEPLOY_ENABLED=0`，保持原 Compose recreate 行为。只有已按
+`docs/server-deployment-runbook.md` 完成 Nginx active-upstream 一次性接入、权限校验和回滚演练的服务器，
+才允许以 `TOS_GRACEFUL_DEPLOY_ENABLED=1 deploy-tos` 启用 backend/frontend 无中断更新。该模式使用临时
+loopback `18001/18081`，最终仍回到正式 `18000/18080`；锁冲突、状态文件残留、候选 Image ID 不一致、
+连接排空超时或公开只读探针失败均 fail closed。当前只在自己的测试服务器启用并验收，北京服务器未启用，
+不得把本次分支部署到北京服务器。
 
 手动排障时可展开执行：
 
