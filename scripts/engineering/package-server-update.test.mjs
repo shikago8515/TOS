@@ -34,7 +34,9 @@ function runAgentPersistenceValidator(
   composeConfig,
   agentPersistenceDataDir = '/srv/tos/backend-data',
 ) {
-  return spawnSync('python', ['-c', source], {
+  const pythonCommand = resolveFixturePython()
+  assert(pythonCommand, 'Python is required for the Agent persistence fixture')
+  return spawnSync(pythonCommand, ['-c', source], {
     encoding: 'utf8',
     env: {
       ...process.env,
