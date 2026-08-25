@@ -58,6 +58,19 @@ async function readEventLog(path) {
   return (await readFile(path, 'utf8')).trim().split(/\r?\n/)
 }
 
+function assertEventsInOrder(events, expectedEvents) {
+  let previousIndex = -1
+  for (const expectedEvent of expectedEvents) {
+    const nextIndex = events.indexOf(expectedEvent, previousIndex + 1)
+    assert.notEqual(
+      nextIndex,
+      -1,
+      `Missing ordered event ${expectedEvent}; events were:\n${events.join('\n')}`,
+    )
+    previousIndex = nextIndex
+  }
+}
+
 function isCommandAvailable(command, runCommand = spawnSync) {
   const probe = runCommand(
     command,
@@ -651,6 +664,27 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -n "$EVENT_LOG" ]; then printf '%s\\n' health >> "$EVENT_LOG"; fi
 if [ -n "$HEALTH_MARKER" ]; then touch "$HEALTH_MARKER"; fi
+if [ "$GRACEFUL_ENABLED" = "1" ]; then
+  case "$url" in
+    http://127.0.0.1:18001/*)
+      printf '%s\\n' candidate-backend:ready >> "$EVENT_LOG"
+      if [ "$GRACEFUL_FAIL_STAGE" = "candidate-ready" ]; then exit 22; fi
+      ;;
+    http://127.0.0.1:18081/*)
+      printf '%s\\n' candidate-frontend:ready >> "$EVENT_LOG"
+      ;;
+    http://127.0.0.1:18000/*)
+      printf '%s\\n' formal-backend:ready >> "$EVENT_LOG"
+      if [ "$GRACEFUL_FAIL_STAGE" = "formal-ready" ]; then exit 22; fi
+      ;;
+    http://127.0.0.1:18080/*)
+      printf '%s\\n' formal-frontend:ready >> "$EVENT_LOG"
+      ;;
+    *api/system/config/installer-versions*)
+      printf '%s\\n' public-probe >> "$EVENT_LOG"
+      ;;
+  esac
+fi
 if [ -n "$headers_file" ]; then
   if [ "$method" = "POST" ] && [[ "$url" = *api/v1/auth/login ]]; then
     printf 'HTTP/1.1 403 Forbidden\\r\\nContent-Type: application/problem+json\\r\\n\\r\\n' > "$headers_file"
@@ -660,6 +694,9 @@ if [ -n "$headers_file" ]; then
 fi
 if [ -n "$output_file" ]; then
   case "$url" in
+    http://127.0.0.1:18000/*|http://127.0.0.1:18001/*) printf '%s\\n' '{"version":"1.2.3"}' > "$output_file" ;;
+    http://127.0.0.1:18080/*|http://127.0.0.1:18081/*) printf '%s\\n' '<!doctype html><html><body><div id="app"></div></body></html>' > "$output_file" ;;
+    *api/system/config/installer-versions*) printf '%s\\n' '{"latest":null}' > "$output_file" ;;
     *actuator/health/readiness*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
     *api/v1/auth/capabilities*) printf '%s\\n' '{"registrationEnabled":true,"passwordResetEnabled":true}' > "$output_file" ;;
     *api/v1/auth/login*) printf '%s\\n' '{"errorCode":"CSRF_TOKEN_INVALID"}' > "$output_file" ;;
@@ -683,9 +720,15 @@ async function createApplyPackageSkeleton(packageRoot) {
     new URL('../server/validate-backend-persistence.py', import.meta.url),
     'utf8',
   )
+  const gracefulDeployLibrary = await readFile(
+    new URL('../server/graceful-deploy-lib.sh', import.meta.url),
+    'utf8',
+  )
   await writeText(join(packageRoot, 'deploy', 'apply-server-update.sh'), applyScript)
   await chmod(join(packageRoot, 'deploy', 'apply-server-update.sh'), 0o755)
   await writeText(join(packageRoot, 'deploy', 'validate-backend-persistence.py'), validator)
+  await writeText(join(packageRoot, 'deploy', 'graceful-deploy-lib.sh'), gracefulDeployLibrary)
+  await chmod(join(packageRoot, 'deploy', 'graceful-deploy-lib.sh'), 0o755)
   await writeJson(join(packageRoot, 'deploy', 'manifest.json'), { version: '1.2.3' })
   for (const directory of ['api', 'data', 'modules', 'scripts', 'templates', 'utils']) {
     await writeText(join(packageRoot, 'tms-backend', directory, '.fixture'), 'fixture\n')
@@ -737,6 +780,8 @@ async function runServerApplyFixture(testContext, {
   cleanupFailureStep = '',
   stoppedStateOutput = 'false\n',
   composePreflightDelay = '0',
+  graceful = false,
+  gracefulFailStage = '',
 } = {}) {
   const bashCommand = resolveBehaviorBashCommand()
   const pythonCommand = resolveFixturePython()
@@ -765,6 +810,9 @@ async function runServerApplyFixture(testContext, {
   const buildImageIdFile = join(fixtureRoot, 'build-image-id.txt')
   const stoppedStateFile = join(fixtureRoot, 'stopped-state.txt')
   const packageArtifact = join(deploymentRoot, '.deploy_uploads', 'fixture-package.tar.gz')
+  const activeUpstreamFile = join(fixtureRoot, 'tos-active-upstreams.conf')
+  const candidateBackendContainerId = 'd'.repeat(64)
+  const candidateFrontendContainerId = 'e'.repeat(64)
 
   await createApplyPackageSkeleton(packageRoot)
   await createDeploymentSkeleton(deploymentRoot)
@@ -778,6 +826,14 @@ async function runServerApplyFixture(testContext, {
   await writeText(buildImageIdFile, buildImageIdOutput)
   await writeText(stoppedStateFile, stoppedStateOutput)
   await writeText(packageArtifact, 'fixture package\n')
+  await writeText(activeUpstreamFile, `upstream tos_backend_active {
+    server 127.0.0.1:18000;
+}
+
+upstream tos_frontend_active {
+    server 127.0.0.1:18080;
+}
+`)
 
   const jsonHostDataDir = hostDataDir
   const jsonHostUploadsDir = hostUploadsDir
@@ -830,11 +886,39 @@ case "$*" in
     exit 64
     ;;
   "docker compose -f docker-compose.tos.yml images -q tos-backend")
-    printf '%s\\n' legacy-compose-images >> "$EVENT_LOG"
-    printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"
+    if [ "$GRACEFUL_ENABLED" = "1" ]; then
+      printf '%s\\n' "$NEW_BUILD_IMAGE_ID"
+    else
+      printf '%s\\n' legacy-compose-images >> "$EVENT_LOG"
+      printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"
+    fi
+    ;;
+  "docker compose -f docker-compose.tos.yml images -q tos-frontend")
+    printf '%s\\n' "$NEW_BUILD_IMAGE_ID"
+    ;;
+  *" compose "*" run -d --no-deps --name tos-backend-candidate-fixture-deploy -p 127.0.0.1:18001:8000 tos-backend")
+    printf '%s\\n' candidate-backend:start >> "$EVENT_LOG"
+    printf '%s\\n' "$CANDIDATE_BACKEND_CONTAINER_ID"
+    ;;
+  *" compose "*" run -d --no-deps --name tos-frontend-candidate-fixture-deploy -p 127.0.0.1:18081:80 tos-frontend")
+    printf '%s\\n' candidate-frontend:start >> "$EVENT_LOG"
+    printf '%s\\n' "$CANDIDATE_FRONTEND_CONTAINER_ID"
+    ;;
+  "docker inspect --format {{.Image}} $CANDIDATE_BACKEND_CONTAINER_ID"|"docker inspect --format {{.Image}} $CANDIDATE_FRONTEND_CONTAINER_ID")
+    printf '%s\\n' "$NEW_BUILD_IMAGE_ID"
+    ;;
+  "docker rm -f $CANDIDATE_BACKEND_CONTAINER_ID")
+    printf '%s\\n' candidate-backend:cleanup >> "$EVENT_LOG"
+    ;;
+  "docker rm -f $CANDIDATE_FRONTEND_CONTAINER_ID")
+    printf '%s\\n' candidate-frontend:cleanup >> "$EVENT_LOG"
     ;;
   *" compose "*" up -d "*)
-    printf '%s\\n' up >> "$EVENT_LOG"
+    if [ "$GRACEFUL_ENABLED" = "1" ] && [[ "$*" = *" up -d tos-backend tos-frontend" ]]; then
+      printf '%s\\n' formal-up >> "$EVENT_LOG"
+    else
+      printf '%s\\n' up >> "$EVENT_LOG"
+    fi
     touch "$UP_MARKER"
     ;;
   "docker compose -f docker-compose.tos.yml ps -q tos-backend")
@@ -872,11 +956,55 @@ case "$*" in
     cat "$STOPPED_STATE_FILE"
     ;;
   "docker exec tos-backend printenv TMS_RELEASE_UPDATE_WRITE_TOKEN") exit 1 ;;
+  "install -m 0644 "*)
+    shift
+    /usr/bin/install "$@"
+    ;;
+  "mv -f -- "*)
+    shift
+    /usr/bin/mv "$@"
+    ;;
+  "rm -f -- "*)
+    shift
+    /usr/bin/rm "$@"
+    ;;
+  "nginx -t")
+    printf '%s\\n' nginx-test >> "$EVENT_LOG"
+    ;;
+  "systemctl reload nginx")
+    backend_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '1p')"
+    frontend_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '2p')"
+    printf 'switch:%s,%s\\n' "$backend_port" "$frontend_port" >> "$EVENT_LOG"
+    ;;
   *) exit 0 ;;
 esac
 `)
   await writeText(join(stubBin, 'docker'), '#!/bin/bash\nexit 0\n')
   await writeText(join(stubBin, 'curl'), successfulDeploymentCurlStub())
+  await writeText(join(stubBin, 'flock'), `#!/bin/bash
+printf '%s\\n' lock >> "$EVENT_LOG"
+exit 0
+`)
+  await writeText(join(stubBin, 'stat'), `#!/bin/bash
+if [ "$GRACEFUL_ENABLED" = "1" ] && [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a" ] && [ "$3" = "$ACTIVE_UPSTREAM_FILE" ]; then
+  printf '%s\\n' '0:0:644'
+  exit 0
+fi
+exec /usr/bin/stat "$@"
+`)
+  await writeText(join(stubBin, 'ss'), `#!/bin/bash
+port="$(printf '%s' "$*" | sed -n 's/.*sport = :\\([0-9][0-9]*\\).*/\\1/p')"
+printf 'drain:%s\\n' "$port" >> "$EVENT_LOG"
+if [ "$GRACEFUL_FAIL_STAGE" = "formal-drain" ] && [ "$port" = "18000" ]; then
+  printf '127.0.0.1:18000 127.0.0.1:50000\\n'
+fi
+`)
+  await writeText(join(stubBin, 'sleep'), `#!/bin/bash
+if [ "$GRACEFUL_ENABLED" = "1" ] && [ "$1" = "1" ]; then exit 0; fi
+exec /usr/bin/sleep "$@"
+`)
+  await writeText(join(stubBin, 'nginx'), '#!/bin/bash\nexit 0\n')
+  await writeText(join(stubBin, 'systemctl'), '#!/bin/bash\nexit 0\n')
   await writeText(join(stubBin, 'python3'), `#!/bin/bash
 printf '<call>' >> "$PYTHON_ARGV_LOG"
 printf '\\t%s' "$@" >> "$PYTHON_ARGV_LOG"
@@ -905,6 +1033,12 @@ exec /usr/bin/mv "$@"
     chmod(join(stubBin, 'sudo'), 0o755),
     chmod(join(stubBin, 'docker'), 0o755),
     chmod(join(stubBin, 'curl'), 0o755),
+    chmod(join(stubBin, 'flock'), 0o755),
+    chmod(join(stubBin, 'stat'), 0o755),
+    chmod(join(stubBin, 'ss'), 0o755),
+    chmod(join(stubBin, 'sleep'), 0o755),
+    chmod(join(stubBin, 'nginx'), 0o755),
+    chmod(join(stubBin, 'systemctl'), 0o755),
     chmod(join(stubBin, 'python3'), 0o755),
     chmod(join(stubBin, 'mv'), 0o755),
   ])
@@ -928,6 +1062,7 @@ exec /usr/bin/mv "$@"
       buildImageIdFile,
       stoppedStateFile,
       packageArtifact,
+      activeUpstreamFile,
       pythonCommand,
     }).map(([key, value]) => [key, value ? toBashArgumentPath(value) : value]),
   )
@@ -945,8 +1080,14 @@ exec /usr/bin/mv "$@"
     BUILD_IMAGE_ID_FILE: shellPaths.buildImageIdFile,
     STOPPED_STATE_FILE: shellPaths.stoppedStateFile,
     NEW_BUILD_IMAGE_REFERENCE: newBuildImageReference,
+    NEW_BUILD_IMAGE_ID: newBuildImageId,
     OLD_CONTAINER_IMAGE_ID: oldContainerImageId,
     FIXTURE_BACKEND_CONTAINER_ID: backendContainerId,
+    CANDIDATE_BACKEND_CONTAINER_ID: candidateBackendContainerId,
+    CANDIDATE_FRONTEND_CONTAINER_ID: candidateFrontendContainerId,
+    ACTIVE_UPSTREAM_FILE: shellPaths.activeUpstreamFile,
+    GRACEFUL_ENABLED: graceful ? '1' : '0',
+    GRACEFUL_FAIL_STAGE: gracefulFailStage,
     CLEANUP_FAILURE_STEP: cleanupFailureStep,
     COMPOSE_PREFLIGHT_DELAY: composePreflightDelay,
     FIXTURE_PYTHON: shellPaths.pythonCommand,
@@ -965,6 +1106,9 @@ exec /usr/bin/mv "$@"
     MSYS2_ARG_CONV_EXCL: '/app',
     DEPLOY_ID: 'fixture-deploy',
     PKG: shellPaths.packageArtifact,
+    TOS_GRACEFUL_DEPLOY_ENABLED: graceful ? '1' : '0',
+    TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE: shellPaths.activeUpstreamFile,
+    TOS_GRACEFUL_DRAIN_TIMEOUT_SECONDS: '60',
     TOS_PORTAL_PUBLIC_URL: 'https://tos.example.test/',
     TOS_IDENTITY_PUBLIC_BASE_URL: 'https://identity.example.test/',
     TOS_CLOUDREVE_PUBLIC_BASE_URL: 'https://files.example.test/',
@@ -1005,6 +1149,7 @@ exec /usr/bin/mv "$@"
     buildMarker,
     upMarker,
     healthMarker,
+    activeUpstreamFile,
   }
 }
 
@@ -1380,6 +1525,91 @@ test('graceful deploy writes a minimal atomic state file with mode 0600', async 
   assert.equal(state.deploy_id, 'fixture-deploy')
   assert.equal(state.phase, 'candidate-active')
   assert.equal(state.backend_port, 18001)
+})
+
+test('graceful server apply switches only after candidate readiness and drains before formal recreate', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    graceful: true,
+  })
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const events = await readEventLog(fixture.eventLog)
+  assertEventsInOrder(events, [
+    'lock',
+    'build',
+    'candidate-backend:start',
+    'candidate-frontend:start',
+    'candidate-backend:ready',
+    'candidate-frontend:ready',
+    'switch:18001,18081',
+    'public-probe',
+    'drain:18000',
+    'drain:18080',
+    'formal-up',
+    'formal-backend:ready',
+    'formal-frontend:ready',
+    'runtime-validator',
+    'switch:18000,18080',
+    'public-probe',
+    'drain:18001',
+    'drain:18081',
+    'candidate-backend:cleanup',
+    'candidate-frontend:cleanup',
+  ])
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18000/)
+  assert.match(activeConfig, /127\.0\.0\.1:18080/)
+})
+
+test('graceful server apply candidate failure leaves the formal upstream active', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    graceful: true,
+    gracefulFailStage: 'candidate-ready',
+    validatePersistence: null,
+    createHostDataDirectories: false,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18000/)
+  assert.match(activeConfig, /127\.0\.0\.1:18080/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('formal-up'), false)
+  assert.equal(events.includes('switch:18001,18081'), false)
+})
+
+test('graceful server apply formal drain timeout keeps the candidate upstream active', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    graceful: true,
+    gracefulFailStage: 'formal-drain',
+    validatePersistence: null,
+    createHostDataDirectories: false,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18001/)
+  assert.match(activeConfig, /127\.0\.0\.1:18081/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('formal-up'), false)
+  assert.equal(events.includes('candidate-backend:cleanup'), false)
+})
+
+test('graceful server apply formal readiness failure keeps the healthy candidate active', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    graceful: true,
+    gracefulFailStage: 'formal-ready',
+    validatePersistence: null,
+    createHostDataDirectories: false,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18001/)
+  assert.match(activeConfig, /127\.0\.0\.1:18081/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('formal-up'), true)
+  assert.equal(events.includes('candidate-backend:cleanup'), false)
 })
 
 test('builds deterministic server archive names', () => {
@@ -2038,6 +2268,9 @@ test('server apply script enforces identity and public URL preflight before chan
   assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
   assert.match(deployScript, /TOS_IDENTITY_PUBLIC_BASE_URL/)
   assert.match(deployScript, /TOS_CLOUDREVE_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /GRACEFUL_DEPLOY_ENABLED="\$\{TOS_GRACEFUL_DEPLOY_ENABLED:-0\}"/)
+  assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED must be exactly 0 or 1/)
+  assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED="\$GRACEFUL_DEPLOY_ENABLED"/)
   assert.match(deployScript, /TOS_PUBLIC_PROBE_ORIGIN:-/)
   assert.match(deployScript, /ipaddress\.ip_address\(parsed_probe\.hostname\)/)
   assert.match(deployScript, /TOS_PUBLIC_PROBE_ORIGIN must use a private or loopback IP address/)

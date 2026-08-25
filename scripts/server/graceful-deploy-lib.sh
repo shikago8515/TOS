@@ -288,12 +288,12 @@ graceful_start_candidate() {
   fi
 
   local actual_image_id
-  actual_image_id="$(docker inspect --format '{{.Image}}' "$container_id")" || {
-    docker rm -f "$container_id" >/dev/null 2>&1 || true
+  actual_image_id="$(sudo docker inspect --format '{{.Image}}' "$container_id")" || {
+    sudo docker rm -f "$container_id" >/dev/null 2>&1 || true
     return 1
   }
   if ! graceful_is_image_id "$actual_image_id" || [ "$actual_image_id" != "$expected_image_id" ]; then
-    docker rm -f "$container_id" >/dev/null 2>&1 || true
+    sudo docker rm -f "$container_id" >/dev/null 2>&1 || true
     graceful_error "candidate image id does not match the built service image"
     return 1
   fi
@@ -544,6 +544,6 @@ graceful_remove_candidates() {
     graceful_error "invalid frontend candidate container id"
     return 1
   }
-  docker rm -f "$backend_container_id" >/dev/null
-  docker rm -f "$frontend_container_id" >/dev/null
+  sudo docker rm -f "$backend_container_id" >/dev/null
+  sudo docker rm -f "$frontend_container_id" >/dev/null
 }
