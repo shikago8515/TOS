@@ -18,6 +18,7 @@ IDENTITY_LOCAL_READINESS_URL="${TOS_IDENTITY_LOCAL_READINESS_URL:-http://127.0.0
 ALLOW_SAME_ORIGIN_CLOUDREVE="${TOS_ALLOW_SAME_ORIGIN_CLOUDREVE:-0}"
 ALLOW_INSECURE_HTTP="${TOS_ALLOW_INSECURE_HTTP:-0}"
 USE_PREBUILT_IDENTITY_JAR="${TOS_USE_PREBUILT_IDENTITY_JAR:-0}"
+IDENTITY_RUNTIME_BASE="${TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine}"
 ENABLE_FASTAPI_IDENTITY="${TOS_ENABLE_FASTAPI_IDENTITY:-0}"
 ENABLE_IDENTITY_MINIO_SHARED="${TOS_ENABLE_IDENTITY_MINIO_SHARED:-0}"
 GRACEFUL_DEPLOY_ENABLED="${TOS_GRACEFUL_DEPLOY_ENABLED:-0}"
@@ -831,6 +832,11 @@ docker_compose() {
   sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
 }
 
+docker_compose_with_identity_runtime() {
+  # sudo 默认会清理自定义环境变量，因此需在提权后显式注入非敏感的镜像引用。
+  sudo env "TOS_IDENTITY_RUNTIME_BASE=$IDENTITY_RUNTIME_BASE" docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
+}
+
 if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ]; then
   test -f "$SRC/deploy/graceful-deploy-lib.sh" || {
     echo "Missing graceful deploy library in package" >&2
@@ -1196,8 +1202,8 @@ fi
 if [ "$GRACEFUL_DEPLOY_ENABLED" = "0" ]; then
   verify_formal_backend_contracts
 fi
-docker_compose build "${BUILD_ARGS[@]}" tos-identity
-docker_compose up -d tos-identity
+docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
+docker_compose_with_identity_runtime up -d tos-identity
 docker_compose ps
 
 wait_for_command "backend API" curl -fsS http://127.0.0.1:18000/

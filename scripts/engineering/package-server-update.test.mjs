@@ -2926,6 +2926,7 @@ test('server package frontend build uses the real npm CLI instead of local npm s
 
 test('server package builds the Identity JAR locally for the prebuilt runtime image', async () => {
   const packageScript = await readFile(new URL('./package-server-update.mjs', import.meta.url), 'utf8')
+  const applyScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
   const prebuiltDockerfile = await readFile(
     new URL('../../tms-identity-service/Dockerfile.prebuilt', import.meta.url),
     'utf8',
@@ -2957,6 +2958,11 @@ test('server package builds the Identity JAR locally for the prebuilt runtime im
     /TOS_IDENTITY_RUNTIME_BASE:\s*\$\{TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine\}/,
   )
   assert.match(prebuiltCompose, /test:\s*\["CMD-SHELL",\s*"kill -0 1"\]/)
+  assert.match(
+    applyScript,
+    /sudo env "TOS_IDENTITY_RUNTIME_BASE=\$IDENTITY_RUNTIME_BASE"\s+docker compose/,
+  )
+  assert.match(applyScript, /docker_compose_with_identity_runtime build "\$\{BUILD_ARGS\[@\]\}" tos-identity/)
 })
 
 test('rejects release notes that are not synced to the app version', async () => {
