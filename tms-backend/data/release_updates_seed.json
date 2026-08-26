@@ -1,5 +1,35 @@
 [
   {
+    "recordKey": "microsoft-login-n8n-demo-v1.0.0-beta.4.99-checkpoint-capability",
+    "version": "1.0.0-beta.4.99",
+    "releaseDate": "2026-08-25",
+    "category": "fixed",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "断点写入支持北京执行器专用能力令牌",
+    "description": "Ticket Statistics 的断点写入支持后端签发的精确 executor 路径和短期 capability 请求头；令牌只存在于专用 checkpoint 配置，不进入 URL、正文、日志或结果产物。"
+  },
+  {
+    "recordKey": "dispatch-automation-v1.0.0-beta.4.98-checkpoint-capability",
+    "version": "1.0.0-beta.4.98",
+    "releaseDate": "2026-08-25",
+    "category": "fixed",
+    "pageName": "Dispatch / Packing List",
+    "pagePath": "/web-automation/scenarios/packing-list-dispatch-automation",
+    "title": "断点请求不再被北京身份网关拦截",
+    "description": "Dispatch 与其 Packing List 下载链路现在从 attempt 响应转发精确 checkpoint 路径和能力令牌，本机执行器使用专用请求头写入进度，旧通用路径仍保持身份保护。"
+  },
+  {
+    "recordKey": "shipping-automation-demo-v1.0.0-beta.4.97-checkpoint-capability",
+    "version": "1.0.0-beta.4.97",
+    "releaseDate": "2026-08-25",
+    "category": "fixed",
+    "pageName": "验货报告与 Packing List 下载",
+    "pagePath": "/web-automation/scenarios/inspection-report-auto-download",
+    "title": "补齐本机执行器断点 capability 全链路",
+    "description": "验货报告和 Packing List 页面把 attempt 返回的 checkpointPath 与 checkpointToken 传给本机执行器；执行器校验专用路径并仅通过 X-TOS-Automation-Checkpoint-Token 请求头提交，避免启动前出现 Nginx 401。"
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-pdf-counts",
     "version": "1.0.0-beta.4.21",
     "releaseDate": "2026-07-30",
