@@ -1,23 +1,31 @@
 {
-  "version": "1.0.0-beta.3.174",
-  "date": "2026-08-25",
-  "noticeId": "2026-08-25-v1.0.0-beta.3.174-cloud-drive-notification-checkpoint",
-  "showPopup": false,
-  "added": [],
-  "improved": [
-    "收口 Eric 模块门面",
-    "提取 Eric 核对逻辑",
-    "提取 Eric YTIC 解析",
-    "提取 Eric 源文件处理",
-    "提取 Eric 工作簿工具"
+  "version": "1.0.0-beta.3.175",
+  "date": "2026-08-26",
+  "noticeId": "2026-08-26-v1.0.0-beta.3.175",
+  "showPopup": true,
+  "added": [
+    "打包服务器无中断发布工具",
+    "接入服务器无中断发布状态机",
+    "添加无中断发布安全原语",
+    "添加无中断发布 Nginx 接入",
+    "initialize default user quota at 20GB"
   ],
+  "improved": [],
   "fixed": [
-    "修复 YUEN TAI+XO 本机定时任务缺少原产地开关的问题；新建计划现在可独立选择自动填写或不填写，并将选择传给本机执行器。",
-    "修复共享云盘上传成功后未产生站内通知和邮件的问题；首次文件登记、通知 Inbox 与邮件 Outbox 现在同事务提交，重复登记不会重复发送。",
-    "修复北京身份网关上线后，验货报告、Packing List、Dispatch 和 Ticket Statistics 的本机执行器断点写入被 401 拦截的问题。",
-    "恢复 Eric 文件处理实例分派",
-    "保留 Eric 核对实例分派",
-    "加固跨项目质量门禁"
+    "避免身份上游非法 Host",
+    "支持旧无中断配置升级",
+    "实现身份服务无中断切换",
+    "扩展身份服务无中断上游",
+    "补齐本地定时任务原产地开关",
+    "保留 Identity 运行镜像参数",
+    "支持离线 Identity 运行镜像",
+    "按构建引用解析灰度镜像",
+    "隔离发布测试环境变量",
+    "补齐北京身份服务部署覆盖层",
+    "修复云盘通知与自动化断点鉴权",
+    "修复 TC INV 日期字段映射",
+    "修复处理结果下载失败",
+    "修复 iPlex 公式单价读取"
   ],
   "modules": [],
   "sections": []
