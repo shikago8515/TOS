@@ -414,7 +414,8 @@ PY
 
 verify_public_active_tos_routes() {
   wait_for_command "public TOS portal" verify_public_tos_portal \
-    && wait_for_command "public backend installer versions" verify_public_backend_installer_versions
+    && wait_for_command "public backend installer versions" verify_public_backend_installer_versions \
+    && wait_for_command "public identity capabilities" verify_public_identity_capabilities
 }
 
 verify_local_identity_readiness() {
@@ -904,11 +905,15 @@ verify_formal_backend_contracts() {
 remove_started_graceful_candidates() {
   local backend_container_id="${1:-}"
   local frontend_container_id="${2:-}"
+  local identity_container_id="${3:-}"
   if graceful_is_container_id "$backend_container_id"; then
     sudo docker rm -f "$backend_container_id" >/dev/null 2>&1 || true
   fi
   if graceful_is_container_id "$frontend_container_id"; then
     sudo docker rm -f "$frontend_container_id" >/dev/null 2>&1 || true
+  fi
+  if graceful_is_container_id "$identity_container_id"; then
+    sudo docker rm -f "$identity_container_id" >/dev/null 2>&1 || true
   fi
 }
 
@@ -926,17 +931,21 @@ require_graceful_candidate_port_free() {
   fi
 }
 
-apply_graceful_frontend_backend_update() {
+apply_graceful_server_update() {
   local backend_image_id=""
   local frontend_image_id=""
+  local identity_image_id=""
   local backend_candidate_id=""
   local frontend_candidate_id=""
+  local identity_candidate_id=""
   local candidate_suffix="${DEPLOY_ID:0:48}"
   local backend_candidate_name="tos-backend-candidate-$candidate_suffix"
   local frontend_candidate_name="tos-frontend-candidate-$candidate_suffix"
+  local identity_candidate_name="tos-identity-candidate-$candidate_suffix"
 
   graceful_resolve_service_image_id tos-backend backend_image_id || return 1
   graceful_resolve_service_image_id tos-frontend frontend_image_id || return 1
+  graceful_resolve_service_image_id tos-identity identity_image_id || return 1
 
   if ! graceful_start_candidate \
     tos-backend "$backend_candidate_name" \
@@ -948,55 +957,72 @@ apply_graceful_frontend_backend_update() {
     tos-frontend "$frontend_candidate_name" \
     "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" 80 \
     "$frontend_image_id" frontend_candidate_id; then
-    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id"
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
+    return 1
+  fi
+  if ! graceful_start_candidate \
+    tos-identity "$identity_candidate_name" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" 8080 \
+    "$identity_image_id" identity_candidate_id; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
     return 1
   fi
 
   if ! graceful_write_state \
     candidates-ready \
     "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
-    "$backend_candidate_id" "$frontend_candidate_id" \
-    "$backend_image_id" "$frontend_image_id"; then
-    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id"
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id"; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
     return 1
   fi
 
   if ! graceful_verify_backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$VERSION" ||
-    ! graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"; then
-    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id"
+    ! graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" ||
+    ! graceful_verify_identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
     rm -f -- "$TOS_GRACEFUL_STATE_FILE"
     return 1
   fi
 
   if ! graceful_switch_upstreams \
-    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"; then
-    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id"
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
     rm -f -- "$TOS_GRACEFUL_STATE_FILE"
     return 1
   fi
   if ! graceful_write_state \
     candidate-active \
     "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
-    "$backend_candidate_id" "$frontend_candidate_id" \
-    "$backend_image_id" "$frontend_image_id"; then
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id"; then
     graceful_switch_upstreams \
-      "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" || true
+      "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+      "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" || true
     return 1
   fi
 
   if ! verify_public_active_tos_routes; then
     if graceful_verify_backend "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$VERSION" &&
       graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" &&
+      graceful_verify_identity "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" &&
       graceful_switch_upstreams \
-        "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT"; then
+        "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+        "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT"; then
       graceful_write_state \
         formal-active \
         "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
-        "$backend_candidate_id" "$frontend_candidate_id" \
-        "$backend_image_id" "$frontend_image_id" || true
+        "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" \
+        "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+        "$backend_image_id" "$frontend_image_id" "$identity_image_id" || true
       if graceful_wait_for_drain candidate-backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" &&
-        graceful_wait_for_drain candidate-frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"; then
-        graceful_remove_candidates "$backend_candidate_id" "$frontend_candidate_id" || true
+        graceful_wait_for_drain candidate-frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" &&
+        graceful_wait_for_drain candidate-identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+        graceful_remove_candidates \
+          "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" || true
         rm -f -- "$TOS_GRACEFUL_STATE_FILE"
       fi
     fi
@@ -1005,15 +1031,18 @@ apply_graceful_frontend_backend_update() {
 
   graceful_wait_for_drain formal-backend "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" || return 1
   graceful_wait_for_drain formal-frontend "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" || return 1
+  graceful_wait_for_drain formal-identity "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" || return 1
   graceful_write_state \
     formal-replacing \
     "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
-    "$backend_candidate_id" "$frontend_candidate_id" \
-    "$backend_image_id" "$frontend_image_id" || return 1
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id" || return 1
 
-  docker_compose up -d tos-backend tos-frontend || return 1
+  docker_compose_with_identity_runtime up -d tos-backend tos-frontend tos-identity || return 1
   graceful_verify_backend "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$VERSION" || return 1
   graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" || return 1
+  graceful_verify_identity "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" || return 1
   verify_formal_backend_contracts || return 1
 
   if [ -n "$RUN_OBSERVER_SERVICE" ]; then
@@ -1022,35 +1051,42 @@ apply_graceful_frontend_backend_update() {
   fi
 
   if ! graceful_switch_upstreams \
-    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT"; then
+    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT"; then
     graceful_write_state \
       rollback-required \
       "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
-      "$backend_candidate_id" "$frontend_candidate_id" \
-      "$backend_image_id" "$frontend_image_id" || true
+      "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+      "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+      "$backend_image_id" "$frontend_image_id" "$identity_image_id" || true
     return 1
   fi
   graceful_write_state \
     formal-active \
     "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
-    "$backend_candidate_id" "$frontend_candidate_id" \
-    "$backend_image_id" "$frontend_image_id" || return 1
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id" || return 1
 
   if ! verify_public_active_tos_routes; then
     if graceful_switch_upstreams \
-      "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"; then
+      "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+      "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
       graceful_write_state \
         candidate-active \
         "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
-        "$backend_candidate_id" "$frontend_candidate_id" \
-        "$backend_image_id" "$frontend_image_id" || true
+        "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+        "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+        "$backend_image_id" "$frontend_image_id" "$identity_image_id" || true
     fi
     return 1
   fi
 
   graceful_wait_for_drain candidate-backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" || return 1
   graceful_wait_for_drain candidate-frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" || return 1
-  graceful_remove_candidates "$backend_candidate_id" "$frontend_candidate_id" || return 1
+  graceful_wait_for_drain candidate-identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" || return 1
+  graceful_remove_candidates \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" || return 1
   rm -f -- "$TOS_GRACEFUL_STATE_FILE"
 }
 
@@ -1091,6 +1127,7 @@ if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ]; then
   graceful_acquire_lock
   require_graceful_candidate_port_free backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT"
   require_graceful_candidate_port_free frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"
+  require_graceful_candidate_port_free identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"
 fi
 initialize_public_probe_dir
 mkdir -p backups .deploy_uploads/applied
@@ -1193,7 +1230,8 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
   fi
 fi
 if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ]; then
-  apply_graceful_frontend_backend_update
+  docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
+  apply_graceful_server_update
 elif [ -n "$RUN_OBSERVER_SERVICE" ]; then
   docker_compose up -d "$RUN_OBSERVER_SERVICE" tos-backend tos-frontend
 else
@@ -1201,9 +1239,9 @@ else
 fi
 if [ "$GRACEFUL_DEPLOY_ENABLED" = "0" ]; then
   verify_formal_backend_contracts
+  docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
+  docker_compose_with_identity_runtime up -d tos-identity
 fi
-docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
-docker_compose_with_identity_runtime up -d tos-identity
 docker_compose ps
 
 wait_for_command "backend API" curl -fsS http://127.0.0.1:18000/

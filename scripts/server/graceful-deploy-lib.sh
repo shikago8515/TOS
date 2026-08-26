@@ -6,6 +6,8 @@ TOS_GRACEFUL_BACKEND_FORMAL_PORT="${TOS_GRACEFUL_BACKEND_FORMAL_PORT-18000}"
 TOS_GRACEFUL_FRONTEND_FORMAL_PORT="${TOS_GRACEFUL_FRONTEND_FORMAL_PORT-18080}"
 TOS_GRACEFUL_BACKEND_CANDIDATE_PORT="${TOS_GRACEFUL_BACKEND_CANDIDATE_PORT-18001}"
 TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT="${TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT-18081}"
+TOS_GRACEFUL_IDENTITY_FORMAL_PORT="${TOS_GRACEFUL_IDENTITY_FORMAL_PORT-18089}"
+TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT="${TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT-18090}"
 TOS_GRACEFUL_DRAIN_TIMEOUT_SECONDS="${TOS_GRACEFUL_DRAIN_TIMEOUT_SECONDS-3600}"
 TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE="${TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE-/etc/nginx/conf.d/tos-active-upstreams.conf}"
 TOS_GRACEFUL_DEPLOY_ID="${TOS_GRACEFUL_DEPLOY_ID-deploy-$$}"
@@ -42,7 +44,8 @@ graceful_validate_output_variable() {
 graceful_render_upstreams() {
   local backend_port="$1"
   local frontend_port="$2"
-  local output_file="$3"
+  local identity_port="$3"
+  local output_file="$4"
   cat > "$output_file" <<EOF
 upstream tos_backend_active {
     server 127.0.0.1:${backend_port};
@@ -51,21 +54,28 @@ upstream tos_backend_active {
 upstream tos_frontend_active {
     server 127.0.0.1:${frontend_port};
 }
+
+upstream tos_identity_active {
+    server 127.0.0.1:${identity_port};
+}
 EOF
 }
 
-graceful_validate_port_pair() {
+graceful_validate_port_triplet() {
   local backend_port="$1"
   local frontend_port="$2"
+  local identity_port="$3"
   if [ "$backend_port" = "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" ] &&
-    [ "$frontend_port" = "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" ]; then
+    [ "$frontend_port" = "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" ] &&
+    [ "$identity_port" = "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" ]; then
     return 0
   fi
   if [ "$backend_port" = "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" ] &&
-    [ "$frontend_port" = "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" ]; then
+    [ "$frontend_port" = "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" ] &&
+    [ "$identity_port" = "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" ]; then
     return 0
   fi
-  graceful_error "unapproved graceful upstream port pair"
+  graceful_error "unapproved graceful upstream port triplet"
 }
 
 graceful_validate_active_upstream_file() {
@@ -88,7 +98,9 @@ graceful_validate_active_upstream_file() {
 
   python3 - "$active_file" \
     "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
-    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" <<'PY' || return 1
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" \
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" <<'PY' || return 1
 from pathlib import Path
 import sys
 
@@ -97,20 +109,23 @@ ports = tuple(int(value) for value in sys.argv[2:])
 source = path.read_text(encoding="utf-8")
 
 
-def render(backend_port: int, frontend_port: int) -> str:
+def render(backend_port: int, frontend_port: int, identity_port: int) -> str:
     return (
         "upstream tos_backend_active {\n"
         f"    server 127.0.0.1:{backend_port};\n"
         "}\n\n"
         "upstream tos_frontend_active {\n"
         f"    server 127.0.0.1:{frontend_port};\n"
+        "}\n\n"
+        "upstream tos_identity_active {\n"
+        f"    server 127.0.0.1:{identity_port};\n"
         "}\n"
     )
 
 
 allowed = {
-    render(ports[0], ports[1]),
-    render(ports[2], ports[3]),
+    render(ports[0], ports[1], ports[2]),
+    render(ports[3], ports[4], ports[5]),
 }
 if source not in allowed:
     raise SystemExit("active upstream file contains unapproved content")
@@ -120,12 +135,13 @@ PY
 graceful_assert_active_ports() {
   local backend_port="$1"
   local frontend_port="$2"
+  local identity_port="$3"
   local expected_file
   expected_file="$(mktemp)" || return 1
-  graceful_render_upstreams "$backend_port" "$frontend_port" "$expected_file"
+  graceful_render_upstreams "$backend_port" "$frontend_port" "$identity_port" "$expected_file"
   if ! cmp -s -- "$expected_file" "$TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE"; then
     rm -f -- "$expected_file"
-    graceful_error "active upstream ports do not match the expected pair"
+    graceful_error "active upstream ports do not match the expected triplet"
     return 1
   fi
   rm -f -- "$expected_file"
@@ -160,6 +176,10 @@ graceful_validate_configuration() {
     { graceful_error "backend candidate port must be 18001"; return 1; }
   [ "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" = "18081" ] ||
     { graceful_error "frontend candidate port must be 18081"; return 1; }
+  [ "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" = "18089" ] ||
+    { graceful_error "identity formal port must be 18089"; return 1; }
+  [ "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" = "18090" ] ||
+    { graceful_error "identity candidate port must be 18090"; return 1; }
   [[ "$TOS_GRACEFUL_DEPLOY_ID" =~ ^[A-Za-z0-9._-]{1,96}$ ]] ||
     { graceful_error "invalid graceful deploy id"; return 1; }
 
@@ -206,7 +226,10 @@ PY
     return 1
   }
   graceful_validate_active_upstream_file || return 1
-  graceful_assert_active_ports "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" || return 1
+  graceful_assert_active_ports \
+    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" \
+    "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" || return 1
   declare -F docker_compose >/dev/null || {
     graceful_error "docker_compose function is required"
     return 1
@@ -242,7 +265,7 @@ graceful_resolve_service_image_id() {
   local output_variable="$2"
   graceful_validate_output_variable "$output_variable" || return 1
   case "$service" in
-    tos-backend|tos-frontend) ;;
+    tos-backend|tos-frontend|tos-identity) ;;
     *) graceful_error "unsupported graceful service: $service"; return 1 ;;
   esac
 
@@ -284,10 +307,12 @@ graceful_start_candidate() {
   local output_variable="$6"
 
   case "$service:$host_port:$container_port" in
-    "tos-backend:$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT:8000"|"tos-frontend:$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT:80") ;;
+    "tos-backend:$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT:8000"|\
+    "tos-frontend:$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT:80"|\
+    "tos-identity:$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT:8080") ;;
     *) graceful_error "unsupported graceful candidate service or port mapping"; return 1 ;;
   esac
-  [[ "$container_name" =~ ^tos-(backend|frontend)-candidate-[A-Za-z0-9._-]{1,64}$ ]] || {
+  [[ "$container_name" =~ ^tos-(backend|frontend|identity)-candidate-[A-Za-z0-9._-]{1,64}$ ]] || {
     graceful_error "invalid candidate container name"
     return 1
   }
@@ -396,10 +421,47 @@ PY
   graceful_error "frontend did not become healthy on port $port"
 }
 
+graceful_verify_identity() {
+  local port="$1"
+  [ "$port" = "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" ] || [ "$port" = "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" ] || {
+    graceful_error "unapproved identity verification port"
+    return 1
+  }
+
+  local response_file status attempt
+  response_file="$(mktemp)" || return 1
+  for ((attempt = 1; attempt <= TOS_VERIFY_RETRIES; attempt += 1)); do
+    status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+      --max-time 15 "http://127.0.0.1:${port}/actuator/health/readiness")" || status=""
+    if [ "$status" = "200" ] && python3 - "$response_file" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+try:
+    payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, UnicodeError, json.JSONDecodeError):
+    raise SystemExit(1)
+if payload.get("status") != "UP":
+    raise SystemExit(1)
+PY
+    then
+      rm -f -- "$response_file"
+      return 0
+    fi
+    if [ "$attempt" -lt "$TOS_VERIFY_RETRIES" ]; then
+      sleep "$TOS_VERIFY_DELAY"
+    fi
+  done
+  rm -f -- "$response_file"
+  graceful_error "identity did not become ready on port $port"
+}
+
 graceful_switch_upstreams() {
   local backend_port="$1"
   local frontend_port="$2"
-  graceful_validate_port_pair "$backend_port" "$frontend_port" || return 1
+  local identity_port="$3"
+  graceful_validate_port_triplet "$backend_port" "$frontend_port" "$identity_port" || return 1
   graceful_validate_active_upstream_file || return 1
 
   local scratch_dir candidate_file backup_file next_file restore_file
@@ -409,7 +471,7 @@ graceful_switch_upstreams() {
   next_file="${TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE}.tos-next.$$"
   restore_file="${TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE}.tos-restore.$$"
   if ! cp -- "$TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE" "$backup_file" ||
-    ! graceful_render_upstreams "$backend_port" "$frontend_port" "$candidate_file"; then
+    ! graceful_render_upstreams "$backend_port" "$frontend_port" "$identity_port" "$candidate_file"; then
     rm -rf -- "$scratch_dir"
     return 1
   fi
@@ -443,14 +505,16 @@ graceful_switch_upstreams() {
   fi
 
   rm -rf -- "$scratch_dir"
-  graceful_assert_active_ports "$backend_port" "$frontend_port"
+  graceful_assert_active_ports "$backend_port" "$frontend_port" "$identity_port"
 }
 
 graceful_wait_for_drain() {
   local label="$1"
   local port="$2"
   case "$port" in
-    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT"|"$TOS_GRACEFUL_FRONTEND_FORMAL_PORT"|"$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT"|"$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT") ;;
+    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT"|"$TOS_GRACEFUL_FRONTEND_FORMAL_PORT"|\
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT"|"$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"|\
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT"|"$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT") ;;
     *) graceful_error "unapproved drain port"; return 1 ;;
   esac
   [[ "$label" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || {
@@ -479,16 +543,19 @@ graceful_write_state() {
   local phase="$1"
   local backend_port="$2"
   local frontend_port="$3"
-  local backend_container_id="$4"
-  local frontend_container_id="$5"
-  local backend_image_id="$6"
-  local frontend_image_id="$7"
+  local identity_port="$4"
+  local backend_container_id="$5"
+  local frontend_container_id="$6"
+  local identity_container_id="$7"
+  local backend_image_id="$8"
+  local frontend_image_id="$9"
+  local identity_image_id="${10}"
 
   case "$phase" in
     candidates-ready|candidate-active|formal-replacing|formal-active|rollback-required) ;;
     *) graceful_error "invalid graceful deploy phase"; return 1 ;;
   esac
-  graceful_validate_port_pair "$backend_port" "$frontend_port" || return 1
+  graceful_validate_port_triplet "$backend_port" "$frontend_port" "$identity_port" || return 1
   graceful_is_container_id "$backend_container_id" || {
     graceful_error "invalid backend candidate container id"
     return 1
@@ -497,12 +564,20 @@ graceful_write_state() {
     graceful_error "invalid frontend candidate container id"
     return 1
   }
+  graceful_is_container_id "$identity_container_id" || {
+    graceful_error "invalid identity candidate container id"
+    return 1
+  }
   graceful_is_image_id "$backend_image_id" || {
     graceful_error "invalid backend candidate image id"
     return 1
   }
   graceful_is_image_id "$frontend_image_id" || {
     graceful_error "invalid frontend candidate image id"
+    return 1
+  }
+  graceful_is_image_id "$identity_image_id" || {
+    graceful_error "invalid identity candidate image id"
     return 1
   }
 
@@ -515,8 +590,9 @@ graceful_write_state() {
   }
 
   python3 - "$TOS_GRACEFUL_STATE_FILE" "$TOS_GRACEFUL_DEPLOY_ID" "$phase" \
-    "$backend_port" "$frontend_port" "$backend_container_id" "$frontend_container_id" \
-    "$backend_image_id" "$frontend_image_id" <<'PY'
+    "$backend_port" "$frontend_port" "$identity_port" \
+    "$backend_container_id" "$frontend_container_id" "$identity_container_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id" <<'PY'
 import json
 import os
 from pathlib import Path
@@ -524,15 +600,18 @@ import sys
 
 target = Path(sys.argv[1])
 payload = {
-    "schema": 1,
+    "schema": 2,
     "deploy_id": sys.argv[2],
     "phase": sys.argv[3],
     "backend_port": int(sys.argv[4]),
     "frontend_port": int(sys.argv[5]),
-    "backend_container_id": sys.argv[6],
-    "frontend_container_id": sys.argv[7],
-    "backend_image_id": sys.argv[8],
-    "frontend_image_id": sys.argv[9],
+    "identity_port": int(sys.argv[6]),
+    "backend_container_id": sys.argv[7],
+    "frontend_container_id": sys.argv[8],
+    "identity_container_id": sys.argv[9],
+    "backend_image_id": sys.argv[10],
+    "frontend_image_id": sys.argv[11],
+    "identity_image_id": sys.argv[12],
 }
 temporary = target.with_name(f".{target.name}.tmp.{os.getpid()}")
 descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -556,6 +635,7 @@ PY
 graceful_remove_candidates() {
   local backend_container_id="$1"
   local frontend_container_id="$2"
+  local identity_container_id="$3"
   graceful_is_container_id "$backend_container_id" || {
     graceful_error "invalid backend candidate container id"
     return 1
@@ -564,6 +644,11 @@ graceful_remove_candidates() {
     graceful_error "invalid frontend candidate container id"
     return 1
   }
+  graceful_is_container_id "$identity_container_id" || {
+    graceful_error "invalid identity candidate container id"
+    return 1
+  }
   sudo docker rm -f "$backend_container_id" >/dev/null
   sudo docker rm -f "$frontend_container_id" >/dev/null
+  sudo docker rm -f "$identity_container_id" >/dev/null
 }

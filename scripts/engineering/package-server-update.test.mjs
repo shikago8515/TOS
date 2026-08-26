@@ -346,6 +346,7 @@ exit "$status"
 async function runGracefulDeployLibFixture(testContext, snippet, {
   activeBackendPort = 18000,
   activeFrontendPort = 18080,
+  activeIdentityPort = 18089,
   backendVersion = '1.2.3',
   candidateImageId = newBuildImageId,
   drainTimeout = '60',
@@ -377,6 +378,10 @@ async function runGracefulDeployLibFixture(testContext, snippet, {
 
 upstream tos_frontend_active {
     server 127.0.0.1:${activeFrontendPort};
+}
+
+upstream tos_identity_active {
+    server 127.0.0.1:${activeIdentityPort};
 }
 `)
   await writeText(establishedCountsFile, `${establishedCounts.join('\n')}\n`)
@@ -417,7 +422,7 @@ printf 'sleep:%s\\n' "$1" >> "$EVENT_LOG"
   await writeText(join(stubBin, 'docker'), `#!/bin/bash
 printf 'docker %s\\n' "$*" >> "$EVENT_LOG"
 case "$*" in
-  "image inspect --format {{.Id}} tos-tos-backend"|"image inspect --format {{.Id}} tos-tos-frontend") printf '%s\\n' "$EXPECTED_IMAGE_ID" ;;
+  "image inspect --format {{.Id}} tos-tos-backend"|"image inspect --format {{.Id}} tos-tos-frontend"|"image inspect --format {{.Id}} tos-identity-prebuilt:latest") printf '%s\\n' "$EXPECTED_IMAGE_ID" ;;
   "inspect --format {{.Image}} ${candidateContainerId}") printf '%s\\n' "$CANDIDATE_IMAGE_ID" ;;
   "rm -f ${candidateContainerId}") exit 0 ;;
   *) exit 64 ;;
@@ -438,6 +443,7 @@ done
 if [ -n "$output_file" ]; then
   case "$url" in
     *:18001/*) printf '{"version":"%s"}\\n' "$BACKEND_VERSION" > "$output_file" ;;
+    *:18090/*) printf '{"status":"UP"}\\n' > "$output_file" ;;
     *) printf '<!doctype html><html><body><div id="app"></div></body></html>\\n' > "$output_file" ;;
   esac
 fi
@@ -485,7 +491,7 @@ chmod 0644 "$runtime_active_upstream_file"
 docker_compose() {
   printf 'compose %s\n' "$*" >> "$EVENT_LOG"
   case "$*" in
-    "config --format json") printf '%s\n' '{"name":"tos","services":{"tos-backend":{},"tos-frontend":{}}}' ;;
+    "config --format json") printf '%s\n' '{"name":"tos","services":{"tos-backend":{},"tos-frontend":{},"tos-identity":{"image":"tos-identity-prebuilt:latest"}}}' ;;
     run\ -d\ --no-deps\ --name\ *\ -p\ 127.0.0.1:*) printf '%s\n' "$CANDIDATE_CONTAINER_ID" ;;
     *) return 64 ;;
   esac
@@ -606,6 +612,7 @@ function createComposeDocument({
         volumes,
       },
       'tos-frontend': { image },
+      'tos-identity': { image: 'tos-identity-prebuilt:latest' },
     },
   }
 }
@@ -677,6 +684,10 @@ if [ "$GRACEFUL_ENABLED" = "1" ]; then
     http://127.0.0.1:18081/*)
       printf '%s\\n' candidate-frontend:ready >> "$EVENT_LOG"
       ;;
+    http://127.0.0.1:18090/*)
+      printf '%s\\n' candidate-identity:ready >> "$EVENT_LOG"
+      if [ "$GRACEFUL_FAIL_STAGE" = "candidate-identity-ready" ]; then exit 22; fi
+      ;;
     http://127.0.0.1:18000/*)
       printf '%s\\n' formal-backend:ready >> "$EVENT_LOG"
       if [ "$GRACEFUL_FAIL_STAGE" = "formal-ready" ]; then exit 22; fi
@@ -684,8 +695,15 @@ if [ "$GRACEFUL_ENABLED" = "1" ]; then
     http://127.0.0.1:18080/*)
       printf '%s\\n' formal-frontend:ready >> "$EVENT_LOG"
       ;;
+    http://127.0.0.1:18089/*)
+      printf '%s\\n' formal-identity:ready >> "$EVENT_LOG"
+      if [ "$GRACEFUL_FAIL_STAGE" = "formal-identity-ready" ]; then exit 22; fi
+      ;;
     *api/system/config/installer-versions*)
       printf '%s\\n' public-probe >> "$EVENT_LOG"
+      ;;
+    *api/v1/auth/capabilities*)
+      printf '%s\\n' public-identity-probe >> "$EVENT_LOG"
       ;;
   esac
 fi
@@ -700,6 +718,7 @@ if [ -n "$output_file" ]; then
   case "$url" in
     http://127.0.0.1:18000/*|http://127.0.0.1:18001/*) printf '%s\\n' '{"version":"1.2.3"}' > "$output_file" ;;
     http://127.0.0.1:18080/*|http://127.0.0.1:18081/*) printf '%s\\n' '<!doctype html><html><body><div id="app"></div></body></html>' > "$output_file" ;;
+    http://127.0.0.1:18089/*|http://127.0.0.1:18090/*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
     *api/system/config/installer-versions*) printf '%s\\n' '{"latest":null}' > "$output_file" ;;
     *actuator/health/readiness*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
     *api/v1/auth/capabilities*) printf '%s\\n' '{"registrationEnabled":true,"passwordResetEnabled":true}' > "$output_file" ;;
@@ -817,6 +836,7 @@ async function runServerApplyFixture(testContext, {
   const activeUpstreamFile = join(fixtureRoot, 'tos-active-upstreams.conf')
   const candidateBackendContainerId = 'd'.repeat(64)
   const candidateFrontendContainerId = 'e'.repeat(64)
+  const candidateIdentityContainerId = 'f'.repeat(64)
 
   await createApplyPackageSkeleton(packageRoot)
   await createDeploymentSkeleton(deploymentRoot)
@@ -836,6 +856,10 @@ async function runServerApplyFixture(testContext, {
 
 upstream tos_frontend_active {
     server 127.0.0.1:18080;
+}
+
+upstream tos_identity_active {
+    server 127.0.0.1:18089;
 }
 `)
 
@@ -878,11 +902,19 @@ case "$*" in
     cat "$COMPOSE_JSON"
     ;;
   *" compose "*" build "*)
-    printf '%s\\n' build >> "$EVENT_LOG"
+    if [[ "$*" = *"tos-identity"* ]] && [[ "$*" != *"tos-backend"* ]]; then
+      printf '%s\\n' identity-build >> "$EVENT_LOG"
+    else
+      printf '%s\\n' build >> "$EVENT_LOG"
+    fi
     touch "$BUILD_MARKER"
     ;;
   "docker image inspect --format {{.Id}} $NEW_BUILD_IMAGE_REFERENCE")
     printf '%s\\n' image-inspect >> "$EVENT_LOG"
+    cat "$BUILD_IMAGE_ID_FILE"
+    ;;
+  "docker image inspect --format {{.Id}} tos-identity-prebuilt:latest")
+    printf '%s\\n' identity-image-inspect >> "$EVENT_LOG"
     cat "$BUILD_IMAGE_ID_FILE"
     ;;
   "docker image inspect --format {{.Id}} "*)
@@ -897,7 +929,11 @@ case "$*" in
     printf '%s\\n' candidate-frontend:start >> "$EVENT_LOG"
     printf '%s\\n' "$CANDIDATE_FRONTEND_CONTAINER_ID"
     ;;
-  "docker inspect --format {{.Image}} $CANDIDATE_BACKEND_CONTAINER_ID"|"docker inspect --format {{.Image}} $CANDIDATE_FRONTEND_CONTAINER_ID")
+  *" compose "*" run -d --no-deps --name tos-identity-candidate-fixture-deploy -p 127.0.0.1:18090:8080 tos-identity")
+    printf '%s\\n' candidate-identity:start >> "$EVENT_LOG"
+    printf '%s\\n' "$CANDIDATE_IDENTITY_CONTAINER_ID"
+    ;;
+  "docker inspect --format {{.Image}} $CANDIDATE_BACKEND_CONTAINER_ID"|"docker inspect --format {{.Image}} $CANDIDATE_FRONTEND_CONTAINER_ID"|"docker inspect --format {{.Image}} $CANDIDATE_IDENTITY_CONTAINER_ID")
     printf '%s\\n' "$NEW_BUILD_IMAGE_ID"
     ;;
   "docker rm -f $CANDIDATE_BACKEND_CONTAINER_ID")
@@ -906,8 +942,11 @@ case "$*" in
   "docker rm -f $CANDIDATE_FRONTEND_CONTAINER_ID")
     printf '%s\\n' candidate-frontend:cleanup >> "$EVENT_LOG"
     ;;
+  "docker rm -f $CANDIDATE_IDENTITY_CONTAINER_ID")
+    printf '%s\\n' candidate-identity:cleanup >> "$EVENT_LOG"
+    ;;
   *" compose "*" up -d "*)
-    if [ "$GRACEFUL_ENABLED" = "1" ] && [[ "$*" = *" up -d tos-backend tos-frontend" ]]; then
+    if [ "$GRACEFUL_ENABLED" = "1" ] && [[ "$*" = *" up -d tos-backend tos-frontend tos-identity" ]]; then
       printf '%s\\n' formal-up >> "$EVENT_LOG"
     else
       printf '%s\\n' up >> "$EVENT_LOG"
@@ -967,7 +1006,8 @@ case "$*" in
   "systemctl reload nginx")
     backend_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '1p')"
     frontend_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '2p')"
-    printf 'switch:%s,%s\\n' "$backend_port" "$frontend_port" >> "$EVENT_LOG"
+    identity_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '3p')"
+    printf 'switch:%s,%s,%s\\n' "$backend_port" "$frontend_port" "$identity_port" >> "$EVENT_LOG"
     ;;
   *) exit 0 ;;
 esac
@@ -1078,6 +1118,7 @@ exec /usr/bin/mv "$@"
     FIXTURE_BACKEND_CONTAINER_ID: backendContainerId,
     CANDIDATE_BACKEND_CONTAINER_ID: candidateBackendContainerId,
     CANDIDATE_FRONTEND_CONTAINER_ID: candidateFrontendContainerId,
+    CANDIDATE_IDENTITY_CONTAINER_ID: candidateIdentityContainerId,
     ACTIVE_UPSTREAM_FILE: shellPaths.activeUpstreamFile,
     GRACEFUL_ENABLED: graceful ? '1' : '0',
     GRACEFUL_FAIL_STAGE: gracefulFailStage,
@@ -1104,6 +1145,7 @@ exec /usr/bin/mv "$@"
     TOS_GRACEFUL_DRAIN_TIMEOUT_SECONDS: '60',
     TOS_PORTAL_PUBLIC_URL: 'https://tos.example.test/',
     TOS_IDENTITY_PUBLIC_BASE_URL: 'https://identity.example.test/',
+    TOS_IDENTITY_LOCAL_READINESS_URL: 'http://127.0.0.1:18089/actuator/health/readiness',
     TOS_CLOUDREVE_PUBLIC_BASE_URL: 'https://files.example.test/',
   }
   if (shellPaths.hostUploadsDir) {
@@ -1373,6 +1415,30 @@ test('graceful upstream configurator rejects a missing identity origin without m
   assert.equal(existsSync(fixture.eventLog), false)
 })
 
+test('graceful upstream configurator upgrades an existing backend and frontend setup with identity', async (testContext) => {
+  const originalSite = `server {
+    location /tos/desktop-api/ { proxy_pass http://tos_backend_active; }
+    location /tos/ { proxy_pass http://tos_frontend_active; }
+    location /identity/ { proxy_pass http://127.0.0.1:18089; }
+    location /cloudreve/ { proxy_pass http://127.0.0.1:15212; }
+}
+`
+  const fixture = await runGracefulNginxConfiguratorFixture(testContext, {
+    apply: true,
+    siteContent: originalSite,
+  })
+  if (!fixture) return
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const rewrittenSite = await readFile(fixture.siteFile, 'utf8')
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos_backend_active;/)
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos_frontend_active;/)
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos_identity_active;/)
+  assert.doesNotMatch(rewrittenSite, /http:\/\/127\.0\.0\.1:180(?:00|80|89)/)
+  const upstreamConfig = await readFile(fixture.upstreamFile, 'utf8')
+  assert.match(upstreamConfig, /upstream tos_identity_active[\s\S]*127\.0\.0\.1:18089/)
+})
+
 test('graceful upstream configurator rejects missing approved origins without mutation', async (testContext) => {
   const originalSite = `server {
     location /tos/desktop-api/ { proxy_pass http://127.0.0.1:18000; }
@@ -1451,7 +1517,7 @@ test('graceful deploy accepts only drain timeout 60 through 7200', async (testCo
 test('graceful deploy upstream switch restores the original file when nginx validation fails', async (testContext) => {
   const fixture = await runGracefulDeployLibFixture(
     testContext,
-    'graceful_switch_upstreams 18001 18081',
+    'graceful_switch_upstreams 18001 18081 18090',
     { nginxExitCode: 1 },
   )
   if (!fixture) return
@@ -1460,10 +1526,42 @@ test('graceful deploy upstream switch restores the original file when nginx vali
   const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
   assert.match(activeConfig, /127\.0\.0\.1:18000/)
   assert.match(activeConfig, /127\.0\.0\.1:18080/)
-  assert.doesNotMatch(activeConfig, /127\.0\.0\.1:18001|127\.0\.0\.1:18081/)
+  assert.match(activeConfig, /127\.0\.0\.1:18089/)
+  assert.doesNotMatch(activeConfig, /127\.0\.0\.1:18001|127\.0\.0\.1:18081|127\.0\.0\.1:18090/)
   const events = await readEventLog(fixture.eventLog)
   assert.equal(events.filter((event) => event === 'nginx-test').length, 2)
   assert.equal(events.includes('systemctl reload nginx'), false)
+})
+
+test('graceful deploy switches the complete backend, frontend, and identity upstream triplet', async (testContext) => {
+  const fixture = await runGracefulDeployLibFixture(
+    testContext,
+    'graceful_switch_upstreams 18001 18081 18090',
+  )
+  if (!fixture) return
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18001/)
+  assert.match(activeConfig, /127\.0\.0\.1:18081/)
+  assert.match(activeConfig, /127\.0\.0\.1:18090/)
+  assert.doesNotMatch(activeConfig, /127\.0\.0\.1:18000|127\.0\.0\.1:18080|127\.0\.0\.1:18089/)
+})
+
+test('graceful deploy rejects a mixed formal and candidate upstream triplet', async (testContext) => {
+  const fixture = await runGracefulDeployLibFixture(
+    testContext,
+    `if graceful_switch_upstreams 18001 18081 18089; then exit 90; fi
+    graceful_assert_active_ports 18000 18080 18089`,
+  )
+  if (!fixture) return
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18000/)
+  assert.match(activeConfig, /127\.0\.0\.1:18080/)
+  assert.match(activeConfig, /127\.0\.0\.1:18089/)
+  assert.equal(existsSync(fixture.eventLog), false)
 })
 
 test('graceful deploy rejects a candidate whose image id differs from the built service image', async (testContext) => {
@@ -1471,6 +1569,39 @@ test('graceful deploy rejects a candidate whose image id differs from the built 
     testContext,
     `candidate_id=""
     graceful_start_candidate tos-backend tos-backend-candidate-fixture 18001 8000 ${newBuildImageId} candidate_id`,
+    { candidateImageId: oldContainerImageId },
+  )
+  if (!fixture) return
+
+  assert.notEqual(fixture.result.status, 0)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes(`docker rm -f ${'d'.repeat(64)}`), true)
+  assert.equal(events.some((event) => event.startsWith('systemctl ')), false)
+})
+
+test('graceful deploy starts and verifies an identity candidate from the exact built image', async (testContext) => {
+  const fixture = await runGracefulDeployLibFixture(
+    testContext,
+    `identity_image_id=""
+    graceful_resolve_service_image_id tos-identity identity_image_id
+    [ "$identity_image_id" = "${newBuildImageId}" ]
+    identity_candidate_id=""
+    graceful_start_candidate tos-identity tos-identity-candidate-fixture 18090 8080 "$identity_image_id" identity_candidate_id
+    graceful_verify_identity 18090`,
+  )
+  if (!fixture) return
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('docker image inspect --format {{.Id}} tos-identity-prebuilt:latest'), true)
+  assert.equal(events.some((event) => event.includes('compose run -d --no-deps --name tos-identity-candidate-fixture -p 127.0.0.1:18090:8080 tos-identity')), true)
+})
+
+test('graceful deploy rejects an identity candidate whose image id differs from the built service image', async (testContext) => {
+  const fixture = await runGracefulDeployLibFixture(
+    testContext,
+    `candidate_id=""
+    graceful_start_candidate tos-identity tos-identity-candidate-fixture 18090 8080 ${newBuildImageId} candidate_id`,
     { candidateImageId: oldContainerImageId },
   )
   if (!fixture) return
@@ -1520,7 +1651,7 @@ test('graceful deploy drain waits for established connections to reach zero', as
 test('graceful deploy writes a minimal atomic state file with mode 0600', async (testContext) => {
   const fixture = await runGracefulDeployLibFixture(
     testContext,
-    `graceful_write_state candidate-active 18001 18081 ${'d'.repeat(64)} ${'e'.repeat(64)} ${newBuildImageId} sha256:${'f'.repeat(64)}`,
+    `graceful_write_state candidate-active 18001 18081 18090 ${'d'.repeat(64)} ${'e'.repeat(64)} ${'f'.repeat(64)} ${newBuildImageId} sha256:${'a'.repeat(64)} sha256:${'b'.repeat(64)}`,
   )
   if (!fixture) return
 
@@ -1535,13 +1666,18 @@ test('graceful deploy writes a minimal atomic state file with mode 0600', async 
     'frontend_container_id',
     'frontend_image_id',
     'frontend_port',
+    'identity_container_id',
+    'identity_image_id',
+    'identity_port',
     'phase',
     'schema',
   ])
-  assert.equal(state.schema, 1)
+  assert.equal(state.schema, 2)
   assert.equal(state.deploy_id, 'fixture-deploy')
   assert.equal(state.phase, 'candidate-active')
   assert.equal(state.backend_port, 18001)
+  assert.equal(state.identity_port, 18090)
+  assert.equal(state.identity_container_id, 'f'.repeat(64))
 })
 
 test('graceful server apply switches only after candidate readiness and drains before formal recreate', async (testContext) => {
@@ -1554,28 +1690,38 @@ test('graceful server apply switches only after candidate readiness and drains b
   assertEventsInOrder(events, [
     'lock',
     'build',
+    'identity-build',
     'candidate-backend:start',
     'candidate-frontend:start',
+    'candidate-identity:start',
     'candidate-backend:ready',
     'candidate-frontend:ready',
-    'switch:18001,18081',
+    'candidate-identity:ready',
+    'switch:18001,18081,18090',
     'public-probe',
+    'public-identity-probe',
     'drain:18000',
     'drain:18080',
+    'drain:18089',
     'formal-up',
     'formal-backend:ready',
     'formal-frontend:ready',
+    'formal-identity:ready',
     'runtime-validator',
-    'switch:18000,18080',
+    'switch:18000,18080,18089',
     'public-probe',
+    'public-identity-probe',
     'drain:18001',
     'drain:18081',
+    'drain:18090',
     'candidate-backend:cleanup',
     'candidate-frontend:cleanup',
+    'candidate-identity:cleanup',
   ])
   const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
   assert.match(activeConfig, /127\.0\.0\.1:18000/)
   assert.match(activeConfig, /127\.0\.0\.1:18080/)
+  assert.match(activeConfig, /127\.0\.0\.1:18089/)
 })
 
 test('graceful server apply candidate failure leaves the formal upstream active', async (testContext) => {
@@ -1592,7 +1738,25 @@ test('graceful server apply candidate failure leaves the formal upstream active'
   assert.match(activeConfig, /127\.0\.0\.1:18080/)
   const events = await readEventLog(fixture.eventLog)
   assert.equal(events.includes('formal-up'), false)
-  assert.equal(events.includes('switch:18001,18081'), false)
+  assert.equal(events.includes('switch:18001,18081,18090'), false)
+})
+
+test('graceful server apply identity candidate failure leaves the formal triplet active', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    graceful: true,
+    gracefulFailStage: 'candidate-identity-ready',
+    validatePersistence: null,
+    createHostDataDirectories: false,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18000/)
+  assert.match(activeConfig, /127\.0\.0\.1:18080/)
+  assert.match(activeConfig, /127\.0\.0\.1:18089/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('switch:18001,18081,18090'), false)
+  assert.equal(events.includes('candidate-identity:cleanup'), true)
 })
 
 test('graceful server apply formal drain timeout keeps the candidate upstream active', async (testContext) => {
@@ -1607,6 +1771,7 @@ test('graceful server apply formal drain timeout keeps the candidate upstream ac
   const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
   assert.match(activeConfig, /127\.0\.0\.1:18001/)
   assert.match(activeConfig, /127\.0\.0\.1:18081/)
+  assert.match(activeConfig, /127\.0\.0\.1:18090/)
   const events = await readEventLog(fixture.eventLog)
   assert.equal(events.includes('formal-up'), false)
   assert.equal(events.includes('candidate-backend:cleanup'), false)
@@ -1624,9 +1789,45 @@ test('graceful server apply formal readiness failure keeps the healthy candidate
   const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
   assert.match(activeConfig, /127\.0\.0\.1:18001/)
   assert.match(activeConfig, /127\.0\.0\.1:18081/)
+  assert.match(activeConfig, /127\.0\.0\.1:18090/)
   const events = await readEventLog(fixture.eventLog)
   assert.equal(events.includes('formal-up'), true)
   assert.equal(events.includes('candidate-backend:cleanup'), false)
+})
+
+test('graceful server apply formal identity readiness failure keeps the healthy candidate triplet active', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    graceful: true,
+    gracefulFailStage: 'formal-identity-ready',
+    validatePersistence: null,
+    createHostDataDirectories: false,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const activeConfig = await readFile(fixture.activeUpstreamFile, 'utf8')
+  assert.match(activeConfig, /127\.0\.0\.1:18001/)
+  assert.match(activeConfig, /127\.0\.0\.1:18081/)
+  assert.match(activeConfig, /127\.0\.0\.1:18090/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('formal-up'), true)
+  assert.equal(events.includes('candidate-identity:cleanup'), false)
+})
+
+test('graceful deployment documentation covers identity candidate and schema 2 recovery', async () => {
+  const [runbook, entrypoints, workflow] = await Promise.all([
+    readFile(new URL('../../docs/server-deployment-runbook.md', import.meta.url), 'utf8'),
+    readFile(new URL('../../docs/engineering-entrypoints.md', import.meta.url), 'utf8'),
+    readFile(new URL('../../docs/tos-ai-workflow.md', import.meta.url), 'utf8'),
+  ])
+
+  assert.doesNotMatch(runbook, /无中断模式只覆盖\s*\n?`tos-backend` 和 `tos-frontend`/)
+  assert.match(runbook, /identity[^\n]*`18089`[^\n]*`18090`/i)
+  assert.match(runbook, /"schema"\s*:\s*2/)
+  assert.match(runbook, /identity_container_id/)
+  assert.match(runbook, /identity_image_id/)
+  assert.match(runbook, /graceful_switch_upstreams 18000 18080 18089/)
+  assert.match(entrypoints, /identity[^\n]*18090/i)
+  assert.match(workflow, /backend\/frontend\/identity[^\n]*无中断/i)
 })
 
 test('builds deterministic server archive names', () => {
