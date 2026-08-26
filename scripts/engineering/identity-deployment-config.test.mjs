@@ -375,6 +375,10 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
   assert.match(source, /BACKEND_MANIFEST_WRITE/)
   assert.match(source, /\[ "\$backend_unauth" = 200 \]/)
   assert.match(source, /\[ "\$backend_manifest_write" = 403 \]/)
+  assert.match(source, /marker_start = block\.find\(begin_marker\)/)
+  assert.match(source, /marker_end = block\.find\(end_marker, marker_start\)/)
+  assert.match(source, /text = text\[:start \+ line_start\] \+ insertion \+ text\[start \+ line_end:\]/)
+  assert.doesNotMatch(source, /if "# BEGIN TOS JAVA AUTH" in block:\s*\n\s*return/)
 })
 
 test('Beijing identity keeps its database network and the existing shared MinIO network', async () => {

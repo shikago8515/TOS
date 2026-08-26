@@ -41,6 +41,14 @@ graceful_validate_output_variable() {
   [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || graceful_error "invalid output variable name"
 }
 
+graceful_mktemp_file() {
+  mktemp "${TMPDIR:-/tmp}/tos-graceful.XXXXXX"
+}
+
+graceful_mktemp_dir() {
+  mktemp -d "${TMPDIR:-/tmp}/tos-graceful.XXXXXX"
+}
+
 graceful_render_upstreams() {
   local backend_port="$1"
   local frontend_port="$2"
@@ -137,7 +145,7 @@ graceful_assert_active_ports() {
   local frontend_port="$2"
   local identity_port="$3"
   local expected_file
-  expected_file="$(mktemp)" || return 1
+  expected_file="$(graceful_mktemp_file)" || return 1
   graceful_render_upstreams "$backend_port" "$frontend_port" "$identity_port" "$expected_file"
   if ! cmp -s -- "$expected_file" "$TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE"; then
     rm -f -- "$expected_file"
@@ -358,7 +366,7 @@ graceful_verify_backend() {
   }
 
   local response_file status attempt
-  response_file="$(mktemp)" || return 1
+  response_file="$(graceful_mktemp_file)" || return 1
   for ((attempt = 1; attempt <= TOS_VERIFY_RETRIES; attempt += 1)); do
     status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
       --max-time 15 "http://127.0.0.1:${port}/")" || status=""
@@ -394,7 +402,7 @@ graceful_verify_frontend() {
   }
 
   local response_file status attempt
-  response_file="$(mktemp)" || return 1
+  response_file="$(graceful_mktemp_file)" || return 1
   for ((attempt = 1; attempt <= TOS_VERIFY_RETRIES; attempt += 1)); do
     status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
       --max-time 15 "http://127.0.0.1:${port}/")" || status=""
@@ -429,7 +437,7 @@ graceful_verify_identity() {
   }
 
   local response_file status attempt
-  response_file="$(mktemp)" || return 1
+  response_file="$(graceful_mktemp_file)" || return 1
   for ((attempt = 1; attempt <= TOS_VERIFY_RETRIES; attempt += 1)); do
     status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
       --max-time 15 "http://127.0.0.1:${port}/actuator/health/readiness")" || status=""
@@ -465,7 +473,7 @@ graceful_switch_upstreams() {
   graceful_validate_active_upstream_file || return 1
 
   local scratch_dir candidate_file backup_file next_file restore_file
-  scratch_dir="$(mktemp -d)" || return 1
+  scratch_dir="$(graceful_mktemp_dir)" || return 1
   candidate_file="$scratch_dir/active.conf"
   backup_file="$scratch_dir/previous.conf"
   next_file="${TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE}.tos-next.$$"

@@ -1004,10 +1004,8 @@ case "$*" in
     printf '%s\\n' nginx-test >> "$EVENT_LOG"
     ;;
   "systemctl reload nginx")
-    backend_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '1p')"
-    frontend_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '2p')"
-    identity_port="$(sed -n 's/.*127.0.0.1:\\([0-9][0-9]*\\).*/\\1/p' "$ACTIVE_UPSTREAM_FILE" | sed -n '3p')"
-    printf 'switch:%s,%s,%s\\n' "$backend_port" "$frontend_port" "$identity_port" >> "$EVENT_LOG"
+    mapfile -t active_ports < <(grep -oE '[0-9]+;' "$ACTIVE_UPSTREAM_FILE" | tr -d ';')
+    printf 'switch:%s,%s,%s\\n' "\${active_ports[0]}" "\${active_ports[1]}" "\${active_ports[2]}" >> "$EVENT_LOG"
     ;;
   *) exit 0 ;;
 esac
@@ -2430,6 +2428,9 @@ test('server apply script uses an explicit fail-closed Run Observer overlay gate
   assert.match(deployScript, /Missing Run Observer environment contract in package/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENABLED:-0/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENABLED must be exactly 0 or 1/)
+  assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER:-0/)
+  assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER must be exactly 0 or 1/)
+  assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER=1 requires TOS_RUN_OBSERVER_ENABLED=1/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENV_FILE is not set/)
   assert.match(deployScript, /Run Observer environment file does not exist/)
   assert.match(deployScript, /--env-file "\$RUN_OBSERVER_ENV_FILE"/)
@@ -2445,6 +2446,7 @@ test('server apply script uses an explicit fail-closed Run Observer overlay gate
   assert.match(deployScript, /Run Observer overlay or private environment is invalid/)
   assert.match(deployScript, /RUN_OBSERVER_SERVICE=""/)
   assert.match(deployScript, /RUN_OBSERVER_SERVICE="run-observer"/)
+  assert.match(deployScript, /Preserving the active Run Observer service and source/)
   assert.match(deployScript, /cp -a "\$SRC\/run-observer" run-observer/)
   assert.match(deployScript, /cp -a "\$SRC\/deploy\/run-observer\.compose\.yml" deploy\/run-observer\.compose\.yml/)
   assert.match(deployScript, /cp -a "\$SRC\/deploy\/run-observer\.env\.example" deploy\/run-observer\.env\.example/)
@@ -2740,6 +2742,10 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /TOS_ENABLE_FASTAPI_IDENTITY="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /TOS_ENABLE_IDENTITY_MINIO_SHARED="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENABLED="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
+  assert.match(deployScript, /GRACEFUL_DEPLOY_ENABLED="\$\{10:-0\}"/)
+  assert.match(deployScript, /PRESERVE_RUN_OBSERVER="\$\{11:-0\}"/)
+  assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED="\$GRACEFUL_DEPLOY_ENABLED"/)
+  assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER="\$PRESERVE_RUN_OBSERVER"/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENV_FILE=deploy\/private\/run-observer\.env/)
   assert.match(deployScript, /PUBLIC_PROBE_ORIGIN=http:\/\/172\.16\.8\.13/)
   assert.match(deployScript, /TOS_PUBLIC_PROBE_ORIGIN="\$PUBLIC_PROBE_ORIGIN"/)

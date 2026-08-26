@@ -22,6 +22,7 @@ IDENTITY_RUNTIME_BASE="${TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpin
 ENABLE_FASTAPI_IDENTITY="${TOS_ENABLE_FASTAPI_IDENTITY:-0}"
 ENABLE_IDENTITY_MINIO_SHARED="${TOS_ENABLE_IDENTITY_MINIO_SHARED:-0}"
 GRACEFUL_DEPLOY_ENABLED="${TOS_GRACEFUL_DEPLOY_ENABLED:-0}"
+PRESERVE_RUN_OBSERVER="${TOS_PRESERVE_RUN_OBSERVER:-0}"
 PUBLIC_PROBE_ORIGIN="${TOS_PUBLIC_PROBE_ORIGIN:-}"
 PORTAL_PROBE_URL=""
 BACKEND_INSTALLER_PROBE_URL=""
@@ -34,6 +35,10 @@ PERSISTENCE_VERIFICATION_ERROR="Backend data persistence verification failed."
 case "$GRACEFUL_DEPLOY_ENABLED" in
   0|1) ;;
   *) echo "TOS_GRACEFUL_DEPLOY_ENABLED must be exactly 0 or 1" >&2; exit 1 ;;
+esac
+case "$PRESERVE_RUN_OBSERVER" in
+  0|1) ;;
+  *) echo "TOS_PRESERVE_RUN_OBSERVER must be exactly 0 or 1" >&2; exit 1 ;;
 esac
 
 initialize_public_probe_dir() {
@@ -712,6 +717,10 @@ case "$RUN_OBSERVER_ENABLED" in
     exit 1
     ;;
 esac
+if [ "$PRESERVE_RUN_OBSERVER" = "1" ] && [ "$RUN_OBSERVER_ENABLED" != "1" ]; then
+  echo "TOS_PRESERVE_RUN_OBSERVER=1 requires TOS_RUN_OBSERVER_ENABLED=1" >&2
+  exit 1
+fi
 
 RUN_OBSERVER_SERVICE=""
 RUN_OBSERVER_ENV_FILE=""
@@ -814,7 +823,11 @@ PY
     echo "Refusing server update: Run Observer overlay must extend the existing tos-backend service" >&2
     exit 1
   fi
-  RUN_OBSERVER_SERVICE="run-observer"
+  if [ "$PRESERVE_RUN_OBSERVER" = "0" ]; then
+    RUN_OBSERVER_SERVICE="run-observer"
+  else
+    echo "Preserving the active Run Observer service and source during this deployment."
+  fi
 else
   : # AI monitoring will not be reported as active unless Run Observer is enabled.
 fi
@@ -1137,7 +1150,7 @@ cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"
 if [ -d tms-identity-service ]; then
   cp -a tms-identity-service "backups/tms-identity-service.$DEPLOY_ID"
 fi
-if [ -d run-observer ]; then
+if [ "$PRESERVE_RUN_OBSERVER" = "0" ] && [ -d run-observer ]; then
   cp -a run-observer "backups/run-observer.$DEPLOY_ID"
 fi
 if [ -f app-version.json ]; then
@@ -1174,11 +1187,13 @@ if [ "$USE_PREBUILT_IDENTITY_JAR" = "1" ]; then
   cp -a "$SRC/tms-identity-service/target/tms-identity-service-0.1.0-SNAPSHOT.jar" tms-identity-service/target/
 fi
 
-rm -rf run-observer
-cp -a "$SRC/run-observer" run-observer
-mkdir -p deploy
-cp -a "$SRC/deploy/run-observer.compose.yml" deploy/run-observer.compose.yml
-cp -a "$SRC/deploy/run-observer.env.example" deploy/run-observer.env.example
+if [ "$PRESERVE_RUN_OBSERVER" = "0" ]; then
+  rm -rf run-observer
+  cp -a "$SRC/run-observer" run-observer
+  mkdir -p deploy
+  cp -a "$SRC/deploy/run-observer.compose.yml" deploy/run-observer.compose.yml
+  cp -a "$SRC/deploy/run-observer.env.example" deploy/run-observer.env.example
+fi
 
 rm -rf tms-frontend/src tms-frontend/dist
 rm -f \
