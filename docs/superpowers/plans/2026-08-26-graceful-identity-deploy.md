@@ -27,20 +27,20 @@
 
 **Interfaces:**
 - Consumes: 服务器站点中已存在的 `http://127.0.0.1:18000`、`http://127.0.0.1:18080`、`http://127.0.0.1:18089` origin。
-- Produces: `tos_backend_active`、`tos_frontend_active`、`tos_identity_active` 三个 Nginx upstream；站点中的 identity proxy 统一指向 `http://tos_identity_active`。
+- Produces: `tos_backend_active`、`tos_frontend_active`、`tos-identity-active` 三个 Nginx upstream；站点中的 identity proxy 统一指向 `http://tos-identity-active`。identity upstream 使用不含下划线的 RFC 合法 Host，避免未显式覆盖 Host 的 `auth_request` 被身份服务拒绝为 400。
 
 - [ ] **Step 1: 写入失败测试**
 
 在 `package-server-update.test.mjs` 的 graceful 配置测试中增加真实契约断言：
 
 ```js
-assert.match(activeConfig, /upstream tos_identity_active/)
+assert.match(activeConfig, /upstream tos-identity-active/)
 assert.match(activeConfig, /127\.0\.0\.1:18089/)
-assert.match(rewrittenSite, /proxy_pass http:\/\/tos_identity_active\/api\/v1\/authz/)
+assert.match(rewrittenSite, /proxy_pass http:\/\/tos-identity-active\/api\/v1\/authz/)
 assert.doesNotMatch(rewrittenSite, /127\.0\.0\.1:18089/)
 ```
 
-另加用例：站点缺少 identity origin 或 upstream 模板缺少 `tos_identity_active` 时，配置器必须非零退出且不 reload Nginx。
+另加用例：站点缺少 identity origin 或 upstream 模板缺少 `tos-identity-active` 时，配置器必须非零退出且不 reload Nginx。
 
 - [ ] **Step 2: 运行定向测试并确认 RED**
 
@@ -65,7 +65,7 @@ upstream tos_frontend_active {
     server 127.0.0.1:18080;
 }
 
-upstream tos_identity_active {
+upstream tos-identity-active {
     server 127.0.0.1:18089;
 }
 ```

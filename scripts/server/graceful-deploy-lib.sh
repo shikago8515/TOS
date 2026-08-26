@@ -55,7 +55,7 @@ upstream tos_frontend_active {
     server 127.0.0.1:${frontend_port};
 }
 
-upstream tos_identity_active {
+upstream tos-identity-active {
     server 127.0.0.1:${identity_port};
 }
 EOF
@@ -117,7 +117,7 @@ def render(backend_port: int, frontend_port: int, identity_port: int) -> str:
         "upstream tos_frontend_active {\n"
         f"    server 127.0.0.1:{frontend_port};\n"
         "}\n\n"
-        "upstream tos_identity_active {\n"
+        "upstream tos-identity-active {\n"
         f"    server 127.0.0.1:{identity_port};\n"
         "}\n"
     )

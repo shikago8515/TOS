@@ -18,9 +18,9 @@
 
 - `tos_backend_active`：`18000` 或 `18001`
 - `tos_frontend_active`：`18080` 或 `18081`
-- `tos_identity_active`：`18089` 或 `18090`
+- `tos-identity-active`：`18089` 或 `18090`；名称必须保持 RFC 合法，避免 Nginx 默认把带下划线的 upstream 名写入 Host 后被身份服务拒绝。
 
-所有原来指向 `http://127.0.0.1:18089` 的 Nginx 身份服务代理，包括公开身份接口与 `/_tos_identity_authz`，改为指向 `http://tos_identity_active`。配置生成、校验和切换必须只接受完整的正式端口组三元组或候选端口组三元组，禁止混搭。
+所有原来指向 `http://127.0.0.1:18089` 的 Nginx 身份服务代理，包括公开身份接口与 `/_tos_identity_authz`，改为指向 `http://tos-identity-active`。配置生成、校验和切换必须只接受完整的正式端口组三元组或候选端口组三元组，禁止混搭。
 
 发布顺序如下：
 

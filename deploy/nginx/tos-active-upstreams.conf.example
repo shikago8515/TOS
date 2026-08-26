@@ -6,6 +6,6 @@ upstream tos_frontend_active {
     server 127.0.0.1:18080;
 }
 
-upstream tos_identity_active {
+upstream tos-identity-active {
     server 127.0.0.1:18089;
 }

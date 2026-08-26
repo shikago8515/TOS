@@ -380,7 +380,7 @@ upstream tos_frontend_active {
     server 127.0.0.1:${activeFrontendPort};
 }
 
-upstream tos_identity_active {
+upstream tos-identity-active {
     server 127.0.0.1:${activeIdentityPort};
 }
 `)
@@ -858,7 +858,7 @@ upstream tos_frontend_active {
     server 127.0.0.1:18080;
 }
 
-upstream tos_identity_active {
+upstream tos-identity-active {
     server 127.0.0.1:18089;
 }
 `)
@@ -1384,16 +1384,39 @@ test('graceful upstream configurator applies named backend, frontend, and identi
   const rewrittenSite = await readFile(fixture.siteFile, 'utf8')
   assert.match(rewrittenSite, /proxy_pass http:\/\/tos_backend_active;/)
   assert.match(rewrittenSite, /proxy_pass http:\/\/tos_frontend_active;/)
-  assert.match(rewrittenSite, /proxy_pass http:\/\/tos_identity_active;/)
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos-identity-active;/)
   assert.match(rewrittenSite, /proxy_pass http:\/\/127\.0\.0\.1:15212;/)
   assert.doesNotMatch(rewrittenSite, /http:\/\/127\.0\.0\.1:180(?:00|80|89)/)
   const upstreamConfig = await readFile(fixture.upstreamFile, 'utf8')
   assert.match(upstreamConfig, /upstream tos_backend_active[\s\S]*127\.0\.0\.1:18000/)
   assert.match(upstreamConfig, /upstream tos_frontend_active[\s\S]*127\.0\.0\.1:18080/)
-  assert.match(upstreamConfig, /upstream tos_identity_active[\s\S]*127\.0\.0\.1:18089/)
+  assert.match(upstreamConfig, /upstream tos-identity-active[\s\S]*127\.0\.0\.1:18089/)
   const events = await readEventLog(fixture.eventLog)
   assert.equal(events.includes('nginx-test'), true)
   assert.equal(events.includes('systemctl reload nginx'), true)
+})
+
+test('graceful upstream configurator uses an RFC-valid identity host for auth subrequests', async (testContext) => {
+  const originalSite = `server {
+    location /tos/desktop-api/ { proxy_pass http://127.0.0.1:18000; }
+    location /tos/ { proxy_pass http://127.0.0.1:18080; }
+    location = /_tos_identity_authz {
+        proxy_pass http://127.0.0.1:18089/api/v1/authz;
+    }
+}
+`
+  const fixture = await runGracefulNginxConfiguratorFixture(testContext, {
+    apply: true,
+    siteContent: originalSite,
+  })
+  if (!fixture) return
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const rewrittenSite = await readFile(fixture.siteFile, 'utf8')
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos-identity-active\/api\/v1\/authz;/)
+  assert.doesNotMatch(rewrittenSite, /tos_identity_active/)
+  const upstreamConfig = await readFile(fixture.upstreamFile, 'utf8')
+  assert.match(upstreamConfig, /upstream tos-identity-active[\s\S]*127\.0\.0\.1:18089/)
 })
 
 test('graceful upstream configurator rejects a missing identity origin without mutation', async (testContext) => {
@@ -1433,10 +1456,10 @@ test('graceful upstream configurator upgrades an existing backend and frontend s
   const rewrittenSite = await readFile(fixture.siteFile, 'utf8')
   assert.match(rewrittenSite, /proxy_pass http:\/\/tos_backend_active;/)
   assert.match(rewrittenSite, /proxy_pass http:\/\/tos_frontend_active;/)
-  assert.match(rewrittenSite, /proxy_pass http:\/\/tos_identity_active;/)
+  assert.match(rewrittenSite, /proxy_pass http:\/\/tos-identity-active;/)
   assert.doesNotMatch(rewrittenSite, /http:\/\/127\.0\.0\.1:180(?:00|80|89)/)
   const upstreamConfig = await readFile(fixture.upstreamFile, 'utf8')
-  assert.match(upstreamConfig, /upstream tos_identity_active[\s\S]*127\.0\.0\.1:18089/)
+  assert.match(upstreamConfig, /upstream tos-identity-active[\s\S]*127\.0\.0\.1:18089/)
 })
 
 test('graceful upstream configurator rejects missing approved origins without mutation', async (testContext) => {
