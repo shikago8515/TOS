@@ -134,14 +134,24 @@ import sys
 source = Path(sys.argv[1]).read_text(encoding="utf-8")
 backend_count = source.count("http://127.0.0.1:18000")
 frontend_count = source.count("http://127.0.0.1:18080")
-if backend_count < 1 or frontend_count < 1:
+identity_count = source.count("http://127.0.0.1:18089")
+if backend_count < 1 or frontend_count < 1 or identity_count < 1:
     raise SystemExit("missing approved TOS upstream origins")
 rewritten = source.replace("http://127.0.0.1:18000", "http://tos_backend_active")
 rewritten = rewritten.replace("http://127.0.0.1:18080", "http://tos_frontend_active")
-if "http://127.0.0.1:18000" in rewritten or "http://127.0.0.1:18080" in rewritten:
+rewritten = rewritten.replace("http://127.0.0.1:18089", "http://tos_identity_active")
+if any(origin in rewritten for origin in (
+    "http://127.0.0.1:18000",
+    "http://127.0.0.1:18080",
+    "http://127.0.0.1:18089",
+)):
     raise SystemExit("legacy TOS upstream origin remains")
 Path(sys.argv[2]).write_text(rewritten, encoding="utf-8", newline="\n")
-print(f"backend_matches={backend_count} frontend_matches={frontend_count}")
+print(
+    f"backend_matches={backend_count} "
+    f"frontend_matches={frontend_count} "
+    f"identity_matches={identity_count}"
+)
 PY
 }
 

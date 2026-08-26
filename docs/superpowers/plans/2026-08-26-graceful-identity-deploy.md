@@ -23,7 +23,6 @@
 **Files:**
 - Modify: `deploy/nginx/tos-active-upstreams.conf.example`
 - Modify: `scripts/server/configure-graceful-upstreams.sh`
-- Modify: `deploy/tos-identity/nginx-identity.locations.conf`
 - Test: `scripts/engineering/package-server-update.test.mjs`
 
 **Interfaces:**
@@ -71,7 +70,7 @@ upstream tos_identity_active {
 }
 ```
 
-`configure-graceful-upstreams.sh` 的 `rewrite_site()` 必须统计并替换三个 origin，输出 `identity_matches`，并拒绝任何遗留的 `127.0.0.1:18089`。同步把仓库身份 Nginx 模板中的两类 identity `proxy_pass` 改为命名 upstream，保持 URL path 与 header 不变。
+`configure-graceful-upstreams.sh` 的 `rewrite_site()` 必须统计并替换三个 origin，输出 `identity_matches`，并拒绝任何遗留的 `127.0.0.1:18089`。通用 `deploy/tos-identity/nginx-identity.locations.conf` 继续保留独立部署默认值，避免未接入 active upstream 的非 graceful 服务器出现无效 Nginx 配置。
 
 - [ ] **Step 4: 运行测试并确认 GREEN**
 
@@ -86,7 +85,7 @@ Expected: PASS，失败场景不产生 `systemctl reload nginx` 事件。
 - [ ] **Step 5: 提交本任务**
 
 ```bash
-git add deploy/nginx/tos-active-upstreams.conf.example deploy/tos-identity/nginx-identity.locations.conf scripts/server/configure-graceful-upstreams.sh scripts/engineering/package-server-update.test.mjs
+git add deploy/nginx/tos-active-upstreams.conf.example scripts/server/configure-graceful-upstreams.sh scripts/engineering/package-server-update.test.mjs docs/superpowers/plans/2026-08-26-graceful-identity-deploy.md
 git commit -m "fix: 扩展身份服务无中断上游"
 ```
 
@@ -354,4 +353,3 @@ Expected: 全部通过且工作区只包含计划内改动。
 - [ ] **Step 6: 合并 Gitea PR 到 `main` 并核验远端**
 
 测试服零中断验收通过后，通过 Gitea 合并 PR；随后 fetch 并核验 `gitea/main` 包含功能分支 tip。未经新的明确要求，不把合并后的 `main` 再部署到北京服务器。
-
