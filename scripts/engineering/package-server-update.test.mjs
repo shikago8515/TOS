@@ -1964,7 +1964,7 @@ test('public server apply validates all three mounts before and after deployment
     'container-id',
     'container-inspect',
     'runtime-validator',
-    'build',
+    'identity-build',
     'up',
     'health',
     'health',
