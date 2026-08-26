@@ -55,7 +55,7 @@ from utils.ticket_owner_schedule_auxiliary_files import (
     replace_schedule_auxiliary_files,
     store_schedule_auxiliary_files,
 )
-from utils.request_identity import DataScope, require_portal_data_scope
+from utils.request_identity import DataScope, require_workspace_data_scope
 
 
 router = APIRouter(
@@ -70,6 +70,7 @@ SCHEDULE_NOTIFICATION_EMAIL_OPTION = "notificationEmail"
 DEFAULT_NOTIFICATION_EMAIL = "lupen_lu@dg.luenthai.com"
 NOTIFICATION_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 TICKET_OWNER_AUTOMATION_ID = "ticket-owner-statistics"
+TICKET_OWNER_WORKSPACE_CODE = "jane"
 TICKET_OWNER_BUCKET_KEY = "ticket_owner_statistics"
 TICKET_OWNER_OBJECT_ROOT = "ticket-owner-statistics"
 MICROSOFT_CREDENTIAL_MODULE_IDS = (
@@ -102,16 +103,8 @@ class ScheduledJobCompletePayload(BaseModel):
 
 @router.get("/schedules")
 def read_ticket_owner_schedules(request: Request) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
-    if scope.is_legacy_all:
-        owner_key = _require_ui_owner(request)
-        rows = [
-            row
-            for row in list_ticket_owner_schedules()
-            if _schedule_belongs_to(row, owner_key)
-        ]
-    else:
-        rows = list_ticket_owner_schedules(scope=scope)
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+    rows = _call_with_optional_scope(list_ticket_owner_schedules, scope=scope)
     schedules = [_schedule_payload(row) for row in rows]
     return {
         "ok": True,
@@ -124,15 +117,13 @@ def add_ticket_owner_schedule(
     payload: TicketOwnerSchedulePayload,
     request: Request,
 ) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
     normalized = _normalize_schedule_payload(payload)
     store_scope = None if scope.is_legacy_all else scope
-    if scope.is_legacy_all:
-        normalized["options"][SCHEDULE_OWNER_OPTION] = _require_ui_owner(request)
     _call_with_optional_scope(
         _assert_account_ready,
         normalized["account_key"],
-        scope=store_scope,
+        scope=scope.for_owner_data(),
     )
     try:
         normalized["next_run_at"] = compute_next_run_at(normalized)
@@ -155,21 +146,18 @@ def edit_ticket_owner_schedule(
     payload: TicketOwnerSchedulePayload,
     request: Request,
 ) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
-    owner = _require_ui_owner(request) if scope.is_legacy_all else scope
-    current = _get_owned_schedule(schedule_id, owner)
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+    current = _get_accessible_schedule(schedule_id, scope)
     normalized = _normalize_schedule_payload(payload)
     normalized["options"] = preserve_schedule_auxiliary_files(
         current.get("options"),
         normalized.get("options"),
     )
     store_scope = None if scope.is_legacy_all else scope
-    if scope.is_legacy_all:
-        normalized["options"][SCHEDULE_OWNER_OPTION] = owner
     _call_with_optional_scope(
         _assert_account_ready,
         normalized["account_key"],
-        scope=store_scope,
+        scope=_job_owner_scope(current),
     )
     try:
         row = _call_with_optional_scope(
@@ -193,9 +181,8 @@ async def replace_ticket_owner_schedule_auxiliary_files(
     request: Request,
     files: list[UploadFile] = File(...),
 ) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
-    owner = _require_ui_owner(request) if scope.is_legacy_all else scope
-    schedule = _get_owned_schedule(schedule_id, owner)
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+    schedule = _get_accessible_schedule(schedule_id, scope)
     try:
         normalized_type, stored_files = await store_schedule_auxiliary_files(
             schedule_id,
@@ -231,9 +218,8 @@ def remove_ticket_owner_schedule_auxiliary_files(
     file_type: str,
     request: Request,
 ) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
-    owner = _require_ui_owner(request) if scope.is_legacy_all else scope
-    schedule = _get_owned_schedule(schedule_id, owner)
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+    schedule = _get_accessible_schedule(schedule_id, scope)
     try:
         options = clear_schedule_auxiliary_files(schedule.get("options"), file_type)
     except ValueError as exc:
@@ -255,9 +241,8 @@ def remove_ticket_owner_schedule(
     schedule_id: str,
     request: Request,
 ) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
-    owner = _require_ui_owner(request) if scope.is_legacy_all else scope
-    _get_owned_schedule(schedule_id, owner)
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+    _get_accessible_schedule(schedule_id, scope)
     return {
         "ok": True,
         "scheduleId": schedule_id,
@@ -274,14 +259,13 @@ def run_ticket_owner_schedule_now(
     schedule_id: str,
     request: Request,
 ) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
-    owner = _require_ui_owner(request) if scope.is_legacy_all else scope
-    schedule = _get_owned_schedule(schedule_id, owner)
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+    schedule = _get_accessible_schedule(schedule_id, scope)
     store_scope = None if scope.is_legacy_all else scope
     _call_with_optional_scope(
         _assert_account_ready,
         str(schedule.get("account_key") or "default"),
-        scope=store_scope,
+        scope=_job_owner_scope(schedule),
     )
     job = _call_with_optional_scope(
         queue_ticket_owner_job,
@@ -307,24 +291,18 @@ def read_ticket_owner_schedule_jobs(
     scheduleId: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
 ) -> dict[str, Any]:
-    scope = require_portal_data_scope(request).for_owner_data()
-    if scope.is_legacy_all:
-        owner_key = _require_ui_owner(request)
-        if scheduleId:
-            _get_owned_schedule(scheduleId, owner_key)
-        job_rows = [
-            row
-            for row in list_ticket_owner_jobs(schedule_id=scheduleId, limit=200)
-            if _schedule_belongs_to(row, owner_key)
-        ][:limit]
-    else:
-        if scheduleId:
-            _get_owned_schedule(scheduleId, scope)
-        job_rows = list_ticket_owner_jobs(
+    scope = require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+    if scheduleId:
+        _get_accessible_schedule(scheduleId, scope)
+    job_rows = (
+        list_ticket_owner_jobs(schedule_id=scheduleId, limit=limit)
+        if scope.is_legacy_all
+        else list_ticket_owner_jobs(
             schedule_id=scheduleId,
             limit=limit,
             scope=scope,
         )
+    )
     files_by_run_id = list_automation_run_files_for_runs([
         str(row.get("run_id") or "")
         for row in job_rows
@@ -389,7 +367,10 @@ def read_ticket_owner_schedule_job_payload(
         raise HTTPException(status_code=409, detail="定时任务当前状态不允许执行。")
 
     try:
-        username, password, source_module_id = _resolve_credentials(job.get("account_key") or "default")
+        username, password, source_module_id = _resolve_credentials(
+            job.get("account_key") or "default",
+            _job_owner_scope(job),
+        )
     except Exception as exc:
         message = _exception_message(exc, "读取账号档案失败，定时任务无法开始。")
         _finalize_job_records(
@@ -604,6 +585,7 @@ def _create_job_run_records(job: dict[str, Any]) -> None:
     batch_id = str(job["batch_id"])
     attempt_id = str(job["attempt_id"])
     schedule_name = str(job.get("schedule_name") or "Ticket ownership 定时任务")
+    job_scope = _job_owner_scope(job)
     create_automation_run({
         "run_id": run_id,
         "automation_id": TICKET_OWNER_AUTOMATION_ID,
@@ -612,7 +594,7 @@ def _create_job_run_records(job: dict[str, Any]) -> None:
         "status": "running",
         "message": "n8n 已触发北京服务器 Ticket ownership 定时采集。",
         "started_at": datetime.utcnow(),
-    })
+    }, scope=job_scope)
     # Missed schedules may carry an old scheduled_for value. Storage is grouped
     # by the actual Beijing execution day, never by the historical due date.
     date_folder = _as_beijing(datetime.utcnow()).strftime("%Y-%m-%d")
@@ -639,7 +621,7 @@ def _create_job_run_records(job: dict[str, Any]) -> None:
         },
         "bucket": get_minio_bucket(TICKET_OWNER_BUCKET_KEY),
         "object_prefix": object_prefix,
-    })
+    }, scope=job_scope)
     create_automation_batch_attempt({
         "attempt_id": attempt_id,
         "batch_id": batch_id,
@@ -648,7 +630,7 @@ def _create_job_run_records(job: dict[str, Any]) -> None:
         "status": "running",
         "message": "n8n scheduled attempt created",
         "started_at": datetime.utcnow(),
-    })
+    }, scope=job_scope)
 
 
 def _normalize_schedule_payload(payload: TicketOwnerSchedulePayload) -> dict[str, Any]:
@@ -773,20 +755,37 @@ def _require_ui_owner(request: Request) -> str:
     )
 
 
-def _get_owned_schedule(
+def _get_accessible_schedule(
     schedule_id: str,
-    owner: DataScope | str,
+    access_scope: DataScope | str,
 ) -> dict[str, Any]:
-    if isinstance(owner, DataScope):
-        row = get_ticket_owner_schedule(schedule_id, scope=owner)
+    if isinstance(access_scope, DataScope):
+        row = get_ticket_owner_schedule(schedule_id, scope=access_scope)
         belongs = bool(row)
     else:
         row = get_ticket_owner_schedule(schedule_id)
-        belongs = bool(row) and _schedule_belongs_to(row or {}, owner)
+        belongs = bool(row) and _schedule_belongs_to(row or {}, access_scope)
     if not row or not belongs:
         # Do not reveal whether another user's schedule exists.
         raise HTTPException(status_code=404, detail="定时计划不存在。")
     return row
+
+
+def _job_owner_scope(job: dict[str, Any]) -> DataScope | None:
+    """恢复定时计划创建人归属，供 n8n 服务端运行及归档使用。"""
+
+    tenant_id = str(job.get("tenant_id") or "").strip()
+    owner_user_id = str(job.get("owner_user_id") or "").strip()
+    owner_username = str(job.get("owner_username_snapshot") or "").strip()
+    if not tenant_id or not owner_user_id or not owner_username:
+        return None
+    return DataScope(
+        tenant_id=tenant_id,
+        user_id=owner_user_id,
+        username=owner_username,
+        permissions=("tos.portal.use",),
+        visibility="owner",
+    )
 
 
 def _schedule_belongs_to(row: dict[str, Any], owner_key: str) -> bool:

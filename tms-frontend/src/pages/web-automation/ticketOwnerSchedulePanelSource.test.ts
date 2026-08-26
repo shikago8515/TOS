@@ -12,10 +12,10 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
     expect(source).toContain('runTime: normalizeTicketOwnerRunTime(form.runTime)')
   })
 
-  it('queues a selected schedule through the remote scheduler API', () => {
+  it('queues a selected schedule through the environment-appropriate scheduler API', () => {
     expect(source).toContain('立即触发')
     expect(source).toContain('/run-now`')
-    expect(source).toContain("backendTarget: 'remote'")
+    expect(source).toContain('backendTarget: schedulerBackendTarget')
     expect(source).toContain('startTriggeredJobPolling')
   })
 
@@ -76,5 +76,6 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
     expect(source).toContain('Promise.allSettled')
     expect(source).toContain('schedules.value = (schedulePayload.schedules || []).map')
     expect(source).toContain('定时任务已加载，但历史结果读取失败')
+    expect(source).toContain('`${API_ROOT}/jobs?limit=200`')
   })
 })

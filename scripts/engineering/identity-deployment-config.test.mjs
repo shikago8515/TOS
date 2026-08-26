@@ -112,6 +112,7 @@ test('Source Agent public routes bypass only Java browser auth and keep a dedica
       'X-TOS-Username',
       'X-TOS-Roles',
       'X-TOS-Permissions',
+      'X-TOS-Workspace-Codes',
       'X-TOS-Proxy-Secret',
       'X-TOS-Gateway-Secret',
       'Remote-User',
@@ -299,6 +300,7 @@ test('FastAPI include has exactly one Java auth_request and overwrites trusted i
     'X-TOS-Username',
     'X-TOS-Roles',
     'X-TOS-Permissions',
+    'X-TOS-Workspace-Codes',
   ]) {
     assert.match(source, new RegExp(`^\\s*proxy_set_header\\s+${header}\\s+\\$tos_identity_`, 'mi'))
   }

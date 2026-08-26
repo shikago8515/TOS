@@ -5,6 +5,7 @@ import com.luenthai.tos.identity.common.error.BusinessException;
 import com.luenthai.tos.identity.common.error.ErrorCode;
 import com.luenthai.tos.identity.common.model.PermissionCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
+import com.luenthai.tos.identity.user.service.WorkspaceService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import org.springframework.http.HttpHeaders;
@@ -24,9 +25,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthorizationController {
 
     private final IdentityProperties properties;
+    private final WorkspaceService workspaceService;
 
-    public AuthorizationController(IdentityProperties properties) {
+    public AuthorizationController(IdentityProperties properties, WorkspaceService workspaceService) {
         this.properties = properties;
+        this.workspaceService = workspaceService;
     }
 
     /**
@@ -50,6 +53,10 @@ public class AuthorizationController {
                 .header("X-TOS-Tenant-Id", principal.tenantId())
                 .header("X-TOS-Roles", String.join(",", principal.roleCodes()))
                 .header("X-TOS-Permissions", String.join(",", principal.permissions()))
+                .header(
+                        "X-TOS-Workspace-Codes",
+                        String.join(",", workspaceService.listWorkspaceCodes(principal.userId()))
+                )
                 .build();
     }
 

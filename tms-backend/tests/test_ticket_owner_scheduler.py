@@ -11,7 +11,9 @@ from api.ticket_owner_scheduler_api import (
     SCHEDULE_NOTIFICATION_EMAIL_OPTION,
     TicketOwnerSchedulePayload,
     _authorize_scheduler,
+    _create_job_run_records,
     _finalize_job_records,
+    _job_owner_scope,
     _normalize_schedule_payload,
     _required_archive_roles,
     _require_ui_owner,
@@ -20,7 +22,9 @@ from api.ticket_owner_scheduler_api import (
     _schedule_belongs_to,
     _schedule_payload,
     _time_text,
+    add_ticket_owner_schedule,
     finish_ticket_owner_schedule_job,
+    read_ticket_owner_schedules,
     read_ticket_owner_schedule_jobs,
     read_ticket_owner_schedule_job_payload,
     run_ticket_owner_schedule_now,
@@ -28,13 +32,18 @@ from api.ticket_owner_scheduler_api import (
 )
 from utils.ticket_owner_schedule_store import (
     _normalize_ticket_limit as normalize_stored_ticket_limit,
+    _schedule_scope_condition,
     _schedule_advance_reference,
     begin_ticket_owner_job_completion,
     claim_due_ticket_owner_job,
     compute_next_run_at,
+    list_ticket_owner_jobs,
     queue_ticket_owner_job,
+    update_ticket_owner_schedule,
+    update_ticket_owner_schedule_options,
 )
 from utils.mysql_store import list_automation_run_files_for_runs
+from utils.request_identity import DataScope
 
 
 def _request(
@@ -66,6 +75,25 @@ def _mysql_context(cursor: MagicMock) -> MagicMock:
     connection_context = MagicMock()
     connection_context.__enter__.return_value = connection
     return connection_context
+
+
+TENANT_ID = "11111111-1111-1111-1111-111111111111"
+OWNER_USER_ID = "22222222-2222-2222-2222-222222222222"
+
+
+def _data_scope(
+    *,
+    tenant_id: str = TENANT_ID,
+    user_id: str = OWNER_USER_ID,
+    visibility: str = "shared",
+) -> DataScope:
+    return DataScope(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        username="tms-business",
+        permissions=("tos.portal.use",),
+        visibility=visibility,
+    )
 
 
 class TicketOwnerSchedulerTests(unittest.TestCase):
@@ -190,6 +218,176 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
                 _authorize_scheduler("wrong-token")
         self.assertEqual(context.exception.status_code, 401)
 
+    def test_jane_workspace_scope_shares_all_existing_schedules(self):
+        jane_scope = _data_scope(user_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        tms_scope = _data_scope(user_id="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+        other_tenant = _data_scope(
+            tenant_id="33333333-3333-3333-3333-333333333333",
+            user_id="cccccccc-cccc-cccc-cccc-cccccccccccc",
+        )
+
+        jane_sql, jane_params = _schedule_scope_condition(jane_scope, "s")
+        tms_sql, tms_params = _schedule_scope_condition(tms_scope, "s")
+        other_sql, other_params = _schedule_scope_condition(other_tenant, "s")
+
+        self.assertEqual(jane_sql, "")
+        self.assertEqual(tms_sql, jane_sql)
+        self.assertEqual(jane_params, [])
+        self.assertEqual(tms_params, jane_params)
+        self.assertEqual(other_sql, jane_sql)
+        self.assertEqual(other_params, jane_params)
+
+    def test_owner_scope_remains_available_for_run_record_attribution(self):
+        owner_scope = _data_scope(visibility="owner")
+
+        sql, params = _schedule_scope_condition(owner_scope, "s")
+
+        self.assertEqual(sql, "AND s.tenant_id = %s AND s.owner_user_id = %s")
+        self.assertEqual(params, [TENANT_ID, OWNER_USER_ID])
+
+    def test_shared_history_excludes_soft_deleted_schedules(self):
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        with (
+            patch("utils.ticket_owner_schedule_store.ensure_ticket_owner_schedule_schema"),
+            patch(
+                "utils.ticket_owner_schedule_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+        ):
+            list_ticket_owner_jobs(limit=200, scope=_data_scope())
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("WHERE s.deleted_at IS NULL", sql)
+        self.assertNotIn("tenant_id = %s", sql)
+        self.assertEqual(params, (200,))
+
+    def test_jane_workspace_schedule_list_uses_shared_scope(self):
+        scope = _data_scope()
+        rows = [{"schedule_id": "schedule-shared", "schedule_name": "共享 Ticket 定时任务"}]
+        request = _request(client_host="172.18.0.4")
+        with (
+            patch(
+                "api.ticket_owner_scheduler_api.require_workspace_data_scope",
+                return_value=scope,
+            ) as require_workspace,
+            patch(
+                "api.ticket_owner_scheduler_api.list_ticket_owner_schedules",
+                return_value=rows,
+            ) as list_schedules,
+        ):
+            response = read_ticket_owner_schedules(request)
+
+        self.assertEqual(response["schedules"][0]["scheduleId"], "schedule-shared")
+        require_workspace.assert_called_once_with(request, "jane")
+        list_schedules.assert_called_once_with(scope=scope)
+
+    def test_jane_workspace_member_can_create_shared_schedule(self):
+        scope = _data_scope()
+        request = _request(client_host="172.18.0.4")
+        created = {
+            "schedule_id": "schedule-created",
+            "schedule_name": "Jane Ticket 定时任务",
+            "account_key": "default",
+            "cadence": "daily",
+            "run_time": "09:00:00",
+            "interval_minutes": 60,
+            "weekdays": [1, 2, 3, 4, 5],
+            "timezone_name": "Asia/Shanghai",
+            "enabled": True,
+            "max_ticket_count": 0,
+            "detail_concurrency": 6,
+            "request_first": True,
+            "options": {},
+        }
+        with (
+            patch(
+                "api.ticket_owner_scheduler_api.require_workspace_data_scope",
+                return_value=scope,
+            ) as require_workspace,
+            patch("api.ticket_owner_scheduler_api._assert_account_ready") as account_ready,
+            patch(
+                "api.ticket_owner_scheduler_api.compute_next_run_at",
+                return_value=datetime(2026, 8, 26, 1, 0),
+            ),
+            patch(
+                "api.ticket_owner_scheduler_api.create_ticket_owner_schedule",
+                return_value=created,
+            ) as create_schedule,
+        ):
+            response = add_ticket_owner_schedule(
+                TicketOwnerSchedulePayload(scheduleName="Jane Ticket 定时任务"),
+                request,
+            )
+
+        self.assertEqual(response["schedule"]["scheduleId"], "schedule-created")
+        require_workspace.assert_called_once_with(request, "jane")
+        account_scope = account_ready.call_args.kwargs["scope"]
+        self.assertEqual(account_scope.visibility, "owner")
+        self.assertEqual(account_scope.tenant_id, scope.tenant_id)
+        self.assertEqual(account_scope.user_id, scope.user_id)
+        self.assertEqual(create_schedule.call_args.kwargs["scope"], scope)
+
+    def test_schedule_update_sql_has_no_owner_filter_for_shared_workspace(self):
+        scope = _data_scope()
+        current = {
+            "schedule_id": "schedule-1",
+            "schedule_name": "Ticket 归属",
+            "account_key": "default",
+            "cadence": "daily",
+            "run_time": "09:00",
+            "interval_minutes": 60,
+            "weekdays": [1, 2, 3, 4, 5],
+            "timezone_name": "Asia/Shanghai",
+            "enabled": True,
+            "max_ticket_count": 0,
+            "detail_concurrency": 6,
+            "request_first": True,
+            "options": {},
+        }
+        cursor = MagicMock()
+        with (
+            patch("utils.ticket_owner_schedule_store.ensure_ticket_owner_schedule_schema"),
+            patch(
+                "utils.ticket_owner_schedule_store.get_ticket_owner_schedule",
+                return_value=current,
+            ),
+            patch(
+                "utils.ticket_owner_schedule_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+        ):
+            update_ticket_owner_schedule("schedule-1", current, scope=scope)
+
+        sql, params = cursor.execute.call_args.args
+        self.assertNotIn("tenant_id = %s", sql)
+        self.assertNotIn("owner_user_id = %s", sql)
+        self.assertEqual(params[-1], "schedule-1")
+
+    def test_schedule_options_update_does_not_duplicate_scope_clause(self):
+        scope = _data_scope()
+        cursor = MagicMock()
+        with (
+            patch("utils.ticket_owner_schedule_store.ensure_ticket_owner_schedule_schema"),
+            patch(
+                "utils.ticket_owner_schedule_store.get_ticket_owner_schedule",
+                return_value={"schedule_id": "schedule-1"},
+            ),
+            patch(
+                "utils.ticket_owner_schedule_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+        ):
+            update_ticket_owner_schedule_options(
+                "schedule-1",
+                {"notificationEmail": "reports@example.com"},
+                scope=scope,
+            )
+
+        sql, params = cursor.execute.call_args.args
+        self.assertNotIn("tenant_id = %s", sql)
+        self.assertEqual(params[-1], "schedule-1")
+
     def test_ui_owner_uses_proxy_identity_without_exposing_a_browser_secret(self):
         with patch.dict(
             "os.environ",
@@ -260,7 +458,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertTrue(_schedule_belongs_to({"options": {}}, "local-desktop"))
         self.assertTrue(_schedule_belongs_to({"options": {}}, "shared-desktop"))
 
-    def test_history_batches_file_lookup_after_owner_filter_and_limit(self):
+    def test_history_batches_file_lookup_keeps_shared_rows_and_limit(self):
         rows = [
             {
                 "job_id": "job-1",
@@ -292,7 +490,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             "run-2": [],
         }
         with (
-            patch("api.ticket_owner_scheduler_api.list_ticket_owner_jobs", return_value=rows),
+            patch("api.ticket_owner_scheduler_api.list_ticket_owner_jobs", return_value=rows[:2]),
             patch(
                 "api.ticket_owner_scheduler_api.list_automation_run_files_for_runs",
                 return_value=files_by_run_id,
@@ -301,9 +499,9 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         ):
             response = read_ticket_owner_schedule_jobs(_request(), scheduleId=None, limit=2)
 
-        self.assertEqual([job["jobId"] for job in response["jobs"]], ["job-1", "job-2"])
+        self.assertEqual([job["jobId"] for job in response["jobs"]], ["job-1", "job-hidden"])
         self.assertEqual(response["jobs"][0]["files"][0]["id"], 101)
-        batch_files.assert_called_once_with(["run-1", "run-2"])
+        batch_files.assert_called_once_with(["run-1", "run-hidden"])
         single_files.assert_not_called()
 
     def test_batch_file_lookup_uses_one_query_and_groups_by_run(self):
@@ -442,7 +640,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertIn("status = 'claimed'", statements)
         self.assertNotIn("next_run_at <=", statements)
 
-    def test_run_now_endpoint_queues_owned_schedule(self):
+    def test_run_now_endpoint_queues_accessible_schedule(self):
         queued_job = {
             "job_id": "job-manual",
             "schedule_id": "schedule-1",
@@ -451,7 +649,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         }
         with (
             patch(
-                "api.ticket_owner_scheduler_api._get_owned_schedule",
+                "api.ticket_owner_scheduler_api._get_accessible_schedule",
                 return_value={"schedule_id": "schedule-1", "account_key": "default"},
             ),
             patch("api.ticket_owner_scheduler_api._assert_account_ready") as account_ready,
@@ -479,6 +677,9 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             "detail_concurrency": 4,
             "request_first": True,
             "account_key": "default",
+            "tenant_id": TENANT_ID,
+            "owner_user_id": OWNER_USER_ID,
+            "owner_username_snapshot": "schedule-owner",
             "options": {
                 "notificationEmail": "ticket-reports@example.com",
                 "navigationTimeoutMs": 120000,
@@ -490,7 +691,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             patch(
                 "api.ticket_owner_scheduler_api._resolve_credentials",
                 return_value=("ticket.user@example.com", "transient-password", "ticket-owner-statistics"),
-            ),
+            ) as resolve_credentials,
             patch(
                 "api.ticket_owner_scheduler_api.build_schedule_auxiliary_executor_payload",
                 return_value={
@@ -518,8 +719,47 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertEqual(payload["navigationTimeoutMs"], 120000)
         self.assertEqual(payload["releaseLookupFiles"][0]["fileName"], "release.xlsx")
         self.assertNotIn("notificationEmail", payload)
+        credential_scope = resolve_credentials.call_args.args[1]
+        self.assertEqual(credential_scope.tenant_id, TENANT_ID)
+        self.assertEqual(credential_scope.user_id, OWNER_USER_ID)
+        self.assertEqual(credential_scope.visibility, "owner")
         load_auxiliary.assert_called_once_with(job["options"])
         mark_running.assert_called_once()
+
+    def test_scheduler_run_records_inherit_schedule_owner(self):
+        job = {
+            "job_id": "job-1",
+            "schedule_id": "schedule-1",
+            "run_id": "run-1",
+            "batch_id": "batch-1",
+            "attempt_id": "attempt-1",
+            "schedule_name": "共享 Ticket 定时任务",
+            "tenant_id": TENANT_ID,
+            "owner_user_id": OWNER_USER_ID,
+            "owner_username_snapshot": "schedule-owner",
+        }
+        with (
+            patch("api.ticket_owner_scheduler_api.create_automation_run") as create_run,
+            patch("api.ticket_owner_scheduler_api.create_automation_batch") as create_batch,
+            patch(
+                "api.ticket_owner_scheduler_api.create_automation_batch_attempt",
+            ) as create_attempt,
+            patch(
+                "api.ticket_owner_scheduler_api.get_minio_bucket",
+                return_value="ticket-owner-bucket",
+            ),
+        ):
+            _create_job_run_records(job)
+
+        for call in (create_run.call_args, create_batch.call_args, create_attempt.call_args):
+            scope = call.kwargs["scope"]
+            self.assertEqual(scope.tenant_id, TENANT_ID)
+            self.assertEqual(scope.user_id, OWNER_USER_ID)
+            self.assertEqual(scope.username, "schedule-owner")
+            self.assertEqual(scope.visibility, "owner")
+
+    def test_legacy_scheduler_job_keeps_unscoped_compatibility(self):
+        self.assertIsNone(_job_owner_scope({"tenant_id": None, "owner_user_id": None}))
 
     def test_executor_result_maps_to_success_partial_and_failed(self):
         success = {

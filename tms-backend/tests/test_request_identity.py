@@ -29,12 +29,15 @@ from utils.request_identity import (  # noqa: E402
     MAX_ROLE_CODE_LENGTH,
     MAX_ROLE_COUNT,
     MAX_USERNAME_LENGTH,
+    MAX_WORKSPACE_CODE_LENGTH,
+    MAX_WORKSPACE_COUNT,
     UNTRUSTED_PROXY_IDENTITY,
     build_request_identity,
     current_request_data_scope,
     request_identity_middleware,
     require_admin_data_scope,
     require_portal_data_scope,
+    require_workspace_data_scope,
     resolve_request_identity,
 )
 
@@ -73,6 +76,7 @@ def _trusted_headers(**overrides: str) -> dict[str, str]:
         "X-TOS-Username": "alice",
         "X-TOS-Roles": "TOS_BUSINESS",
         "X-TOS-Permissions": "tos.portal.use",
+        "X-TOS-Workspace-Codes": "jane,jessica",
     }
     headers.update(overrides)
     return headers
@@ -92,6 +96,7 @@ class RequestIdentityTests(unittest.TestCase):
         self.assertEqual(identity.username, "alice")
         self.assertEqual(identity.roles, ("TOS_BUSINESS",))
         self.assertEqual(identity.permissions, ("tos.portal.use",))
+        self.assertEqual(identity.workspace_codes, ("jane", "jessica"))
 
     def test_forged_proxy_secret_discards_all_remote_identity_fields(self) -> None:
         identity = build_request_identity(
@@ -151,11 +156,23 @@ class RequestIdentityTests(unittest.TestCase):
             ("tos.portal.use", "cloud.drive.open"),
         )
 
+    def test_workspace_codes_are_normalized_and_deduplicated(self) -> None:
+        identity = build_request_identity(
+            _request(_trusted_headers(**{
+                "X-TOS-Workspace-Codes": " Jane,jessica,JANE ",
+            })),
+            identity_mode="server",
+            expected_proxy_secret=PROXY_SECRET,
+        )
+
+        self.assertEqual(identity.workspace_codes, ("jane", "jessica"))
+
     def test_oversized_username_role_or_permission_fails_closed(self) -> None:
         oversized_headers = (
             {"X-TOS-Username": "u" * (MAX_USERNAME_LENGTH + 1)},
             {"X-TOS-Roles": "R" * (MAX_ROLE_CODE_LENGTH + 1)},
             {"X-TOS-Permissions": "p" * (MAX_PERMISSION_CODE_LENGTH + 1)},
+            {"X-TOS-Workspace-Codes": "w" * (MAX_WORKSPACE_CODE_LENGTH + 1)},
         )
 
         for override in oversized_headers:
@@ -177,6 +194,11 @@ class RequestIdentityTests(unittest.TestCase):
             {
                 "X-TOS-Permissions": ",".join(
                     f"permission.{index}" for index in range(MAX_PERMISSION_COUNT + 1)
+                )
+            },
+            {
+                "X-TOS-Workspace-Codes": ",".join(
+                    f"workspace-{index}" for index in range(MAX_WORKSPACE_COUNT + 1)
                 )
             },
         )
@@ -287,6 +309,50 @@ class RequestIdentityTests(unittest.TestCase):
         request.state.tos_identity = LEGACY_LOCAL_IDENTITY
 
         self.assertIs(require_portal_data_scope(request), LEGACY_LOCAL_DATA_SCOPE)
+
+    def test_assigned_workspace_can_obtain_workspace_scope(self) -> None:
+        request = _request(_trusted_headers())
+        request.state.tos_identity = build_request_identity(
+            request,
+            identity_mode="server",
+            expected_proxy_secret=PROXY_SECRET,
+        )
+
+        scope = require_workspace_data_scope(request, "JANE")
+
+        self.assertEqual(scope.visibility, "shared")
+        self.assertEqual(scope.tenant_id, TENANT_ID)
+
+    def test_platform_admin_can_use_workspace_without_explicit_assignment(self) -> None:
+        request = _request(_trusted_headers(**{
+            "X-TOS-Permissions": "tos.portal.use,iam.user.manage",
+            "X-TOS-Workspace-Codes": "",
+        }))
+        request.state.tos_identity = build_request_identity(
+            request,
+            identity_mode="server",
+            expected_proxy_secret=PROXY_SECRET,
+        )
+
+        scope = require_workspace_data_scope(request, "jane")
+
+        self.assertEqual(scope.visibility, "shared")
+        self.assertEqual(scope.tenant_id, TENANT_ID)
+
+    def test_unassigned_workspace_is_rejected_even_with_portal_permission(self) -> None:
+        request = _request(_trusted_headers(**{
+            "X-TOS-Workspace-Codes": "jessica",
+        }))
+        request.state.tos_identity = build_request_identity(
+            request,
+            identity_mode="server",
+            expected_proxy_secret=PROXY_SECRET,
+        )
+
+        with self.assertRaisesRegex(Exception, "未开通 jane 工作区") as raised:
+            require_workspace_data_scope(request, "jane")
+
+        self.assertEqual(getattr(raised.exception, "status_code", None), 403)
 
     def test_untrusted_server_identity_is_rejected(self) -> None:
         request = _request()
@@ -428,6 +494,30 @@ class NginxFastApiIdentityContractTests(unittest.TestCase):
         )
         self.assertNotIn("$http_x_tos_proxy_secret", nginx_config.lower())
         self.assertNotIn("__TOS_FASTAPI_PROXY_SECRET__", nginx_config)
+
+    def test_nginx_forwards_only_authz_workspace_header_to_fastapi(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        include_config = (
+            repo_root / "deploy" / "tos-identity" / "nginx-fastapi-auth.inc.conf"
+        ).read_text(encoding="utf-8")
+        public_locations = (
+            repo_root / "deploy" / "tos-identity" / "nginx-identity.locations.conf"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "auth_request_set $tos_identity_workspace_codes "
+            "$upstream_http_x_tos_workspace_codes;",
+            include_config,
+        )
+        self.assertIn(
+            "proxy_set_header X-TOS-Workspace-Codes $tos_identity_workspace_codes;",
+            include_config,
+        )
+        self.assertNotIn("$http_x_tos_workspace_codes", include_config.lower())
+        self.assertEqual(
+            public_locations.count('proxy_set_header X-TOS-Workspace-Codes "";'),
+            public_locations.count('proxy_set_header X-TOS-Permissions "";'),
+        )
 
 
 if __name__ == "__main__":

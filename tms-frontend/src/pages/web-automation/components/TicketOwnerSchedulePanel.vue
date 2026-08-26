@@ -504,6 +504,7 @@ import {
   isValidTicketOwnerNotificationEmail,
   normalizeTicketOwnerNotificationEmail,
 } from './ticket-owner-scheduler/emailConfig'
+import { resolveTicketOwnerSchedulerBackendTarget } from './ticket-owner-scheduler/backendTarget'
 import { normalizeTicketOwnerRunTime } from './ticket-owner-scheduler/timeConfig'
 import {
   readErrorMessage,
@@ -592,6 +593,10 @@ type Metric = {
 }
 
 const API_ROOT = '/api/automation/ticket-owner-statistics/scheduler'
+const schedulerBackendTarget = resolveTicketOwnerSchedulerBackendTarget(
+  window.location.pathname,
+  Boolean(window.electronAPI),
+)
 const dialogOpen = ref(false)
 const dialogElement = ref<HTMLElement | null>(null)
 const dialogCloseButton = ref<HTMLButtonElement | null>(null)
@@ -849,7 +854,7 @@ async function performRefreshAll(): Promise<boolean> {
   notice.value = ''
   const scheduleRequest = requestBackendJson<{ schedules: Schedule[] }>({
     path: `${API_ROOT}/schedules`,
-    backendTarget: 'remote',
+    backendTarget: schedulerBackendTarget,
   }).then((schedulePayload) => {
     schedules.value = (schedulePayload.schedules || []).map((schedule) => ({
       ...schedule,
@@ -861,8 +866,8 @@ async function performRefreshAll(): Promise<boolean> {
     }
   })
   const jobRequest = requestBackendJson<{ jobs: ScheduleJob[] }>({
-    path: `${API_ROOT}/jobs?limit=50`,
-    backendTarget: 'remote',
+    path: `${API_ROOT}/jobs?limit=200`,
+    backendTarget: schedulerBackendTarget,
   }).then((jobPayload) => {
     jobs.value = (jobPayload.jobs || []).sort((left, right) => (
       new Date(right.scheduledFor || 0).getTime() - new Date(left.scheduledFor || 0).getTime()
@@ -901,7 +906,7 @@ async function saveSchedule(): Promise<void> {
     const response = await requestBackendJson<{ schedule: Schedule }>({
       method: wasEditing ? 'PUT' : 'POST',
       path,
-      backendTarget: 'remote',
+      backendTarget: schedulerBackendTarget,
       body: {
         scheduleName: form.scheduleName,
         accountKey: form.accountKey,
@@ -952,7 +957,7 @@ async function triggerScheduleNow(schedule: Schedule): Promise<void> {
     const payload = await requestBackendJson<{ job: ScheduleJob; message?: string }>({
       method: 'POST',
       path: `${API_ROOT}/schedules/${encodeURIComponent(schedule.scheduleId)}/run-now`,
-      backendTarget: 'remote',
+      backendTarget: schedulerBackendTarget,
     })
     activeView.value = 'history'
     await refreshAll()
@@ -1045,7 +1050,7 @@ async function deleteSchedule(schedule: Schedule): Promise<void> {
     await requestBackendJson({
       method: 'DELETE',
       path: `${API_ROOT}/schedules/${encodeURIComponent(schedule.scheduleId)}`,
-      backendTarget: 'remote',
+      backendTarget: schedulerBackendTarget,
     })
     if (editingScheduleId.value === schedule.scheduleId) resetForm()
     if (await refreshAll()) setNotice('计划已删除。', 'success')
@@ -1087,7 +1092,7 @@ async function uploadScheduleAuxiliaryFileSet(
   await postFormData({
     path: `${API_ROOT}/schedules/${encodeURIComponent(scheduleId)}/auxiliary-files/${fileType}`,
     formData,
-    backendTarget: 'remote',
+    backendTarget: schedulerBackendTarget,
   })
 }
 
@@ -1113,7 +1118,7 @@ async function clearSavedAuxiliaryFiles(fileType: 'release' | 'factoryPrice'): P
     const response = await requestBackendJson<{ schedule: Schedule }>({
       method: 'DELETE',
       path: `${API_ROOT}/schedules/${encodeURIComponent(scheduleId)}/auxiliary-files/${endpointType}`,
-      backendTarget: 'remote',
+      backendTarget: schedulerBackendTarget,
     })
     const updatedSchedule = {
       ...response.schedule,
@@ -1132,7 +1137,7 @@ async function clearSavedAuxiliaryFiles(fileType: 'release' | 'factoryPrice'): P
 async function downloadFile(file: ResultFile): Promise<void> {
   if (!file.downloadPath) return
   try {
-    const blob = await requestBackendBlob(file.downloadPath, 'remote')
+    const blob = await requestBackendBlob(file.downloadPath, schedulerBackendTarget)
     const objectUrl = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = objectUrl

@@ -14,7 +14,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -64,6 +64,7 @@ from utils.request_identity import (
     DataScope,
     LEGACY_LOCAL_DATA_SCOPE,
     require_portal_data_scope,
+    require_workspace_data_scope,
 )
 from utils.automation_checkpoint_capability import (
     AutomationCheckpointCapabilityError,
@@ -106,6 +107,7 @@ MICROSOFT_SHARED_CREDENTIAL_IDS = (
 )
 
 TICKET_OWNER_AUTOMATION_ID = "ticket-owner-statistics"
+TICKET_OWNER_WORKSPACE_CODE = "jane"
 TICKET_OWNER_BUCKET_KEY = "ticket_owner_statistics"
 TICKET_OWNER_OBJECT_ROOT = "ticket-owner-statistics"
 PO_AUTO_DOWNLOAD_AUTOMATION_ID = "po-auto-download"
@@ -1635,10 +1637,20 @@ def compact_ticket_owner_database_result(
 @router.get("/run-files/{file_id}/download")
 def download_run_file(
     file_id: int,
+    request: Request,
     scope: DataScope = Depends(require_portal_data_scope),
 ):
-    scope = _coerce_injected_scope(scope).for_owner_data()
-    row = _scoped_call(get_automation_run_file, file_id, scope=scope)
+    scope = _coerce_injected_scope(scope)
+    candidate = get_automation_run_file(file_id)
+    if candidate and candidate.get("automation_id") == TICKET_OWNER_AUTOMATION_ID:
+        require_workspace_data_scope(request, TICKET_OWNER_WORKSPACE_CODE)
+        row = candidate
+    else:
+        row = _scoped_call(
+            get_automation_run_file,
+            file_id,
+            scope=scope.for_owner_data(),
+        )
     if not row:
         raise HTTPException(status_code=404, detail="执行文件不存在。")
 

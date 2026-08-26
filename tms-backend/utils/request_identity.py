@@ -22,12 +22,14 @@ PROXY_SECRET_HEADER = "X-TOS-Proxy-Secret"
 MAX_USERNAME_LENGTH = 64
 MAX_ROLE_CODE_LENGTH = 64
 MAX_PERMISSION_CODE_LENGTH = 96
+MAX_WORKSPACE_CODE_LENGTH = 64
 MAX_ROLE_COUNT = 32
 MAX_PERMISSION_COUNT = 64
+MAX_WORKSPACE_COUNT = 32
 LEGACY_UNSCOPED_DATA_PERMISSION = "iam.user.manage"
 
 IdentitySource = Literal["legacy_local", "trusted_proxy", "untrusted_proxy"]
-ScopeVisibility = Literal["legacy_all", "global", "tenant", "owner"]
+ScopeVisibility = Literal["legacy_all", "global", "shared", "tenant", "owner"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +42,7 @@ class RequestIdentity:
     roles: tuple[str, ...]
     permissions: tuple[str, ...]
     source: IdentitySource
+    workspace_codes: tuple[str, ...] = ()
 
     @property
     def is_trusted(self) -> bool:
@@ -67,6 +70,10 @@ class DataScope:
     @property
     def is_global(self) -> bool:
         return self.visibility == "global"
+
+    @property
+    def is_shared(self) -> bool:
+        return self.visibility == "shared"
 
     def for_owner_data(self) -> "DataScope":
         """把同一可信身份收窄为本人数据范围。"""
@@ -230,6 +237,11 @@ def build_request_identity(
         maximum_item_length=MAX_PERMISSION_CODE_LENGTH,
         maximum_item_count=MAX_PERMISSION_COUNT,
     )
+    workspace_codes = _deduplicate_csv(
+        request.headers.get("X-TOS-Workspace-Codes"),
+        maximum_item_length=MAX_WORKSPACE_CODE_LENGTH,
+        maximum_item_count=MAX_WORKSPACE_COUNT,
+    )
     if (
         user_id is None
         or tenant_id is None
@@ -237,6 +249,7 @@ def build_request_identity(
         or len(raw_username) > MAX_USERNAME_LENGTH
         or roles is None
         or permissions is None
+        or workspace_codes is None
     ):
         return UNTRUSTED_PROXY_IDENTITY
 
@@ -247,6 +260,7 @@ def build_request_identity(
         roles=roles,
         permissions=permissions,
         source="trusted_proxy",
+        workspace_codes=tuple(dict.fromkeys(code.lower() for code in workspace_codes)),
     )
 
 
@@ -290,6 +304,38 @@ def require_portal_data_scope(request: Request) -> DataScope:
         username=identity.username,
         permissions=identity.permissions,
         visibility="tenant",
+    )
+
+
+def require_workspace_data_scope(request: Request, workspace_code: str) -> DataScope:
+    """校验工作区使用权，并返回该工作区内全员共享的数据范围。"""
+
+    scope = require_portal_data_scope(request)
+    if scope.is_legacy_all:
+        return scope
+
+    identity = getattr(request.state, "tos_identity", None)
+    if not isinstance(identity, RequestIdentity):
+        identity = resolve_request_identity(request)
+    required_code = str(workspace_code or "").strip().lower()
+    is_platform_admin = LEGACY_UNSCOPED_DATA_PERMISSION in scope.permissions
+    if (
+        not required_code
+        or (
+            required_code not in identity.workspace_codes
+            and not is_platform_admin
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"当前账号未开通 {required_code or '指定'} 工作区。",
+        )
+    return DataScope(
+        tenant_id=scope.tenant_id,
+        user_id=scope.user_id,
+        username=scope.username,
+        permissions=scope.permissions,
+        visibility="shared",
     )
 
 

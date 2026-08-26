@@ -10,14 +10,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from openpyxl import load_workbook
 
 from api import automation_storage_api
 from utils import credential_crypto, minio_storage, mysql_store
 from utils.credential_crypto import decrypt_secret, encrypt_secret
 from utils.mysql_store import SCHEMA_DDL
-from utils.request_identity import DataScope
+from utils.request_identity import DataScope, RequestIdentity
 from api.automation_storage_api import (
     PackingListCheckpointFilePayload,
     PackingListCheckpointPayload,
@@ -122,6 +122,37 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertNotIn("checkpoint_json", sql)
         self.assertNotIn("source_file_json", sql)
         self.assertIn("total_count", sql)
+
+    def test_get_automation_run_file_returns_owning_automation_id(self):
+        executed_sql: list[str] = []
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {
+            "id": 11,
+            "automation_id": "ticket-owner-statistics",
+        }
+
+        def capture_execute(sql, _params=()):
+            executed_sql.append(str(sql))
+
+        cursor.execute.side_effect = capture_execute
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_context = MagicMock()
+        connection_context.__enter__.return_value = connection
+
+        with patch.object(mysql_store, "ensure_schema"), patch.object(
+            mysql_store,
+            "mysql_connection",
+            return_value=connection_context,
+        ):
+            row = mysql_store.get_automation_run_file(11)
+
+        self.assertEqual(row["automation_id"], "ticket-owner-statistics")
+        self.assertEqual(len(executed_sql), 1)
+        self.assertIn(
+            "coalesce(ar.module_id, ab.automation_id) as automation_id",
+            " ".join(executed_sql[0].lower().split()),
+        )
 
     def test_attempt_id_cannot_be_rebound_to_another_batch(self):
         cursor = MagicMock()
@@ -1879,6 +1910,223 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(payload["downloadPath"], "/api/automation/run-files/11/download")
         self.assertEqual(payload["createdAt"], "2026-06-26T02:00:00Z")
         self.assertEqual(payload["createdAtBeijing"], "2026-06-26 10:00:00")
+
+    def test_ticket_owner_run_file_download_uses_jane_workspace_access(self):
+        portal_scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="jane-member@example.com",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+        row = {
+            "id": 11,
+            "automation_id": "ticket-owner-statistics",
+            "bucket": "tos-ticket-owner-statistics",
+            "object_key": "ticket-owner-statistics/run-11/result.xlsx",
+            "original_filename": "Ticket ownership.xlsx",
+            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }
+        object_response = MagicMock()
+        object_response.stream.return_value = iter([b"xlsx"])
+        request = Request({"type": "http", "headers": []})
+        request.state.tos_identity = RequestIdentity(
+            user_id=portal_scope.user_id,
+            tenant_id=portal_scope.tenant_id,
+            username=portal_scope.username,
+            roles=("tos_business_user",),
+            permissions=portal_scope.permissions,
+            source="trusted_proxy",
+            workspace_codes=("jane",),
+        )
+
+        with patch.object(
+            automation_storage_api,
+            "get_automation_run_file",
+            return_value=row,
+        ) as get_file, patch.object(
+            automation_storage_api,
+            "get_object_response",
+            return_value=object_response,
+        ):
+            response = automation_storage_api.download_run_file(
+                11,
+                request=request,
+                scope=portal_scope,
+            )
+
+        get_file.assert_called_once_with(11)
+        self.assertIn(
+            "Ticket%20ownership.xlsx",
+            response.headers["content-disposition"],
+        )
+
+    def test_ticket_owner_run_file_download_rejects_non_workspace_user(self):
+        portal_scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="non-jane@example.com",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+        row = {
+            "id": 12,
+            "automation_id": "ticket-owner-statistics",
+            "bucket": "tos-ticket-owner-statistics",
+            "object_key": "ticket-owner-statistics/run-12/result.json",
+        }
+        request = Request({"type": "http", "headers": []})
+        request.state.tos_identity = RequestIdentity(
+            user_id=portal_scope.user_id,
+            tenant_id=portal_scope.tenant_id,
+            username=portal_scope.username,
+            roles=("tos_business_user",),
+            permissions=portal_scope.permissions,
+            source="trusted_proxy",
+            workspace_codes=("jason",),
+        )
+
+        with patch.object(
+            automation_storage_api,
+            "get_automation_run_file",
+            return_value=row,
+        ), patch.object(automation_storage_api, "get_object_response") as get_object:
+            with self.assertRaises(HTTPException) as raised:
+                automation_storage_api.download_run_file(
+                    12,
+                    request=request,
+                    scope=portal_scope,
+                )
+
+        self.assertEqual(raised.exception.status_code, 403)
+        get_object.assert_not_called()
+
+    def test_ticket_owner_run_file_download_allows_platform_admin_without_assignment(self):
+        portal_scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="admin@example.com",
+            permissions=("tos.portal.use", "iam.user.manage"),
+            visibility="tenant",
+        )
+        request = Request({"type": "http", "headers": []})
+        request.state.tos_identity = RequestIdentity(
+            user_id=portal_scope.user_id,
+            tenant_id=portal_scope.tenant_id,
+            username=portal_scope.username,
+            roles=("platform_admin",),
+            permissions=portal_scope.permissions,
+            source="trusted_proxy",
+            workspace_codes=(),
+        )
+        row = {
+            "id": 14,
+            "automation_id": "ticket-owner-statistics",
+            "bucket": "tos-ticket-owner-statistics",
+            "object_key": "ticket-owner-statistics/run-14/result.json",
+            "original_filename": "result.json",
+            "content_type": "application/json",
+        }
+        object_response = MagicMock()
+        object_response.stream.return_value = iter([b"{}"])
+
+        with patch.object(
+            automation_storage_api,
+            "get_automation_run_file",
+            return_value=row,
+        ) as get_file, patch.object(
+            automation_storage_api,
+            "get_object_response",
+            return_value=object_response,
+        ):
+            response = automation_storage_api.download_run_file(
+                14,
+                request=request,
+                scope=portal_scope,
+            )
+
+        get_file.assert_called_once_with(14)
+        self.assertEqual(response.media_type, "application/json")
+
+    def test_other_run_file_download_keeps_owner_scope(self):
+        portal_scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="jane-member@example.com",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+        candidate = {
+            "id": 13,
+            "automation_id": "shipping-automation",
+            "bucket": "tos-results",
+            "object_key": "shipping/run-13/result.xlsx",
+        }
+
+        with patch.object(
+            automation_storage_api,
+            "get_automation_run_file",
+            side_effect=[candidate, None],
+        ) as get_file, patch.object(
+            automation_storage_api,
+            "require_workspace_data_scope",
+        ) as require_workspace, patch.object(
+            automation_storage_api,
+            "get_object_response",
+        ) as get_object:
+            with self.assertRaises(HTTPException) as raised:
+                automation_storage_api.download_run_file(
+                    13,
+                    request=object(),
+                    scope=portal_scope,
+                )
+
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertEqual(get_file.call_count, 2)
+        self.assertEqual(get_file.call_args_list[0].args, (13,))
+        owner_scope = get_file.call_args_list[1].kwargs["scope"]
+        self.assertEqual(owner_scope.visibility, "owner")
+        self.assertEqual(owner_scope.user_id, portal_scope.user_id)
+        require_workspace.assert_not_called()
+        get_object.assert_not_called()
+
+    def test_other_run_file_download_still_allows_its_owner(self):
+        portal_scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="owner@example.com",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+        row = {
+            "id": 15,
+            "automation_id": "shipping-automation",
+            "bucket": "tos-results",
+            "object_key": "shipping/run-15/result.xlsx",
+            "original_filename": "shipping-result.xlsx",
+            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }
+        object_response = MagicMock()
+        object_response.stream.return_value = iter([b"xlsx"])
+
+        with patch.object(
+            automation_storage_api,
+            "get_automation_run_file",
+            side_effect=[row, row],
+        ) as get_file, patch.object(
+            automation_storage_api,
+            "get_object_response",
+            return_value=object_response,
+        ):
+            response = automation_storage_api.download_run_file(
+                15,
+                request=object(),
+                scope=portal_scope,
+            )
+
+        self.assertEqual(get_file.call_count, 2)
+        self.assertEqual(get_file.call_args_list[1].kwargs["scope"].visibility, "owner")
+        self.assertIn("shipping-result.xlsx", response.headers["content-disposition"])
 
     def test_read_templates_can_list_all_modules_for_management(self):
         rows = [
