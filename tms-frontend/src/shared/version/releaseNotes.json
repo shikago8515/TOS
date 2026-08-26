@@ -6,6 +6,7 @@
   "added": [],
   "improved": [],
   "fixed": [
+    "修复 Ticket 归属定时任务的工作区权限；Jane 工作区成员与管理员现在可共享查看、创建和管理计划，查看 91 条既有历史并下载原始数据与 Excel。",
     "重试 Gitea Release 同步竞态"
   ],
   "modules": [],

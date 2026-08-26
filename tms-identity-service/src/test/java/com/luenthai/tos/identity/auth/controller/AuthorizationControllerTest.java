@@ -1,10 +1,13 @@
 package com.luenthai.tos.identity.auth.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.luenthai.tos.identity.common.config.IdentityProperties;
 import com.luenthai.tos.identity.common.model.PermissionCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
+import com.luenthai.tos.identity.user.service.WorkspaceService;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -20,7 +23,9 @@ class AuthorizationControllerTest {
 
     @Test
     void cloudDriveUriReturnsIdentityAndPermissionHeaders() {
-        AuthorizationController controller = new AuthorizationController(properties());
+        WorkspaceService workspaceService = mock(WorkspaceService.class);
+        when(workspaceService.listWorkspaceCodes("user-1")).thenReturn(List.of("jane", "jessica"));
+        AuthorizationController controller = new AuthorizationController(properties(), workspaceService);
         IdentityPrincipal principal = new IdentityPrincipal(
                 "user-1", "factory.user", "factory-1", "FACTORY",
                 List.of("FACTORY_CLOUD"), List.of(PermissionCode.CLOUD_DRIVE_OPEN), false
@@ -35,6 +40,7 @@ class AuthorizationControllerTest {
         assertEquals(204, response.getStatusCode().value());
         assertEquals("user-1", response.getHeaders().getFirst("X-TOS-User-Id"));
         assertEquals("cloud.drive.open", response.getHeaders().getFirst("X-TOS-Permissions"));
+        assertEquals("jane,jessica", response.getHeaders().getFirst("X-TOS-Workspace-Codes"));
     }
 
     private IdentityProperties properties() {

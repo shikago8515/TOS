@@ -2772,7 +2772,9 @@ def get_automation_run_file(
                 )
                 cursor.execute(
                     f"""
-                    SELECT af.file_id AS id, af.activity_id AS run_id, af.file_role,
+                    SELECT af.file_id AS id, af.activity_id AS run_id,
+                           COALESCE(ar.module_id, ab.automation_id) AS automation_id,
+                           af.file_role,
                            af.bucket, af.object_key, af.file_name AS original_filename,
                            af.content_type, af.file_size, af.sha256, af.created_at,
                            UNIX_TIMESTAMP(af.created_at) AS created_at_epoch

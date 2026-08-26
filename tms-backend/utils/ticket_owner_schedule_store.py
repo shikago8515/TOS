@@ -25,19 +25,28 @@ def _schedule_scope_condition(
     *,
     leading_and: bool = True,
 ) -> tuple[str, list[Any]]:
-    if scope is None or scope.is_legacy_all:
+    if scope is None or scope.is_legacy_all or scope.is_shared:
         return "", []
-    if not scope.tenant_id or not scope.user_id:
-        raise ValueError("定时任务数据范围缺少 tenant_id 或 user_id。")
+    if not scope.tenant_id:
+        raise ValueError("定时任务数据范围缺少 tenant_id。")
     prefix = f"{alias}." if alias else ""
     conjunction = "AND " if leading_and else ""
-    scoped = f"{prefix}tenant_id = %s AND {prefix}owner_user_id = %s"
+    params: list[Any] = [scope.tenant_id]
+    if scope.visibility == "owner":
+        if not scope.user_id:
+            raise ValueError("定时任务本人数据范围缺少 user_id。")
+        params.append(scope.user_id)
+        scoped = f"{prefix}tenant_id = %s AND {prefix}owner_user_id = %s"
+    else:
+        # tenant 范围供需要租户隔离的调用方保留；Ticket 工作区 API
+        # 使用 shared 范围并在进入数据层前完成工作区权限校验。
+        scoped = f"{prefix}tenant_id = %s"
     if can_access_legacy_unscoped_data(scope):
-        scoped = (
-            f"(({scoped}) OR "
-            f"({prefix}tenant_id IS NULL AND {prefix}owner_user_id IS NULL))"
-        )
-    return f"{conjunction}{scoped}", [scope.tenant_id, scope.user_id]
+        legacy = f"{prefix}tenant_id IS NULL"
+        if scope.visibility == "owner":
+            legacy += f" AND {prefix}owner_user_id IS NULL"
+        scoped = f"(({scoped}) OR ({legacy}))"
+    return f"{conjunction}{scoped}", params
 
 
 SCHEDULE_SCHEMA_DDL = (
@@ -256,6 +265,7 @@ def update_ticket_owner_schedule(
                     deleted_at = NULL,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE schedule_id = %s
+                  {scope_sql}
                 """,
                 (
                     merged.get("schedule_name") or "Ticket ownership 定时任务",
@@ -296,7 +306,6 @@ def update_ticket_owner_schedule_options(
                 WHERE schedule_id = %s
                   {scope_sql}
                   AND deleted_at IS NULL
-                  {scope_sql}
                 """,
                 (json.dumps(options or {}, ensure_ascii=False), schedule_id, *scope_params),
             )
@@ -647,7 +656,8 @@ def get_ticket_owner_job(
             scope_sql, scope_params = _schedule_scope_condition(scope, "s")
             cursor.execute(
                 f"""
-                SELECT j.*, s.schedule_name, s.account_key, s.cadence, s.run_time,
+                SELECT j.*, s.tenant_id, s.owner_user_id, s.owner_username_snapshot,
+                       s.schedule_name, s.account_key, s.cadence, s.run_time,
                        s.interval_minutes, s.weekdays_json, s.timezone_name,
                        s.enabled, s.max_ticket_count, s.detail_concurrency,
                        s.request_first, s.options_json
@@ -671,7 +681,9 @@ def list_ticket_owner_jobs(
 ) -> list[dict[str, Any]]:
     ensure_ticket_owner_schedule_schema()
     safe_limit = max(1, min(int(limit or 50), 200))
-    conditions: list[str] = []
+    # 历史页只展示当前仍存在的计划；软删除计划的执行记录继续保留在库中，
+    # 但不会混入工作区正在使用的计划历史。
+    conditions: list[str] = ["s.deleted_at IS NULL"]
     params: list[Any] = []
     if schedule_id:
         conditions.append("j.schedule_id = %s")
@@ -686,7 +698,8 @@ def list_ticket_owner_jobs(
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
-                SELECT j.*, s.schedule_name, s.account_key, s.timezone_name,
+                SELECT j.*, s.tenant_id, s.owner_user_id, s.owner_username_snapshot,
+                       s.schedule_name, s.account_key, s.timezone_name,
                        s.options_json
                 FROM tos_ticket_owner_schedule_jobs j
                 LEFT JOIN tos_ticket_owner_schedules s ON s.schedule_id = j.schedule_id

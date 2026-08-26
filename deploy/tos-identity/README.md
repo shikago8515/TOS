@@ -65,7 +65,7 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    32 字节的独立 `TOS_FASTAPI_PROXY_SECRET`。Nginx 私有配置中的
    `$tos_fastapi_proxy_secret` 必须使用同一值；二者不得复用 Java gateway secret，也不得
    写入仓库。FastAPI 只有在该证明通过后才信任 `X-TOS-User-Id`、`X-TOS-Tenant-Id`、
-   `X-TOS-Username` 和权限头。
+   `X-TOS-Username`、权限头和 `X-TOS-Workspace-Codes` 工作区头。
    Source Agent 两个公网前缀不使用 `$tos_fastapi_proxy_secret` 建立门户身份，模板会主动清空
    `X-TOS-Proxy-Secret`、全部 `X-TOS-*` 身份头及兼容用户头，只透传 `Authorization: Bearer ...`。
    因此它们不能访问管理员 API，也不能被扩展成 `/api/run-observer/` 的宽泛免登录前缀。
