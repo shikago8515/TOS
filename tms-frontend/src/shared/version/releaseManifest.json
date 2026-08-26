@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.176",
-  "tag": "v1.0.0-beta.3.176",
-  "gitSha": "84da59b173ef6b81802db21a7fe401234add1d5c",
+  "version": "1.0.0-beta.3.177",
+  "tag": "v1.0.0-beta.3.177",
+  "gitSha": "036ff12f29d4ff08483045003b2287ffffc3e5f5",
   "releaseDate": "2026-08-26",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.176",
+    "version": "1.0.0-beta.3.177",
     "date": "2026-08-26",
-    "noticeId": "2026-08-26-v1.0.0-beta.3.176",
+    "noticeId": "2026-08-26-v1.0.0-beta.3.177",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "重试 Gitea Release 同步竞态"
+      "share Ticket scheduler within Jane workspace"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.176",
-    "version": "1.0.0-beta.3.176",
+    "noticeId": "v1.0.0-beta.3.177",
+    "version": "1.0.0-beta.3.177",
     "releaseDate": "2026-08-26",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "重试 Gitea Release 同步竞态"
+          "share Ticket scheduler within Jane workspace"
         ]
       }
     ]

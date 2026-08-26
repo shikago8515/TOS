@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.177](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.176...v1.0.0-beta.3.177) (2026-08-26)
+
+### Bug Fixes
+
+* share Ticket scheduler within Jane workspace ([036ff12](http://172.16.48.208:3001/luenthai-ai/TOS/commit/036ff12f29d4ff08483045003b2287ffffc3e5f5))
+
 ## [1.0.0-beta.3.176](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.175...v1.0.0-beta.3.176) (2026-08-26)
 
 ### Bug Fixes
