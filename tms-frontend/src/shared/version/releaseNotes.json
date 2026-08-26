@@ -1,31 +1,12 @@
 {
-  "version": "1.0.0-beta.3.175",
+  "version": "1.0.0-beta.3.176",
   "date": "2026-08-26",
-  "noticeId": "2026-08-26-v1.0.0-beta.3.175",
-  "showPopup": true,
-  "added": [
-    "打包服务器无中断发布工具",
-    "接入服务器无中断发布状态机",
-    "添加无中断发布安全原语",
-    "添加无中断发布 Nginx 接入",
-    "initialize default user quota at 20GB"
-  ],
+  "noticeId": "2026-08-26-v1.0.0-beta.3.176",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "避免身份上游非法 Host",
-    "支持旧无中断配置升级",
-    "实现身份服务无中断切换",
-    "扩展身份服务无中断上游",
-    "补齐本地定时任务原产地开关",
-    "保留 Identity 运行镜像参数",
-    "支持离线 Identity 运行镜像",
-    "按构建引用解析灰度镜像",
-    "隔离发布测试环境变量",
-    "补齐北京身份服务部署覆盖层",
-    "修复云盘通知与自动化断点鉴权",
-    "修复 TC INV 日期字段映射",
-    "修复处理结果下载失败",
-    "修复 iPlex 公式单价读取"
+    "重试 Gitea Release 同步竞态"
   ],
   "modules": [],
   "sections": []

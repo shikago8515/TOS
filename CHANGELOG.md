@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.176](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.175...v1.0.0-beta.3.176) (2026-08-26)
+
+### Bug Fixes
+
+* 重试 Gitea Release 同步竞态 ([84da59b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/84da59b173ef6b81802db21a7fe401234add1d5c))
+
 ## [1.0.0-beta.3.175](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.174...v1.0.0-beta.3.175) (2026-08-26)
 
 ### Features
