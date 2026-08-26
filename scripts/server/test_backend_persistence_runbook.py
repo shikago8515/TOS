@@ -970,7 +970,7 @@ class RunbookExecutableContractTests(unittest.TestCase):
 
     def test_graceful_deployment_section_keeps_its_recovery_contract(self) -> None:
         runbook = RUNBOOK_PATH.read_text(encoding="utf-8")
-        heading = "## 可选启用 backend/frontend 无中断更新"
+        heading = "## 可选启用 backend/frontend/identity 无中断更新"
         next_heading = "### 可选启用 Run Observer"
         self.assertEqual(runbook.count(heading), 1)
         self.assertEqual(runbook.count(next_heading), 1)
@@ -981,8 +981,8 @@ class RunbookExecutableContractTests(unittest.TestCase):
         executable = "\n".join(bash_blocks)
         self.assertIn("configure-graceful-upstreams.sh", executable)
         self.assertIn("TOS_GRACEFUL_DEPLOY_ENABLED=1", executable)
-        self.assertIn("graceful_assert_active_ports 18001 18081", executable)
-        self.assertIn("graceful_switch_upstreams 18000 18080", executable)
+        self.assertIn("graceful_assert_active_ports 18001 18081 18090", executable)
+        self.assertIn("graceful_switch_upstreams 18000 18080 18089", executable)
         self.assertIn("graceful_remove_candidates", executable)
 
     def test_every_bash_fence_is_syntactically_executable(self) -> None:
