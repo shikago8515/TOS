@@ -289,8 +289,8 @@ deploy-tos
 
 默认 `TOS_GRACEFUL_DEPLOY_ENABLED=0`，保持原 Compose recreate 行为。只有已按
 `docs/server-deployment-runbook.md` 完成 Nginx active-upstream 一次性接入、权限校验和回滚演练的服务器，
-才允许以 `TOS_GRACEFUL_DEPLOY_ENABLED=1 deploy-tos` 启用 backend/frontend 无中断更新。该模式使用临时
-loopback `18001/18081`，最终仍回到正式 `18000/18080`；锁冲突、状态文件残留、候选 Image ID 不一致、
+才允许以 `TOS_GRACEFUL_DEPLOY_ENABLED=1 deploy-tos` 启用 backend/frontend/identity 无中断更新。该模式使用临时
+loopback `18001/18081/18090`，最终仍回到正式 `18000/18080/18089`；锁冲突、状态文件残留、候选 Image ID 不一致、
 连接排空超时或公开只读探针失败均 fail closed。当前只在自己的测试服务器启用并验收，北京服务器未启用，
 不得把本次分支部署到北京服务器。
 
