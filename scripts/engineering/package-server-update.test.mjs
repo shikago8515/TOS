@@ -675,7 +675,7 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -n "$EVENT_LOG" ]; then printf '%s\\n' health >> "$EVENT_LOG"; fi
 if [ -n "$HEALTH_MARKER" ]; then touch "$HEALTH_MARKER"; fi
-if [ "$GRACEFUL_ENABLED" = "1" ]; then
+if [ "$GRACEFUL_ENABLED" = "1" ] || [ "$CANDIDATE_VALIDATION_ENABLED" = "1" ]; then
   case "$url" in
     http://127.0.0.1:18001/*)
       printf '%s\\n' candidate-backend:ready >> "$EVENT_LOG"
@@ -695,7 +695,7 @@ if [ "$GRACEFUL_ENABLED" = "1" ]; then
     http://127.0.0.1:18080/*)
       printf '%s\\n' formal-frontend:ready >> "$EVENT_LOG"
       ;;
-    http://127.0.0.1:18089/*)
+    http://127.0.0.1:18088/*|http://127.0.0.1:18089/*)
       printf '%s\\n' formal-identity:ready >> "$EVENT_LOG"
       if [ "$GRACEFUL_FAIL_STAGE" = "formal-identity-ready" ]; then exit 22; fi
       ;;
@@ -718,7 +718,7 @@ if [ -n "$output_file" ]; then
   case "$url" in
     http://127.0.0.1:18000/*|http://127.0.0.1:18001/*) printf '%s\\n' '{"version":"1.2.3"}' > "$output_file" ;;
     http://127.0.0.1:18080/*|http://127.0.0.1:18081/*) printf '%s\\n' '<!doctype html><html><body><div id="app"></div></body></html>' > "$output_file" ;;
-    http://127.0.0.1:18089/*|http://127.0.0.1:18090/*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
+    http://127.0.0.1:18088/*|http://127.0.0.1:18089/*|http://127.0.0.1:18090/*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
     *api/system/config/installer-versions*) printf '%s\\n' '{"latest":null}' > "$output_file" ;;
     *actuator/health/readiness*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
     *api/v1/auth/capabilities*) printf '%s\\n' '{"registrationEnabled":true,"passwordResetEnabled":true}' > "$output_file" ;;
@@ -805,6 +805,14 @@ async function runServerApplyFixture(testContext, {
   composePreflightDelay = '0',
   graceful = false,
   gracefulFailStage = '',
+  validateCandidatesBeforeSwitch = false,
+  createActiveUpstreamFile = true,
+  candidateBackendPort = '18001',
+  candidateCleanupFailureService = '',
+  existingCandidateName = '',
+  preserveRunObserver = false,
+  changeRunObserverAfterUp = false,
+  formalImageDriftService = '',
 } = {}) {
   const bashCommand = resolveBehaviorBashCommand()
   const pythonCommand = resolveFixturePython()
@@ -837,6 +845,11 @@ async function runServerApplyFixture(testContext, {
   const candidateBackendContainerId = 'd'.repeat(64)
   const candidateFrontendContainerId = 'e'.repeat(64)
   const candidateIdentityContainerId = 'f'.repeat(64)
+  const formalFrontendContainerId = 'a'.repeat(64)
+  const formalIdentityContainerId = 'b'.repeat(64)
+  const runObserverContainerId = '9'.repeat(64)
+  const changedRunObserverContainerId = '7'.repeat(64)
+  const runObserverImageId = `sha256:${'8'.repeat(64)}`
 
   await createApplyPackageSkeleton(packageRoot)
   await createDeploymentSkeleton(deploymentRoot)
@@ -850,7 +863,15 @@ async function runServerApplyFixture(testContext, {
   await writeText(buildImageIdFile, buildImageIdOutput)
   await writeText(stoppedStateFile, stoppedStateOutput)
   await writeText(packageArtifact, 'fixture package\n')
-  await writeText(activeUpstreamFile, `upstream tos_backend_active {
+  const runObserverEnvFile = join(deploymentRoot, 'deploy', 'private', 'run-observer.env')
+  if (preserveRunObserver) {
+    await writeText(
+      runObserverEnvFile,
+      `RUN_OBSERVER_SOURCE_AGENT_TOKEN=${'r'.repeat(48)}\n`,
+    )
+  }
+  if (createActiveUpstreamFile) {
+    await writeText(activeUpstreamFile, `upstream tos_backend_active {
     server 127.0.0.1:18000;
 }
 
@@ -862,6 +883,7 @@ upstream tos-identity-active {
     server 127.0.0.1:18089;
 }
 `)
+  }
 
   const jsonHostDataDir = hostDataDir
   const jsonHostUploadsDir = hostUploadsDir
@@ -890,10 +912,22 @@ case "$*" in
   "docker compose -f docker-compose.tos.yml config --services")
     printf '%s\\n' tos-backend tos-frontend tos-identity
     ;;
+  *" compose "*" config --services")
+    printf '%s\\n' tos-backend tos-frontend tos-identity
+    if [ "$TOS_RUN_OBSERVER_ENABLED" = "1" ]; then printf '%s\\n' run-observer; fi
+    ;;
   "docker compose -f docker-compose.tos.yml config --format json")
     if [ "$COMPOSE_PREFLIGHT_DELAY" != 0 ]; then
       sleep "$COMPOSE_PREFLIGHT_DELAY"
     fi
+    if [ -f "$BUILD_MARKER" ]; then
+      printf '%s\\n' config-image >> "$EVENT_LOG"
+    else
+      printf '%s\\n' compose-preflight >> "$EVENT_LOG"
+    fi
+    cat "$COMPOSE_JSON"
+    ;;
+  *" compose "*" config --format json")
     if [ -f "$BUILD_MARKER" ]; then
       printf '%s\\n' config-image >> "$EVENT_LOG"
     else
@@ -921,6 +955,7 @@ case "$*" in
     printf '%s\\n' unexpected-image-inspect >> "$EVENT_LOG"
     exit 64
     ;;
+  *" compose "*" run -d --no-deps --name tos-backend-candidate-fixture-deploy -p 127.0.0.1:18001:8000 --entrypoint python -e TOS_AGENT_ENABLED=false -e RUN_OBSERVER_URL= tos-backend -m uvicorn main:app --host 0.0.0.0 --port 8000 --lifespan off"|\
   *" compose "*" run -d --no-deps --name tos-backend-candidate-fixture-deploy -p 127.0.0.1:18001:8000 tos-backend")
     printf '%s\\n' candidate-backend:start >> "$EVENT_LOG"
     printf '%s\\n' "$CANDIDATE_BACKEND_CONTAINER_ID"
@@ -929,6 +964,7 @@ case "$*" in
     printf '%s\\n' candidate-frontend:start >> "$EVENT_LOG"
     printf '%s\\n' "$CANDIDATE_FRONTEND_CONTAINER_ID"
     ;;
+  *" compose "*" run -d --no-deps --name tos-identity-candidate-fixture-deploy -p 127.0.0.1:18090:8080 -e SPRING_FLYWAY_ENABLED=false -e TOS_IDENTITY_CANDIDATE_SAFE_MODE=true tos-identity"|\
   *" compose "*" run -d --no-deps --name tos-identity-candidate-fixture-deploy -p 127.0.0.1:18090:8080 tos-identity")
     printf '%s\\n' candidate-identity:start >> "$EVENT_LOG"
     printf '%s\\n' "$CANDIDATE_IDENTITY_CONTAINER_ID"
@@ -938,12 +974,58 @@ case "$*" in
     ;;
   "docker rm -f $CANDIDATE_BACKEND_CONTAINER_ID")
     printf '%s\\n' candidate-backend:cleanup >> "$EVENT_LOG"
+    if [ "$CANDIDATE_CLEANUP_FAILURE_SERVICE" = "backend" ]; then exit 75; fi
     ;;
   "docker rm -f $CANDIDATE_FRONTEND_CONTAINER_ID")
     printf '%s\\n' candidate-frontend:cleanup >> "$EVENT_LOG"
+    if [ "$CANDIDATE_CLEANUP_FAILURE_SERVICE" = "frontend" ]; then exit 76; fi
     ;;
   "docker rm -f $CANDIDATE_IDENTITY_CONTAINER_ID")
     printf '%s\\n' candidate-identity:cleanup >> "$EVENT_LOG"
+    if [ "$CANDIDATE_CLEANUP_FAILURE_SERVICE" = "identity" ]; then exit 77; fi
+    ;;
+  "docker rm -f tos-backend-candidate-fixture-deploy")
+    printf '%s\\n' candidate-backend:cleanup >> "$EVENT_LOG"
+    if [ "$CANDIDATE_CLEANUP_FAILURE_SERVICE" = "backend" ]; then exit 75; fi
+    ;;
+  "docker rm -f tos-frontend-candidate-fixture-deploy")
+    printf '%s\\n' candidate-frontend:cleanup >> "$EVENT_LOG"
+    if [ "$CANDIDATE_CLEANUP_FAILURE_SERVICE" = "frontend" ]; then exit 76; fi
+    ;;
+  "docker rm -f tos-identity-candidate-fixture-deploy")
+    printf '%s\\n' candidate-identity:cleanup >> "$EVENT_LOG"
+    if [ "$CANDIDATE_CLEANUP_FAILURE_SERVICE" = "identity" ]; then exit 77; fi
+    ;;
+  "docker inspect tos-backend-candidate-fixture-deploy"|"docker inspect tos-frontend-candidate-fixture-deploy"|"docker inspect tos-identity-candidate-fixture-deploy")
+    if [ "$*" = "docker inspect $EXISTING_CANDIDATE_NAME" ]; then exit 0; fi
+    exit 1
+    ;;
+  "docker inspect $CANDIDATE_BACKEND_CONTAINER_ID"|"docker inspect $CANDIDATE_FRONTEND_CONTAINER_ID"|"docker inspect $CANDIDATE_IDENTITY_CONTAINER_ID")
+    exit 1
+    ;;
+  *" compose "*" ps -q run-observer")
+    printf '%s\\n' observer-check >> "$EVENT_LOG"
+    if [ "$CHANGE_RUN_OBSERVER_AFTER_UP" = "1" ] && [ -f "$UP_MARKER" ]; then
+      printf '%s\\n' "$CHANGED_RUN_OBSERVER_CONTAINER_ID"
+    else
+      printf '%s\\n' "$RUN_OBSERVER_CONTAINER_ID"
+    fi
+    ;;
+  "docker inspect --format {{.Image}} $RUN_OBSERVER_CONTAINER_ID"|"docker inspect --format {{.Image}} $CHANGED_RUN_OBSERVER_CONTAINER_ID")
+    printf '%s\\n' "$RUN_OBSERVER_IMAGE_ID"
+    ;;
+  "docker inspect --format {{.Image}} $FIXTURE_BACKEND_CONTAINER_ID")
+    if [ "$FORMAL_IMAGE_DRIFT_SERVICE" = "backend" ]; then printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"; else printf '%s\\n' "$NEW_BUILD_IMAGE_ID"; fi
+    ;;
+  "docker inspect --format {{.Image}} $FORMAL_FRONTEND_CONTAINER_ID")
+    if [ "$FORMAL_IMAGE_DRIFT_SERVICE" = "frontend" ]; then printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"; else printf '%s\\n' "$NEW_BUILD_IMAGE_ID"; fi
+    ;;
+  "docker inspect --format {{.Image}} $FORMAL_IDENTITY_CONTAINER_ID")
+    if [ "$FORMAL_IMAGE_DRIFT_SERVICE" = "identity" ]; then printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"; else printf '%s\\n' "$NEW_BUILD_IMAGE_ID"; fi
+    ;;
+  *" compose "*" up -d --no-deps tos-backend tos-frontend")
+    printf '%s\\n' up-no-deps >> "$EVENT_LOG"
+    touch "$UP_MARKER"
     ;;
   *" compose "*" up -d "*)
     if [ "$GRACEFUL_ENABLED" = "1" ] && [[ "$*" = *" up -d tos-backend tos-frontend tos-identity" ]]; then
@@ -956,6 +1038,16 @@ case "$*" in
   "docker compose -f docker-compose.tos.yml ps -q tos-backend")
     printf '%s\\n' container-id >> "$EVENT_LOG"
     printf '%s\\n' "$FIXTURE_BACKEND_CONTAINER_ID"
+    ;;
+  *" compose "*" ps -q tos-backend")
+    printf '%s\\n' container-id >> "$EVENT_LOG"
+    printf '%s\\n' "$FIXTURE_BACKEND_CONTAINER_ID"
+    ;;
+  *" compose "*" ps -q tos-frontend")
+    printf '%s\\n' "$FORMAL_FRONTEND_CONTAINER_ID"
+    ;;
+  *" compose "*" ps -q tos-identity")
+    printf '%s\\n' "$FORMAL_IDENTITY_CONTAINER_ID"
     ;;
   "docker inspect $FIXTURE_BACKEND_CONTAINER_ID")
     printf '%s\\n' container-inspect >> "$EVENT_LOG"
@@ -1094,6 +1186,7 @@ exec /usr/bin/mv "$@"
       stoppedStateFile,
       packageArtifact,
       activeUpstreamFile,
+      runObserverEnvFile,
       pythonCommand,
     }).map(([key, value]) => [key, value ? toBashArgumentPath(value) : value]),
   )
@@ -1117,10 +1210,20 @@ exec /usr/bin/mv "$@"
     CANDIDATE_BACKEND_CONTAINER_ID: candidateBackendContainerId,
     CANDIDATE_FRONTEND_CONTAINER_ID: candidateFrontendContainerId,
     CANDIDATE_IDENTITY_CONTAINER_ID: candidateIdentityContainerId,
+    FORMAL_FRONTEND_CONTAINER_ID: formalFrontendContainerId,
+    FORMAL_IDENTITY_CONTAINER_ID: formalIdentityContainerId,
+    RUN_OBSERVER_CONTAINER_ID: runObserverContainerId,
+    CHANGED_RUN_OBSERVER_CONTAINER_ID: changedRunObserverContainerId,
+    RUN_OBSERVER_IMAGE_ID: runObserverImageId,
+    CHANGE_RUN_OBSERVER_AFTER_UP: changeRunObserverAfterUp ? '1' : '0',
+    FORMAL_IMAGE_DRIFT_SERVICE: formalImageDriftService,
     ACTIVE_UPSTREAM_FILE: shellPaths.activeUpstreamFile,
     GRACEFUL_ENABLED: graceful ? '1' : '0',
+    CANDIDATE_VALIDATION_ENABLED: validateCandidatesBeforeSwitch ? '1' : '0',
     GRACEFUL_FAIL_STAGE: gracefulFailStage,
     CLEANUP_FAILURE_STEP: cleanupFailureStep,
+    CANDIDATE_CLEANUP_FAILURE_SERVICE: candidateCleanupFailureService,
+    EXISTING_CANDIDATE_NAME: existingCandidateName,
     COMPOSE_PREFLIGHT_DELAY: composePreflightDelay,
     FIXTURE_PYTHON: shellPaths.pythonCommand,
     PATH: process.platform === 'win32'
@@ -1139,11 +1242,16 @@ exec /usr/bin/mv "$@"
     DEPLOY_ID: 'fixture-deploy',
     PKG: shellPaths.packageArtifact,
     TOS_GRACEFUL_DEPLOY_ENABLED: graceful ? '1' : '0',
+    TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH: validateCandidatesBeforeSwitch ? '1' : '0',
+    TOS_RUN_OBSERVER_ENABLED: preserveRunObserver ? '1' : '0',
+    TOS_PRESERVE_RUN_OBSERVER: preserveRunObserver ? '1' : '0',
+    TOS_RUN_OBSERVER_ENV_FILE: 'deploy/private/run-observer.env',
+    TOS_GRACEFUL_BACKEND_CANDIDATE_PORT: candidateBackendPort,
     TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE: shellPaths.activeUpstreamFile,
     TOS_GRACEFUL_DRAIN_TIMEOUT_SECONDS: '60',
     TOS_PORTAL_PUBLIC_URL: 'https://tos.example.test/',
     TOS_IDENTITY_PUBLIC_BASE_URL: 'https://identity.example.test/',
-    TOS_IDENTITY_LOCAL_READINESS_URL: 'http://127.0.0.1:18089/actuator/health/readiness',
+    TOS_IDENTITY_LOCAL_READINESS_URL: `http://127.0.0.1:${graceful ? '18089' : '18088'}/actuator/health/readiness`,
     TOS_CLOUDREVE_PUBLIC_BASE_URL: 'https://files.example.test/',
   }
   if (shellPaths.hostUploadsDir) {
@@ -1745,6 +1853,129 @@ test('graceful server apply switches only after candidate readiness and drains b
   assert.match(activeConfig, /127\.0\.0\.1:18089/)
 })
 
+test('non-graceful server apply validates all candidates before replacing formal services', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    createActiveUpstreamFile: false,
+  })
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const events = await readEventLog(fixture.eventLog)
+  assertEventsInOrder(events, [
+    'lock',
+    'build',
+    'identity-build',
+    'candidate-backend:start',
+    'candidate-frontend:start',
+    'candidate-identity:start',
+    'candidate-backend:ready',
+    'candidate-frontend:ready',
+    'candidate-identity:ready',
+    'candidate-backend:cleanup',
+    'candidate-frontend:cleanup',
+    'candidate-identity:cleanup',
+    'up',
+  ])
+  assert.equal(events.includes('nginx-test'), false)
+  assert.equal(events.some((event) => event.startsWith('switch:')), false)
+})
+
+test('candidate-validated deployment rejects a formal container using a different image', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    createActiveUpstreamFile: false,
+    formalImageDriftService: 'frontend',
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.match(fixture.result.stderr, /Formal container image does not match the validated image for tos-frontend/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('up'), true)
+  assert.equal(events.includes('success'), false)
+})
+
+test('non-graceful candidate failure leaves formal services untouched', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    gracefulFailStage: 'candidate-ready',
+    validatePersistence: null,
+    createHostDataDirectories: false,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('up'), false)
+  assert.equal(events.includes('candidate-backend:cleanup'), true)
+  assert.equal(events.includes('candidate-frontend:cleanup'), true)
+  assert.equal(events.includes('candidate-identity:cleanup'), true)
+})
+
+test('non-graceful candidate cleanup failure blocks the formal deployment', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    candidateCleanupFailureService: 'frontend',
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('up'), false)
+  assert.equal(events.includes('candidate-frontend:cleanup'), true)
+})
+
+test('non-graceful candidate validation rejects nonstandard ports before build', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    candidateBackendPort: '18000',
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('build'), false)
+  assert.equal(events.includes('up'), false)
+})
+
+test('candidate validation never deletes a pre-existing container with the predicted name', async (testContext) => {
+  const existingName = 'tos-backend-candidate-fixture-deploy'
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    existingCandidateName: existingName,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const commands = await readFile(fixture.commandLog, 'utf8')
+  assert.doesNotMatch(commands, new RegExp(`docker rm -f ${existingName}`))
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('build'), false)
+  assert.equal(events.includes('up'), false)
+})
+
+test('preserved Run Observer is not recreated by a candidate-validated deployment', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    preserveRunObserver: true,
+  })
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('up-no-deps'), true)
+  assert.ok(events.filter((event) => event === 'observer-check').length >= 3)
+  const commands = await readFile(fixture.commandLog, 'utf8')
+  assert.doesNotMatch(commands, /up -d[^\n]*\brun-observer\b/)
+})
+
+test('preserved Run Observer identity drift fails the deployment verification', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    validateCandidatesBeforeSwitch: true,
+    preserveRunObserver: true,
+    changeRunObserverAfterUp: true,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('up-no-deps'), true)
+  assert.equal(events.includes('success'), false)
+})
+
 test('graceful server apply candidate failure leaves the formal upstream active', async (testContext) => {
   const fixture = await runServerApplyFixture(testContext, {
     graceful: true,
@@ -1760,6 +1991,20 @@ test('graceful server apply candidate failure leaves the formal upstream active'
   const events = await readEventLog(fixture.eventLog)
   assert.equal(events.includes('formal-up'), false)
   assert.equal(events.includes('switch:18001,18081,18090'), false)
+})
+
+test('graceful deployment rejects a formal identity container using a different image', async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    graceful: true,
+    formalImageDriftService: 'identity',
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.match(fixture.result.stderr, /Formal container image does not match the validated image for tos-identity/)
+  const events = await readEventLog(fixture.eventLog)
+  assert.equal(events.includes('formal-up'), true)
+  assert.equal(events.includes('switch:18000,18080,18089'), false)
+  assert.equal(events.includes('success'), false)
 })
 
 test('graceful server apply identity candidate failure leaves the formal triplet active', async (testContext) => {
@@ -2422,6 +2667,7 @@ test('server apply script requires and starts the Java identity service', async 
 
 test('server apply script uses an explicit fail-closed Run Observer overlay gate', async () => {
   const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+  const gracefulLibrary = await readFile(new URL('../server/graceful-deploy-lib.sh', import.meta.url), 'utf8')
 
   assert.match(deployScript, /Missing Run Observer source in package/)
   assert.match(deployScript, /Missing Run Observer compose overlay in package/)
@@ -2431,6 +2677,16 @@ test('server apply script uses an explicit fail-closed Run Observer overlay gate
   assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER:-0/)
   assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER must be exactly 0 or 1/)
   assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER=1 requires TOS_RUN_OBSERVER_ENABLED=1/)
+  assert.match(deployScript, /TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH:-0/)
+  assert.match(deployScript, /TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH must be exactly 0 or 1/)
+  assert.match(deployScript, /validate_server_update_candidates/)
+  assert.match(deployScript, /graceful_validate_candidate_configuration/)
+  assert.match(deployScript, /cleanup_validation_candidates_strict/)
+  assert.match(gracefulLibrary, /--lifespan off/)
+  assert.match(gracefulLibrary, /SPRING_FLYWAY_ENABLED=false/)
+  assert.match(gracefulLibrary, /TOS_IDENTITY_CANDIDATE_SAFE_MODE=true/)
+  assert.match(deployScript, /up -d --no-deps tos-backend tos-frontend/)
+  assert.match(deployScript, /verify_preserved_run_observer_identity/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENV_FILE is not set/)
   assert.match(deployScript, /Run Observer environment file does not exist/)
   assert.match(deployScript, /--env-file "\$RUN_OBSERVER_ENV_FILE"/)
@@ -2744,13 +3000,30 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENABLED="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /GRACEFUL_DEPLOY_ENABLED="\$\{10:-0\}"/)
   assert.match(deployScript, /PRESERVE_RUN_OBSERVER="\$\{11:-0\}"/)
+  assert.match(deployScript, /VALIDATE_CANDIDATES_BEFORE_SWITCH="\$\{12:-0\}"/)
   assert.match(deployScript, /TOS_GRACEFUL_DEPLOY_ENABLED="\$GRACEFUL_DEPLOY_ENABLED"/)
   assert.match(deployScript, /TOS_PRESERVE_RUN_OBSERVER="\$PRESERVE_RUN_OBSERVER"/)
+  assert.match(deployScript, /TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH="\$VALIDATE_CANDIDATES_BEFORE_SWITCH"/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENV_FILE=deploy\/private\/run-observer\.env/)
   assert.match(deployScript, /PUBLIC_PROBE_ORIGIN=http:\/\/172\.16\.8\.13/)
   assert.match(deployScript, /TOS_PUBLIC_PROBE_ORIGIN="\$PUBLIC_PROBE_ORIGIN"/)
   assert.match(deployWrapper, /allowsameorigincloudreve/)
   assert.match(deployWrapper, /allowinsecurehttp/)
+  assert.match(deployWrapper, /gracefuldeploy/)
+  assert.match(deployWrapper, /preserverunobserver/)
+  assert.match(deployWrapper, /validatecandidatesbeforeswitch/)
+  assert.match(deployScript, /\[switch\]\$GracefulDeploy/)
+  assert.match(deployScript, /\[switch\]\$PreserveRunObserver/)
+  assert.match(deployScript, /\[switch\]\$ValidateCandidatesBeforeSwitch/)
+  assert.match(deployScript, /\$gracefulDeployValue/)
+  assert.match(deployScript, /\$preserveRunObserverValue/)
+  assert.match(deployScript, /\$validateCandidatesBeforeSwitchValue/)
+  assert.match(deployScript, /\$GracefulDeploy -and \$ValidateCandidatesBeforeSwitch/)
+  assert.match(deployScript, /\$PreserveRunObserver -and -not \$AllowSameOriginCloudreve/)
+  assert.match(
+    deployScript,
+    /\$allowInsecureHttpValue,\s*\$gracefulDeployValue,\s*\$preserveRunObserverValue,\s*\$validateCandidatesBeforeSwitchValue\s*\)/,
+  )
   assert.match(deployScript, /TOS_DOCKER_NO_CACHE/)
   assert.match(deployScript, /Get-RequiredProcessEnvironmentValue/)
   assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)

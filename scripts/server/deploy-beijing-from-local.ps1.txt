@@ -9,7 +9,10 @@ param(
   [switch]$SkipFetch,
   [switch]$NoCache,
   [switch]$AllowSameOriginCloudreve,
-  [switch]$AllowInsecureHttp
+  [switch]$AllowInsecureHttp,
+  [switch]$GracefulDeploy,
+  [switch]$PreserveRunObserver,
+  [switch]$ValidateCandidatesBeforeSwitch
 )
 
 $ErrorActionPreference = "Stop"
@@ -207,6 +210,12 @@ Assert-BeijingRemoteParameters `
 if ($AllowInsecureHttp -and -not $AllowSameOriginCloudreve) {
   throw "Temporary HTTP deployment requires the explicit same-origin Cloudreve switch."
 }
+if ($GracefulDeploy -and $ValidateCandidatesBeforeSwitch) {
+  throw "Choose either graceful deployment or candidate validation before a normal switch, not both."
+}
+if ($PreserveRunObserver -and -not $AllowSameOriginCloudreve) {
+  throw "Preserving Run Observer requires the same-origin deployment profile."
+}
 
 if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
   $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
@@ -228,6 +237,9 @@ $remoteUploadsDir = "$RemoteDeployDir/.deploy_uploads"
 $dockerNoCache = if ($NoCache) { "1" } else { "0" }
 $allowSameOriginCloudreveValue = if ($AllowSameOriginCloudreve) { "1" } else { "0" }
 $allowInsecureHttpValue = if ($AllowInsecureHttp) { "1" } else { "0" }
+$gracefulDeployValue = if ($GracefulDeploy) { "1" } else { "0" }
+$preserveRunObserverValue = if ($PreserveRunObserver) { "1" } else { "0" }
+$validateCandidatesBeforeSwitchValue = if ($ValidateCandidatesBeforeSwitch) { "1" } else { "0" }
 
 Write-Step "Checking local Git state"
 Invoke-External -File git -Arguments @("status", "--short", "--branch")
@@ -285,6 +297,9 @@ if ($DryRun) {
   Write-Host "Would apply package from: $remoteUploadsDir"
   Write-Host "Same-origin Cloudreve: $allowSameOriginCloudreveValue"
   Write-Host "Temporary insecure HTTP: $allowInsecureHttpValue"
+  Write-Host "Graceful deployment: $gracefulDeployValue"
+  Write-Host "Preserve Run Observer: $preserveRunObserverValue"
+  Write-Host "Validate candidates before switch: $validateCandidatesBeforeSwitchValue"
   exit 0
 }
 
@@ -375,11 +390,13 @@ ALLOW_SAME_ORIGIN_CLOUDREVE="${8:-0}"
 ALLOW_INSECURE_HTTP="${9:-0}"
 GRACEFUL_DEPLOY_ENABLED="${10:-0}"
 PRESERVE_RUN_OBSERVER="${11:-0}"
+VALIDATE_CANDIDATES_BEFORE_SWITCH="${12:-0}"
 
 case "$ALLOW_SAME_ORIGIN_CLOUDREVE" in 0|1) ;; *) exit 2 ;; esac
 case "$ALLOW_INSECURE_HTTP" in 0|1) ;; *) exit 2 ;; esac
 case "$GRACEFUL_DEPLOY_ENABLED" in 0|1) ;; *) exit 2 ;; esac
 case "$PRESERVE_RUN_OBSERVER" in 0|1) ;; *) exit 2 ;; esac
+case "$VALIDATE_CANDIDATES_BEFORE_SWITCH" in 0|1) ;; *) exit 2 ;; esac
 
 SOURCE_PKG="$REMOTE_SOURCE_DIR/release/server/$PACKAGE_NAME"
 UPLOAD_PKG="$REMOTE_DEPLOY_DIR/.deploy_uploads/$PACKAGE_NAME"
@@ -445,6 +462,7 @@ TOS_RUN_OBSERVER_ENABLED="$ALLOW_SAME_ORIGIN_CLOUDREVE" \
 TOS_PRESERVE_RUN_OBSERVER="$PRESERVE_RUN_OBSERVER" \
 TOS_RUN_OBSERVER_ENV_FILE=deploy/private/run-observer.env \
 TOS_GRACEFUL_DEPLOY_ENABLED="$GRACEFUL_DEPLOY_ENABLED" \
+TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH="$VALIDATE_CANDIDATES_BEFORE_SWITCH" \
 TOS_PUBLIC_PROBE_ORIGIN="$PUBLIC_PROBE_ORIGIN" \
 PKG="$PWD/.deploy_uploads/$PACKAGE_NAME" \
 DEPLOY_ID="$DEPLOY_ID" \
@@ -500,7 +518,10 @@ Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $applyRemoteScri
   $identityPublicBaseUrlBase64,
   $cloudrevePublicBaseUrlBase64,
   $allowSameOriginCloudreveValue,
-  $allowInsecureHttpValue
+  $allowInsecureHttpValue,
+  $gracefulDeployValue,
+  $preserveRunObserverValue,
+  $validateCandidatesBeforeSwitchValue
 )
 
 Write-Step "Done"

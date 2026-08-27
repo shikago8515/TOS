@@ -6,11 +6,18 @@ import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /** 多实例安全地领取并投递邮件 Outbox，失败时指数退避。 */
 @Service
+@ConditionalOnProperty(
+        prefix = "identity",
+        name = "candidate-safe-mode",
+        havingValue = "false",
+        matchIfMissing = true
+)
 public class NotificationEmailOutboxDispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationEmailOutboxDispatcher.class);
