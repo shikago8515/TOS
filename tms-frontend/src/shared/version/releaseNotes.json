@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.183",
+  "version": "1.0.0-beta.3.184",
   "date": "2026-08-27",
-  "noticeId": "2026-08-27-v1.0.0-beta.3.183",
-  "showPopup": true,
-  "added": [
-    "优化下载中心与 Ticket 工作台"
-  ],
+  "noticeId": "2026-08-27-v1.0.0-beta.3.184",
+  "showPopup": false,
+  "added": [],
   "improved": [],
-  "fixed": [],
+  "fixed": [
+    "修复验货报告断点能力透传"
+  ],
   "modules": [],
   "sections": []
 }
