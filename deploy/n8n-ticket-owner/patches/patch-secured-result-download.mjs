@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 const HTTP_REQUEST_TYPE = "n8n-nodes-base.httpRequest";
 const HEADER_CREDENTIAL_TYPE = "httpHeaderAuth";
+const AI_AGENT_TYPE = "@n8n/n8n-nodes-langchain.agent";
+const CODE_NODE_TYPE = "n8n-nodes-base.code";
 
 
 export function patchSecuredResultDownload(
@@ -40,6 +42,44 @@ export function patchSecuredResultDownload(
   if (patchedCount !== 1) {
     throw new Error(
       `Expected exactly one Ticket result download node, found ${patchedCount}.`
+    );
+  }
+  patchAiSummaryFallback(workflowDocument);
+  return workflowDocument;
+}
+
+
+export function patchAiSummaryFallback(workflowDocument) {
+  const workflows = Array.isArray(workflowDocument)
+    ? workflowDocument
+    : [workflowDocument];
+  let patchedCount = 0;
+
+  for (const workflow of workflows) {
+    const nodesByName = new Map(
+      (workflow?.nodes || []).map((node) => [String(node?.name || ""), node]),
+    );
+    for (const node of workflow?.nodes || []) {
+      if (node?.type !== AI_AGENT_TYPE) continue;
+      const targetName = workflow?.connections?.[node.name]?.main?.[0]?.[0]?.node;
+      const targetNode = nodesByName.get(String(targetName || ""));
+      const code = String(targetNode?.parameters?.jsCode || "");
+      if (
+        targetNode?.type !== CODE_NODE_TYPE
+        || !code.includes("summary.output || summary.text")
+        || !code.includes("AI \u603b\u7ed3\u672a\u751f\u6210")
+      ) {
+        continue;
+      }
+
+      node.onError = "continueRegularOutput";
+      patchedCount += 1;
+    }
+  }
+
+  if (patchedCount !== 1) {
+    throw new Error(
+      `Expected exactly one Ticket AI summary fallback chain, found ${patchedCount}.`
     );
   }
   return workflowDocument;

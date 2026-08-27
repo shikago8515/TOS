@@ -17,7 +17,7 @@
       "补齐 YUEN TAI 定时执行归档",
       "harden selective Beijing deployment",
       "share Ticket scheduler within Jane workspace",
-      "修复 Ticket 定时任务结果下载鉴权，恢复 AI 汇总与报告邮件"
+      "修复 Ticket 定时任务结果下载鉴权，DeepSeek 无额度时仍发送 Excel 报告邮件"
     ],
     "modules": []
   },
@@ -37,7 +37,7 @@
           "补齐 YUEN TAI 定时执行归档",
           "harden selective Beijing deployment",
           "share Ticket scheduler within Jane workspace",
-          "修复 Ticket 定时任务结果下载鉴权，恢复 AI 汇总与报告邮件"
+          "修复 Ticket 定时任务结果下载鉴权，DeepSeek 无额度时仍发送 Excel 报告邮件"
         ]
       }
     ]
