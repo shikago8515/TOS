@@ -128,6 +128,77 @@ class BackendPersistenceValidatorTests(unittest.TestCase):
                 PurePosixPath("/app/data"),
             )
 
+    def test_required_upload_backup_accepts_complete_capture_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            expected_host_dir = Path(temporary_directory) / "backend"
+            expected_host_dir.mkdir()
+            compose = {
+                "services": {
+                    "tos-backend": {
+                        "environment": {
+                            "TMS_BACKEND_DATA_DIR": "/app/data",
+                            "TOS_EXCEL_UPLOAD_BACKUP_ENABLED": "true",
+                            "TOS_PROCESS_ARTIFACT_MIRROR_ENABLED": "true",
+                            "TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL": "https://mirror.example.test",
+                            "TOS_PROCESS_ARTIFACT_MIRROR_TOKEN": "private-token",
+                        },
+                        "volumes": [
+                            {
+                                "type": "bind",
+                                "source": str(expected_host_dir),
+                                "target": "/app/data",
+                            }
+                        ],
+                    }
+                }
+            }
+
+            validator_module.validate_compose_persistence(
+                compose,
+                PurePosixPath("/app/data"),
+                (
+                    _bind_mount_expectation(expected_host_dir, "/app/data"),
+                ),
+                require_upload_backup=True,
+            )
+
+    def test_required_upload_backup_rejects_missing_flag_or_mirror_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            expected_host_dir = Path(temporary_directory) / "backend"
+            expected_host_dir.mkdir()
+            backend = {
+                "environment": {"TMS_BACKEND_DATA_DIR": "/app/data"},
+                "volumes": [
+                    {
+                        "type": "bind",
+                        "source": str(expected_host_dir),
+                        "target": "/app/data",
+                    }
+                ],
+            }
+            expectations = (_bind_mount_expectation(expected_host_dir, "/app/data"),)
+
+            with self.assertRaises(PersistenceContractError):
+                validator_module.validate_compose_persistence(
+                    {"services": {"tos-backend": backend}},
+                    PurePosixPath("/app/data"),
+                    expectations,
+                    require_upload_backup=True,
+                )
+
+            backend["environment"] = {
+                "TMS_BACKEND_DATA_DIR": "/app/data",
+                "TOS_EXCEL_UPLOAD_BACKUP_ENABLED": "true",
+                "TOS_PROCESS_ARTIFACT_MIRROR_ENABLED": "true",
+            }
+            with self.assertRaises(PersistenceContractError):
+                validator_module.validate_compose_persistence(
+                    {"services": {"tos-backend": backend}},
+                    PurePosixPath("/app/data"),
+                    expectations,
+                    require_upload_backup=True,
+                )
+
     def test_rejects_named_volume_wrong_source_and_missing_environment(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             expected_host_dir = Path(temporary_directory) / "backend"

@@ -12,6 +12,11 @@ import sys
 
 
 CLI_FAILURE_MESSAGE = "Backend data persistence preflight failed."
+UPLOAD_BACKUP_ENV = "TOS_EXCEL_UPLOAD_BACKUP_ENABLED"
+MIRROR_ENABLED_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_ENABLED"
+MIRROR_BASE_URL_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL"
+MIRROR_TOKEN_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_TOKEN"
+ENABLED_VALUES = frozenset({"1", "true", "yes", "on", "enabled"})
 
 
 class PersistenceContractError(ValueError):
@@ -111,6 +116,19 @@ def _normalized_container_path(value: object) -> PurePosixPath:
     return PurePosixPath(posixpath.normpath(value))
 
 
+def _validate_capture_environment(environment: Mapping[str, object]) -> None:
+    backup_value = str(environment.get(UPLOAD_BACKUP_ENV) or "").strip().lower()
+    if backup_value not in ENABLED_VALUES:
+        raise PersistenceContractError(CLI_FAILURE_MESSAGE)
+
+    mirror_value = str(environment.get(MIRROR_ENABLED_ENV) or "").strip().lower()
+    if mirror_value in ENABLED_VALUES and (
+        not str(environment.get(MIRROR_BASE_URL_ENV) or "").strip()
+        or not str(environment.get(MIRROR_TOKEN_ENV) or "").strip()
+    ):
+        raise PersistenceContractError(CLI_FAILURE_MESSAGE)
+
+
 def _paths_overlap(first: PurePosixPath, second: PurePosixPath) -> bool:
     return first == second or first.is_relative_to(second) or second.is_relative_to(first)
 
@@ -177,6 +195,7 @@ def validate_compose_persistence(
     expectations: Sequence[BindMountExpectation],
     *,
     approved_host_root: Path | None = None,
+    require_upload_backup: bool = False,
 ) -> None:
     try:
         services = compose.get("services")
@@ -191,6 +210,8 @@ def validate_compose_persistence(
             or environment.get("TMS_BACKEND_DATA_DIR") != str(expected_data_dir)
         ):
             raise PersistenceContractError(CLI_FAILURE_MESSAGE)
+        if require_upload_backup:
+            _validate_capture_environment(environment)
         _validate_mounts(
             backend.get("volumes"),
             expectations,
@@ -210,6 +231,7 @@ def validate_runtime_persistence(
     expectations: Sequence[BindMountExpectation],
     *,
     approved_host_root: Path | None = None,
+    require_upload_backup: bool = False,
 ) -> None:
     try:
         if not isinstance(containers, list) or len(containers) != 1:
@@ -233,6 +255,16 @@ def validate_runtime_persistence(
         ]
         if data_dir_values != [str(expected_data_dir)]:
             raise PersistenceContractError(CLI_FAILURE_MESSAGE)
+        if require_upload_backup:
+            environment_map: dict[str, object] = {}
+            for value in environment:
+                if not isinstance(value, str) or "=" not in value:
+                    continue
+                name, _, configured_value = value.partition("=")
+                if name in environment_map:
+                    raise PersistenceContractError(CLI_FAILURE_MESSAGE)
+                environment_map[name] = configured_value
+            _validate_capture_environment(environment_map)
         _validate_mounts(
             container.get("Mounts"),
             expectations,
@@ -270,6 +302,7 @@ def _parse_arguments() -> argparse.Namespace:
     parser.add_argument("--expected-container-dir", required=True)
     parser.add_argument("--expected-shared-uploads-host-dir")
     parser.add_argument("--expected-image-id")
+    parser.add_argument("--require-upload-backup", action="store_true")
     return parser.parse_args()
 
 
@@ -304,6 +337,7 @@ def main() -> int:
                 expected_data_dir,
                 expectations,
                 approved_host_root=approved_host_root,
+                require_upload_backup=arguments.require_upload_backup,
             )
         else:
             validate_runtime_persistence(
@@ -312,6 +346,7 @@ def main() -> int:
                 arguments.expected_image_id,
                 expectations,
                 approved_host_root=approved_host_root,
+                require_upload_backup=arguments.require_upload_backup,
             )
     except Exception:
         print(CLI_FAILURE_MESSAGE, file=sys.stderr)

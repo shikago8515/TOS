@@ -55,10 +55,20 @@ class ArchiveSpoolResult:
 
 
 class ExcelSmartArchiveOutbox:
-    def __init__(self, root: str | Path, *, max_bytes: int = DEFAULT_MAX_BYTES) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        allowed_extensions: set[str] | frozenset[str] | None = None,
+    ) -> None:
         self.root = Path(root).resolve()
         self.jobs_root = self.root / "jobs"
         self.max_bytes = max(0, int(max_bytes))
+        self.allowed_extensions = frozenset(
+            extension.lower()
+            for extension in (allowed_extensions or ALLOWED_EXCEL_EXTENSIONS)
+        )
         self.jobs_root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
 
@@ -341,12 +351,11 @@ class ExcelSmartArchiveOutbox:
         if not REQUEST_ID_PATTERN.fullmatch(request_id):
             raise ValueError("request_id 格式无效")
 
-    @staticmethod
-    def _validate_filename(filename: str) -> str:
+    def _validate_filename(self, filename: str) -> str:
         value = str(filename or "").strip()
         if not value or Path(value).name != value:
             raise ValueError("文件名格式无效")
-        if Path(value).suffix.lower() not in ALLOWED_EXCEL_EXTENSIONS:
+        if Path(value).suffix.lower() not in self.allowed_extensions:
             raise ValueError("文件扩展名无效")
         return value
 
@@ -441,31 +450,37 @@ class ExcelSmartArchiveWorker:
         destination: ArchiveDestination,
         uploader: ArchiveUploader,
         poll_interval_seconds: float = 1.0,
+        thread_name: str = "excel-smart-archive-worker",
     ) -> None:
         self.outbox = outbox
         self.destination = destination
         self.uploader = uploader
         self.poll_interval_seconds = max(0.1, float(poll_interval_seconds))
+        self.thread_name = thread_name
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._lifecycle_lock = threading.Lock()
 
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
-            return
-        self.outbox.recover_interrupted_tasks()
-        self.outbox.cleanup_completed()
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._run,
-            name="excel-smart-archive-worker",
-            daemon=True,
-        )
-        self._thread.start()
+        with self._lifecycle_lock:
+            if self._thread and self._thread.is_alive():
+                return
+            self.outbox.recover_interrupted_tasks()
+            self.outbox.cleanup_completed()
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._run,
+                name=self.thread_name,
+                daemon=True,
+            )
+            self._thread.start()
 
     def stop(self, timeout_seconds: float = 5.0) -> None:
-        self._stop_event.set()
-        if self._thread:
-            self._thread.join(timeout=max(0.0, timeout_seconds))
+        with self._lifecycle_lock:
+            self._stop_event.set()
+            thread = self._thread
+        if thread:
+            thread.join(timeout=max(0.0, timeout_seconds))
 
     def process_once(self) -> bool:
         tasks = self.outbox.list_ready_tasks(destination_ready=self.destination.is_ready)

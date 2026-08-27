@@ -1542,6 +1542,7 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
     --approved-host-root "$BACKEND_APPROVED_HOST_ROOT"
     --expected-host-dir "$BACKEND_HOST_DATA_DIR"
     --expected-container-dir "$BACKEND_CONTAINER_DATA_DIR"
+    --require-upload-backup
   )
   case "$VALIDATE_SHARED_UPLOADS" in
     0) ;;

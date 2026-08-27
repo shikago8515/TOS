@@ -190,6 +190,17 @@ def archive_excel_result_history(
 ) -> dict[str, Any]:
     effective_data_scope = data_scope or current_request_data_scope()
     history_module_id = normalize_process_history_module_id(module_id)
+    # 镜像队列独立于当前站点的主归档；失败只记录日志，不改变本次处理结果。
+    from utils.process_artifact_mirror import enqueue_process_result_mirror
+
+    enqueue_process_result_mirror(
+        module_id=history_module_id,
+        request_id=request_id,
+        file_path=file_path,
+        original_filename=sanitize_object_segment(original_filename or Path(file_path).name),
+        content_type=content_type,
+        data_scope=effective_data_scope,
+    )
     remote_url = os.environ.get(REMOTE_ARCHIVE_URL_ENV, "").strip()
     remote_token = os.environ.get(REMOTE_ARCHIVE_TOKEN_ENV, "").strip()
     if not remote_url or not remote_token:

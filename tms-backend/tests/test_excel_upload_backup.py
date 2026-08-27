@@ -267,6 +267,31 @@ class ExcelUploadBackupTests(unittest.TestCase):
             self.assertEqual(target_path.read_bytes(), b"source bytes")
             store_backup.assert_not_called()
 
+    def test_copy_upload_mirror_is_independent_from_local_backup_flag(self) -> None:
+        backup = self._load_backup_module()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = Path(temp_dir) / "source.xlsx"
+            context = backup.ExcelUploadBackupContext(
+                module_id="jane",
+                request_id="a" * 32,
+                file_role="tms",
+                original_filename="source.xlsx",
+            )
+            with patch.dict(os.environ, {}, clear=False), patch(
+                "utils.file_utils.store_excel_upload_backup"
+            ) as store_backup, patch(
+                "utils.process_artifact_mirror.enqueue_process_source_mirror"
+            ) as enqueue_mirror:
+                os.environ.pop("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", None)
+                copy_upload_to_path(
+                    FakeUpload("source.xlsx", b"source bytes"),
+                    str(target_path),
+                    backup_context=context,
+                )
+
+            store_backup.assert_not_called()
+            enqueue_mirror.assert_called_once()
+
     def test_jessca_save_uploads_tags_excel_files_for_backup(self) -> None:
         backup = self._load_backup_module()
         from api import jessca_api

@@ -60,6 +60,10 @@ from utils.file_utils import (
 )
 from utils.minio_storage import get_object_response
 from utils.mysql_store import get_excel_template
+from utils.process_artifact_mirror import (
+    enqueue_process_result_mirror,
+    enqueue_process_source_mirror,
+)
 
 
 excel_template_mapper_module = ExcelTemplateMapperModule()
@@ -135,24 +139,34 @@ def _smart_upload_backup(
     file_path: Path,
     original_filename: str,
 ) -> str | None:
-    if not excel_upload_backup_enabled():
-        return None
-    try:
-        excel_smart_archive_outbox.enqueue_source(
-            module_id=module_id,
-            request_id=request_id,
-            file_role=file_role,
-            file_path=file_path,
-            original_filename=original_filename,
-        )
-    except Exception:
-        logger.warning(
-            "Excel smart source spool failed: module_id=%s request_id=%s file_role=%s",
-            module_id,
-            request_id,
-            file_role,
-            exc_info=True,
-        )
+    local_spool_failed = False
+    if excel_upload_backup_enabled():
+        try:
+            excel_smart_archive_outbox.enqueue_source(
+                module_id=module_id,
+                request_id=request_id,
+                file_role=file_role,
+                file_path=file_path,
+                original_filename=original_filename,
+            )
+        except Exception:
+            local_spool_failed = True
+            logger.warning(
+                "Excel smart source spool failed: module_id=%s request_id=%s file_role=%s",
+                module_id,
+                request_id,
+                file_role,
+                exc_info=True,
+            )
+    enqueue_process_source_mirror(
+        module_id=module_id,
+        request_id=request_id,
+        file_role=file_role,
+        file_path=file_path,
+        original_filename=original_filename,
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    if local_spool_failed:
         return "部分源文件未进入历史归档队列，当前业务处理仍可继续"
     return None
 
@@ -163,6 +177,13 @@ def _smart_result_archive(
     file_path: Path,
     original_filename: str,
 ) -> str | None:
+    enqueue_process_result_mirror(
+        module_id=module_id,
+        request_id=request_id,
+        file_path=file_path,
+        original_filename=original_filename,
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
     try:
         excel_smart_archive_outbox.enqueue_result(
             module_id=module_id,

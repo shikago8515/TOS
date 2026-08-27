@@ -54,6 +54,7 @@ ARCHIVE_KEY_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 REQUEST_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 MODULE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
 FILE_ROLE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+SOURCE_FILE_EXTENSIONS = frozenset({".xls", ".xlsx", ".xlsm", ".pdf"})
 
 
 class ProcessSummaryItem(BaseModel):
@@ -289,8 +290,8 @@ def save_excel_source_file(
     if not raw_filename or "/" in raw_filename or "\\" in raw_filename:
         raise HTTPException(status_code=400, detail="originalFilename 格式无效")
     safe_filename = sanitize_object_segment(raw_filename)
-    if not safe_filename.lower().endswith((".xls", ".xlsx", ".xlsm")):
-        raise HTTPException(status_code=400, detail="仅支持 Excel 文件")
+    if not any(safe_filename.lower().endswith(extension) for extension in SOURCE_FILE_EXTENSIONS):
+        raise HTTPException(status_code=400, detail="仅支持 Excel 或 PDF 文件")
     content_type = str(contentType or file.content_type or DEFAULT_EXCEL_CONTENT_TYPE).strip()
 
     try:
@@ -322,14 +323,14 @@ def save_excel_source_file(
         raise
     except Exception as exc:
         logger.exception(
-            "Failed to save Excel source backup: module_id=%s request_id=%s file_role=%s",
+            "Failed to save process source backup: module_id=%s request_id=%s file_role=%s",
             module_id,
             request_id,
             file_role,
         )
         raise HTTPException(
             status_code=503,
-            detail="Excel 源文件暂时无法归档，请稍后重试",
+            detail="处理源文件暂时无法归档，请稍后重试",
         ) from exc
 
     return {

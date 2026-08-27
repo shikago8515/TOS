@@ -26,6 +26,9 @@ from modules.it_invoice_pdf_reorder_module import (
     parse_invoice_pdf,
     parse_po_pdf_pages,
 )
+from utils.excel_result_history import archive_excel_result_history
+from utils.excel_upload_backup import ExcelUploadBackupContext
+from utils.file_utils import backup_saved_upload_path
 
 
 router = APIRouter(prefix="/jason/pdf-reorder", tags=["Jason PDF Reorder"])
@@ -55,12 +58,21 @@ async def preview_invoice(invoice_pdf: UploadFile = File(...)) -> dict[str, Any]
     ensure_pdf(invoice_pdf, "发票PDF")
     logs = [f"收到发票PDF：{invoice_pdf.filename or 'invoice.pdf'}"]
 
-    preview_dir = PREVIEWS_DIR / uuid.uuid4().hex
+    request_id = uuid.uuid4().hex
+    preview_dir = PREVIEWS_DIR / request_id
     preview_dir.mkdir(parents=True, exist_ok=True)
     invoice_path = preview_dir / safe_filename(invoice_pdf.filename or "invoice.pdf")
 
     try:
-        await save_upload(invoice_pdf, invoice_path)
+        await save_upload(
+            invoice_pdf,
+            invoice_path,
+            backup_context=_pdf_backup_context(
+                invoice_pdf,
+                request_id=request_id,
+                file_role="preview_invoice_pdf",
+            ),
+        )
         logs.append(f"发票PDF已保存到临时目录，大小 {invoice_path.stat().st_size} 字节")
         entries, totals = parse_invoice_pdf(invoice_path)
         logs.append(f"发票解析完成，识别到 {len(entries)} 个PO")
@@ -92,12 +104,21 @@ async def preview_po(po_pdf: UploadFile = File(...)) -> dict[str, Any]:
     ensure_pdf(po_pdf, "PO PDF")
     logs = [f"收到PO PDF：{po_pdf.filename or 'po.pdf'}"]
 
-    preview_dir = PREVIEWS_DIR / uuid.uuid4().hex
+    request_id = uuid.uuid4().hex
+    preview_dir = PREVIEWS_DIR / request_id
     preview_dir.mkdir(parents=True, exist_ok=True)
     po_path = preview_dir / safe_filename(po_pdf.filename or "po.pdf")
 
     try:
-        await save_upload(po_pdf, po_path)
+        await save_upload(
+            po_pdf,
+            po_path,
+            backup_context=_pdf_backup_context(
+                po_pdf,
+                request_id=request_id,
+                file_role="preview_po_pdf",
+            ),
+        )
         logs.append(f"PO PDF已保存到临时目录，大小 {po_path.stat().st_size} 字节")
         po_pages = parse_po_pdf_pages(po_path)
         logs.append(f"PO页码识别完成，识别到 {len(po_pages)} 个PO")
@@ -134,7 +155,8 @@ async def extract_numbers(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     logs = [f"开始自定义数字提取：规则={pattern}，类型={search_type}，文件数={len(files)}"]
-    extract_dir = EXTRACTS_DIR / uuid.uuid4().hex
+    request_id = uuid.uuid4().hex
+    extract_dir = EXTRACTS_DIR / request_id
     extract_dir.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
     ordered_numbers: list[str] = []
@@ -144,7 +166,15 @@ async def extract_numbers(
         for upload in files:
             ensure_pdf(upload, "提取PDF")
             path = extract_dir / safe_filename(upload.filename or "extract.pdf")
-            await save_upload(upload, path)
+            await save_upload(
+                upload,
+                path,
+                backup_context=_pdf_backup_context(
+                    upload,
+                    request_id=request_id,
+                    file_role="extract_pdf",
+                ),
+            )
             logs.append(f"解析文件：{upload.filename or path.name}")
 
             page_results: list[dict[str, Any]] = []
@@ -215,8 +245,24 @@ async def process_pdfs(
 
     try:
         if invoice_pdf and invoice_path:
-            await save_upload(invoice_pdf, invoice_path)
-        await save_upload(po_pdf, po_path)
+            await save_upload(
+                invoice_pdf,
+                invoice_path,
+                backup_context=_pdf_backup_context(
+                    invoice_pdf,
+                    request_id=job_id,
+                    file_role="invoice_pdf",
+                ),
+            )
+        await save_upload(
+            po_pdf,
+            po_path,
+            backup_context=_pdf_backup_context(
+                po_pdf,
+                request_id=job_id,
+                file_role="po_pdf",
+            ),
+        )
         logs.append("上传文件已写入任务目录")
         logs.append(f"前端PO顺序数量：{len(po_order) if po_order else '未指定，使用发票顺序'}")
         result = build_reordered_pdf(
@@ -232,6 +278,13 @@ async def process_pdfs(
             logs.append("发票中有但PO PDF未找到：" + ", ".join(result.missing_po_numbers))
         if result.extra_po_numbers:
             logs.append("PO PDF中有但发票未包含，已跳过：" + ", ".join(result.extra_po_numbers))
+        archive_excel_result_history(
+            file_path=output_path,
+            module_id="jason-pdf-reorder",
+            request_id=job_id,
+            original_filename=output_path.name,
+            content_type="application/pdf",
+        )
     except Exception as exc:
         shutil.rmtree(job_dir, ignore_errors=True)
         logs.append("处理失败：" + str(exc))
@@ -298,7 +351,12 @@ def ensure_pdf(upload: UploadFile, label: str) -> None:
         raise HTTPException(status_code=400, detail=f"{label}必须是PDF文件")
 
 
-async def save_upload(upload: UploadFile, target: Path) -> None:
+async def save_upload(
+    upload: UploadFile,
+    target: Path,
+    *,
+    backup_context: ExcelUploadBackupContext | None = None,
+) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("wb") as fh:
         while True:
@@ -306,6 +364,23 @@ async def save_upload(upload: UploadFile, target: Path) -> None:
             if not chunk:
                 break
             fh.write(chunk)
+    if backup_context is not None:
+        backup_saved_upload_path(str(target), backup_context)
+
+
+def _pdf_backup_context(
+    upload: UploadFile,
+    *,
+    request_id: str,
+    file_role: str,
+) -> ExcelUploadBackupContext:
+    return ExcelUploadBackupContext(
+        module_id="jason-pdf-reorder",
+        request_id=request_id,
+        file_role=file_role,
+        original_filename=safe_filename(upload.filename or "source.pdf"),
+        content_type=getattr(upload, "content_type", "") or "application/pdf",
+    )
 
 
 def safe_filename(filename: str) -> str:

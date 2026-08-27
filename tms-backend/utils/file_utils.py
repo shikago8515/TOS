@@ -93,19 +93,41 @@ def copy_upload_to_path(
 ) -> None:
     with open(target_path, "wb") as fp:
         shutil.copyfileobj(upload.file, fp)
-    if backup_context is None or not excel_upload_backup_enabled():
+    if backup_context is None:
         return
 
-    try:
-        store_excel_upload_backup(target_path, backup_context)
-    except Exception:
-        # 备份是审计增强能力，不能阻断用户当前 Excel 处理流程。
-        logger.warning(
-            "Excel upload backup failed: module_id=%s request_id=%s file_role=%s",
-            backup_context.module_id,
-            backup_context.request_id,
-            backup_context.file_role,
-        )
+    backup_saved_upload_path(target_path, backup_context)
+
+
+def backup_saved_upload_path(
+    target_path: str,
+    backup_context: ExcelUploadBackupContext,
+) -> None:
+    """归档已完成落盘的业务上传；任何归档故障都不影响主业务。"""
+
+    if excel_upload_backup_enabled():
+        try:
+            store_excel_upload_backup(target_path, backup_context)
+        except Exception:
+            # 本地备份是审计增强能力，不能阻断用户当前处理流程。
+            logger.warning(
+                "Process upload backup failed: module_id=%s request_id=%s file_role=%s",
+                backup_context.module_id,
+                backup_context.request_id,
+                backup_context.file_role,
+            )
+
+    # 延迟导入避免镜像上传器与本地历史归档模块形成导入环。
+    from utils.process_artifact_mirror import enqueue_process_source_mirror
+
+    enqueue_process_source_mirror(
+        module_id=backup_context.module_id,
+        request_id=backup_context.request_id,
+        file_role=backup_context.file_role,
+        file_path=target_path,
+        original_filename=backup_context.original_filename,
+        content_type=backup_context.content_type,
+    )
 
 def copy_output_to_directory(output_path: str, target_dir: str) -> str:
     output_path = os.path.abspath(output_path)

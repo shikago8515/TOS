@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from api.jessca_schemas import JesscaPackingGoodsDescriptionResponse
 from modules.jessca_packing_goods_description_module import JesscaPackingGoodsDescriptionModule
 from utils.excel_result_history import archive_process_output_history
+from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
@@ -63,14 +64,29 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
 
 
-def _save_packing_uploads(files: List[UploadFile], work_dir: str) -> List[str]:
+def _save_packing_uploads(
+    files: List[UploadFile],
+    work_dir: str,
+    *,
+    request_id: str,
+) -> List[str]:
     paths: list[str] = []
     multiple_files = len(files) > 1
     for index, upload in enumerate(files, start=1):
         safe_name = _validate_pdf_filename(upload.filename, "Packing List PDF")
         prefix = f"{index}_" if multiple_files else "packing_"
         file_path = os.path.join(work_dir, f"{prefix}{safe_name}")
-        copy_upload_to_path(upload, file_path)
+        copy_upload_to_path(
+            upload,
+            file_path,
+            backup_context=ExcelUploadBackupContext(
+                module_id=MODULE_ID,
+                request_id=request_id,
+                file_role="packing_pdf",
+                original_filename=safe_name,
+                content_type=getattr(upload, "content_type", "") or "application/pdf",
+            ),
+        )
         paths.append(file_path)
     return paths
 
@@ -83,7 +99,11 @@ async def process_jessca_packing_goods_description_check(
     work_dir = os.path.join(UPLOAD_DIR, f"jessca_packing_goods_description_{request_id}")
     os.makedirs(work_dir, exist_ok=True)
     try:
-        packing_paths = _save_packing_uploads(packing_file, work_dir)
+        packing_paths = _save_packing_uploads(
+            packing_file,
+            work_dir,
+            request_id=request_id,
+        )
         result = jessca_packing_goods_description_module.process_pdfs(
             packing_paths,
             UPLOAD_DIR,

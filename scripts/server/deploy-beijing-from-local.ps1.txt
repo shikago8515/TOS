@@ -355,6 +355,22 @@ if environment.get("TMS_BACKEND_DATA_DIR") != "/app/backend-data":
     raise SystemExit(
         "Agent data persistence preflight failed: invalid TMS_BACKEND_DATA_DIR."
     )
+if str(environment.get("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", "")).strip().lower() not in {
+    "1", "true", "yes", "on", "enabled"
+}:
+    raise SystemExit(
+        "Process upload backup preflight failed: TOS_EXCEL_UPLOAD_BACKUP_ENABLED must be true."
+    )
+mirror_enabled = str(
+    environment.get("TOS_PROCESS_ARTIFACT_MIRROR_ENABLED", "")
+).strip().lower() in {"1", "true", "yes", "on", "enabled"}
+if mirror_enabled and (
+    not str(environment.get("TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL", "")).strip()
+    or not str(environment.get("TOS_PROCESS_ARTIFACT_MIRROR_TOKEN", "")).strip()
+):
+    raise SystemExit(
+        "Process artifact mirror preflight failed: destination configuration is incomplete."
+    )
 if not any(
     isinstance(volume, dict)
     and volume.get('type') == "bind"

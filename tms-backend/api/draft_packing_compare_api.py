@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from modules.draft_packing_compare_module import DraftPackingCompareModule
 from utils.excel_result_history import archive_process_output_history
+from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
@@ -78,6 +79,9 @@ def _save_pdf_uploads(
     work_dir: str,
     prefix: str,
     label: str,
+    *,
+    request_id: str,
+    file_role: str,
 ) -> list[str]:
     paths: list[str] = []
     multiple_files = len(uploads) > 1
@@ -85,7 +89,17 @@ def _save_pdf_uploads(
         safe_name = _validate_pdf_filename(upload.filename, label)
         file_prefix = f"{prefix}_{index}_" if multiple_files else f"{prefix}_"
         file_path = os.path.join(work_dir, f"{file_prefix}{safe_name}")
-        copy_upload_to_path(upload, file_path)
+        copy_upload_to_path(
+            upload,
+            file_path,
+            backup_context=ExcelUploadBackupContext(
+                module_id=MODULE_ID,
+                request_id=request_id,
+                file_role=file_role,
+                original_filename=safe_name,
+                content_type=getattr(upload, "content_type", "") or "application/pdf",
+            ),
+        )
         paths.append(file_path)
 
     return paths
@@ -106,12 +120,21 @@ async def process_draft_packing_compare(
     try:
         draft_uploads = _normalize_uploads(draft_file, "产地证PDF")
         packing_uploads = _normalize_uploads(packing_file, "Packing List PDF")
-        draft_paths = _save_pdf_uploads(draft_uploads, work_dir, "draft", "产地证PDF")
+        draft_paths = _save_pdf_uploads(
+            draft_uploads,
+            work_dir,
+            "draft",
+            "产地证PDF",
+            request_id=request_id,
+            file_role="draft_pdf",
+        )
         packing_paths = _save_pdf_uploads(
             packing_uploads,
             work_dir,
             "packing",
             "Packing List PDF",
+            request_id=request_id,
+            file_role="packing_pdf",
         )
 
         if len(draft_paths) == 1 and len(packing_paths) == 1:

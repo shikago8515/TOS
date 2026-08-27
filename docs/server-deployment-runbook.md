@@ -454,7 +454,7 @@ automation-helper/payloads/<payload-sha256>/TOS-Automation-Helper-Payload.zip
 
 不要直接替换 Docker volume 下的 `part.*` 文件。MinIO 大对象由 metadata 和分片组成，必须通过 MinIO API、`mc cp` 或后端上传辅助流程写入。
 
-需要保存 Excel 原始上传审计文件时设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`，并确认服务器 MinIO/MySQL 可用；未设置时后端不会尝试上传备份。启用后，原始上传文件备份到 `tos-upload-backups` bucket，业务元数据统一写入 MySQL `tos_activity_files` 表。该 bucket 只作为审计追溯用途，不对前端暴露公开下载入口；服务器上应配置 180 天自动清理：
+服务器必须在私有 Compose 环境中设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`，并确认 MinIO/MySQL 可用；该兼容变量同时启用共享处理链路的 Excel/PDF 原始上传备份。发布前置检查和容器验证都会拒绝缺少该真值的配置，避免部署后静默停备份。原始文件进入 `tos-upload-backups` bucket，业务元数据统一写入 MySQL `tos_activity_files` 表。该 bucket 只作为审计追溯用途，不对前端暴露公开下载入口；服务器上应配置 180 天自动清理：
 
 ```bash
 mc ilm rule add ALIAS/tos-upload-backups --expire-days 180
@@ -471,6 +471,8 @@ mc ilm rule ls ALIAS/tos-results
 下载中心现已提供应用层保留策略，必须由应用先同步删除 MySQL 索引并登记 MinIO 清理任务。上述 180 天 ILM 是上线初期的兜底规则，不能代替应用清理。应用层 60 天策略稳定运行后，可按 `docs/download-center-retention.md` 将 ILM 调整为 90 天；不要把 ILM 设置得早于应用保留期。
 
 服务器后端需要配置 `TOS_PROCESS_HISTORY_WRITE_TOKEN`，本地后端需要配置同值对应的 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 和服务器归档地址 `TOS_PROCESS_HISTORY_ARCHIVE_URL`。这些值只放在服务器私有环境变量、部署私有配置或本机私有启动环境中，不写入仓库。
+
+需要从业务站点向公司测试服务器保留第二份处理数据时，在业务站点私有环境中额外设置 `TOS_PROCESS_ARTIFACT_MIRROR_ENABLED=true`、`TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL` 和 `TOS_PROCESS_ARTIFACT_MIRROR_TOKEN`。目标 token 对应公司测试服务器的 `TOS_PROCESS_HISTORY_WRITE_TOKEN`。镜像采用 `TMS_BACKEND_DATA_DIR/process-artifact-mirror-outbox` 持久队列，不能把该目录挂到临时文件系统；业务站点仍使用本站 MinIO/MySQL 提供下载，不把用户下载切到测试服务器。启用镜像但缺少地址或 token 时部署前置检查必须失败。
 
 `ALIAS` 使用服务器 MinIO client 已配置的别名，不要把 MinIO access key 或 secret key 写入仓库、命令记录或交付文档。
 

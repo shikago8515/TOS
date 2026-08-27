@@ -1,6 +1,6 @@
-# Excel 处理结果历史归档与下载
+# Excel/PDF 处理文件历史归档、镜像与下载
 
-本文档说明 Excel 处理模块的历史结果文件如何归档、查询和下载。
+本文档说明共享 Excel/PDF 处理链路的源文件、历史结果如何在本站归档，并可选异步镜像到另一台 TOS 服务器。
 
 ## 目标
 
@@ -9,6 +9,7 @@
 - 本地后端不默认连接本机 MinIO，也不保存服务器 MinIO 密钥。
 - 项目后端单元测试和 CI 通过 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true` 跳过本地归档尝试，不要求开发机或 runner 提供 MinIO。
 - 前端不接触归档 token、MinIO access key/secret 或 MySQL 连接串。
+- 北京等业务站点保持本站归档和下载，同时可把源文件与结果异步镜像到公司测试服务器；镜像故障不改变业务接口成败。
 
 ## 数据流
 
@@ -23,6 +24,8 @@
    - 当前可信请求的 `tenant_id`、`actor_user_id` 和用户名快照；结果记录创建时即写入归属，不依赖前端随后补写
 6. 服务器返回 `history_id`、`result_file_id`、`result_download_path`、`result_file` 和 `result_download_backend_target='remote'`。
 7. 前端把记录合并到本机最近 20 条缓存；有远程下载路径时，顶部“下载历史结果”走服务器后端下载。
+
+跨站镜像是独立的第二条链路：源文件落盘或结果生成后先写入持久 Outbox，后台 Worker 再调用目标服务器的 `source-files` / `result-files` 接口。主站的 MinIO/MySQL 归档、当前结果下载和历史下载均不切换到镜像站。
 
 ## 接口
 
@@ -67,6 +70,7 @@ GET /api/process-history/files/{file_id}/download
 
 ```text
 TOS_PROCESS_HISTORY_WRITE_TOKEN=<shared-write-token>
+TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true
 ```
 
 本地后端：
@@ -82,6 +86,17 @@ TOS_PROCESS_HISTORY_ARCHIVE_TOKEN=<shared-write-token>
 TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true
 ```
 
+业务站点向公司测试服务器镜像时，仅在发送端私有环境设置：
+
+```text
+TOS_PROCESS_ARTIFACT_MIRROR_ENABLED=true
+TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL=<target-backend-base-url>
+TOS_PROCESS_ARTIFACT_MIRROR_TOKEN=<target-write-token>
+TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES=10737418240
+```
+
+接收端的 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 必须与发送端 mirror token 匹配。公司测试服务器作为接收端时不应再把镜像指向自己。
+
 注意：
 
 - token 值只能放在环境变量、服务器私有配置或已忽略的本机私有配置中。
@@ -91,6 +106,8 @@ TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true
 - 服务端页面直接处理 Excel 时，身份中间件会把当前可信租户/用户范围传给共享归档函数，所有复用该函数的模块自动继承。
 - 通用 Excel 智能处理的后台归档队列只持久化租户 ID、用户 ID 和用户名快照，不写权限、Cookie、Token 或代理密钥；后台重试和服务重启后继续使用原任务归属。
 - 远程归档可在服务令牌保护下携带上述三项归属字段；三项必须完整且 UUID/用户名格式有效，登录态请求中的归属还必须与当前登录用户完全一致。
+- 服务器发布前置检查要求 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；若启用跨站镜像，还会要求 base URL 与 token 同时存在，避免再次出现代码已上线但私有 Compose 漏配导致静默停备份。
+- 镜像 Outbox 只保存最小任务元数据和 payload，不保存 token。目标服务器只接受 basename、受支持扩展名和格式合法的 module/request/archive/file-role 标识。
 
 ## 前端规则
 
@@ -104,8 +121,9 @@ TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true
 
 - 本地/CI 设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true` 且未配置远程归档：不尝试连接本机 MinIO，返回 `history_warnings`。
 - 服务器侧本地归档依赖受控 MinIO/MySQL 配置；不可用时返回 `history_warnings`，不要求普通开发机模拟该环境。
-- 服务器归档接口未部署、token 不匹配、服务器 MinIO/MySQL 不可用：当前 Excel 处理不失败，当前结果仍可通过旧“下载结果”下载。
+- 服务器归档接口未部署、token 不匹配、服务器 MinIO/MySQL 不可用：当前处理不失败，当前结果仍可通过旧“下载结果”下载；镜像任务保留并按退避策略重试。
 - 旧记录不会自动补历史结果文件；需要功能上线并配置服务器归档后重新处理一次，才会生成可下载历史 Excel。
+- 跨站镜像不等于可直接训练。镜像 bucket 是原始隔离区；进入训练集前仍需授权、脱敏、去重、质量筛选、数据版本和删除追踪。
 
 ## 验证
 
@@ -113,7 +131,7 @@ TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true
 
 ```powershell
 cd tms-backend
-python -m unittest tests.test_process_history_api tests.test_excel_result_history -v
+python -m unittest tests.test_process_history_api tests.test_excel_result_history tests.test_process_artifact_mirror tests.test_excel_smart_archive_outbox -v
 ```
 
 前端目标和完整检查：

@@ -103,9 +103,10 @@ def _backup_context(
     *,
     request_id: str,
     file_role: str,
+    module_id: str = MODULE_ID,
 ) -> ExcelUploadBackupContext:
     return ExcelUploadBackupContext(
-        module_id=MODULE_ID,
+        module_id=module_id,
         request_id=request_id,
         file_role=file_role,
         original_filename=safe_name,
@@ -152,14 +153,28 @@ def _normalize_optional_uploads(
     return [upload_or_uploads]
 
 
-def _save_tc_invoice_uploads(files: List[UploadFile], work_dir: str) -> List[str]:
+def _save_tc_invoice_uploads(
+    files: List[UploadFile],
+    work_dir: str,
+    *,
+    request_id: str,
+) -> List[str]:
     paths = []
     multiple_files = len(files) > 1
     for index, upload in enumerate(files, start=1):
         safe_name = _validate_pdf_filename(upload.filename, "TC INV PDF")
         prefix = f"{index}_" if multiple_files else "tc_invoice_"
         file_path = os.path.join(work_dir, f"{prefix}{safe_name}")
-        copy_upload_to_path(upload, file_path)
+        copy_upload_to_path(
+            upload,
+            file_path,
+            backup_context=_backup_context(
+                upload,
+                safe_name,
+                request_id=request_id,
+                file_role="tc_invoice_pdf",
+            ),
+        )
         paths.append(file_path)
 
     return paths
@@ -206,6 +221,7 @@ async def process_jessca(
         tc_invoice_paths = _save_tc_invoice_uploads(
             tc_uploads,
             work_dir,
+            request_id=request_id,
         )
         execution_result = await run_in_threadpool(
             _get_execution_service().execute,
@@ -240,7 +256,17 @@ async def process_jessca_tc_inv_template(
     try:
         safe_name = _validate_pdf_filename(tc_invoice_file.filename, "TC INV PDF")
         tc_invoice_path = os.path.join(work_dir, f"tc_invoice_{safe_name}")
-        copy_upload_to_path(tc_invoice_file, tc_invoice_path)
+        copy_upload_to_path(
+            tc_invoice_file,
+            tc_invoice_path,
+            backup_context=_backup_context(
+                tc_invoice_file,
+                safe_name,
+                request_id=request_id,
+                file_role="tc_invoice_pdf",
+                module_id=TC_INV_TEMPLATE_MODULE_ID,
+            ),
+        )
 
         result = jessca_tc_inv_template_module.process_pdf(
             tc_invoice_path,

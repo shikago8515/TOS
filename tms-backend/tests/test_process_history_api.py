@@ -564,6 +564,37 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(context.archive_key, "b" * 32)
         self.assertEqual(response["file_id"], 91)
 
+    def test_save_source_file_accepts_pdf_for_process_mirror(self):
+        upload = FakeUpload("packing.pdf", b"pdf source")
+        backup_payload = {
+            "id": 92,
+            "request_id": "d" * 32,
+            "file_role": "packing_pdf",
+            "original_filename": "packing.pdf",
+        }
+
+        with patch.dict(os.environ, {"TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token"}, clear=True), \
+             patch.object(
+                 process_history_api,
+                 "store_uploaded_excel_upload_backup",
+                 return_value=backup_payload,
+             ) as store_file:
+            response = process_history_api.save_excel_source_file(
+                moduleId="pdf-draft-packing-compare",
+                requestId="d" * 32,
+                archiveKey="e" * 32,
+                fileRole="packing_pdf",
+                originalFilename="packing.pdf",
+                contentType="application/pdf",
+                file=upload,
+                history_write_token="server-token",
+            )
+
+        context = store_file.call_args.kwargs["context"]
+        self.assertEqual(context.original_filename, "packing.pdf")
+        self.assertEqual(context.content_type, "application/pdf")
+        self.assertEqual(response["file_id"], 92)
+
     def test_save_excel_source_file_rejects_invalid_identifiers(self):
         upload = FakeUpload("source.xlsx")
 

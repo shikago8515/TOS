@@ -608,7 +608,10 @@ function createComposeDocument({
     services: {
       'tos-backend': {
         image,
-        environment: { TMS_BACKEND_DATA_DIR: containerDataDir },
+        environment: {
+          TMS_BACKEND_DATA_DIR: containerDataDir,
+          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+        },
         volumes,
       },
       'tos-frontend': { image },
@@ -633,7 +636,12 @@ function createInspectDocument({
   const backend = compose.services['tos-backend']
   return [{
     Image: imageId,
-    Config: { Env: [`TMS_BACKEND_DATA_DIR=${containerDataDir}`] },
+    Config: {
+      Env: [
+        `TMS_BACKEND_DATA_DIR=${containerDataDir}`,
+        'TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true',
+      ],
+    },
     Mounts: backend.volumes.map((mount) => ({
       Type: mount.type,
       Source: mount.source,
@@ -2949,7 +2957,10 @@ test('Beijing deployment rejects missing Agent data directory and mount, and acc
   const missingMount = runAgentPersistenceValidator(validator, {
     services: {
       'tos-backend': {
-        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        environment: {
+          TMS_BACKEND_DATA_DIR: '/app/backend-data',
+          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+        },
         volumes: [],
       },
     },
@@ -2960,7 +2971,10 @@ test('Beijing deployment rejects missing Agent data directory and mount, and acc
   const namedVolume = runAgentPersistenceValidator(validator, {
     services: {
       'tos-backend': {
-        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        environment: {
+          TMS_BACKEND_DATA_DIR: '/app/backend-data',
+          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+        },
         volumes: [{ type: 'volume', source: 'agent-data', target: '/app/backend-data' }],
       },
     },
@@ -2971,7 +2985,10 @@ test('Beijing deployment rejects missing Agent data directory and mount, and acc
   const wrongSource = runAgentPersistenceValidator(validator, {
     services: {
       'tos-backend': {
-        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        environment: {
+          TMS_BACKEND_DATA_DIR: '/app/backend-data',
+          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+        },
         volumes: [{ type: 'bind', source: '/srv/tos/other-data', target: '/app/backend-data' }],
       },
     },
@@ -2984,7 +3001,10 @@ test('Beijing deployment rejects missing Agent data directory and mount, and acc
     {
       services: {
         'tos-backend': {
-          environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+          environment: {
+            TMS_BACKEND_DATA_DIR: '/app/backend-data',
+            TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+          },
           volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
         },
       },
@@ -2996,12 +3016,41 @@ test('Beijing deployment rejects missing Agent data directory and mount, and acc
   const valid = runAgentPersistenceValidator(validator, {
     services: {
       'tos-backend': {
-        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        environment: {
+          TMS_BACKEND_DATA_DIR: '/app/backend-data',
+          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+        },
         volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
       },
     },
   })
   assert.equal(valid.status, 0, valid.stderr)
+
+  const missingUploadBackupFlag = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(missingUploadBackupFlag.status, 0)
+  assert.match(missingUploadBackupFlag.stderr, /Process upload backup preflight failed/)
+
+  const incompleteMirror = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: {
+          TMS_BACKEND_DATA_DIR: '/app/backend-data',
+          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+          TOS_PROCESS_ARTIFACT_MIRROR_ENABLED: 'true',
+        },
+        volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(incompleteMirror.status, 0)
+  assert.match(incompleteMirror.stderr, /Process artifact mirror preflight failed/)
 })
 
 test('local Beijing deployment script packages, uploads, and applies the standard server update archive', async () => {

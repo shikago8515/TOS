@@ -84,6 +84,10 @@ from utils.mysql_store import (
     ensure_schema,
     warm_mysql_connection_pool,
 )
+from utils.process_artifact_mirror import (
+    start_process_artifact_mirror_worker,
+    stop_process_artifact_mirror_worker,
+)
 from utils.request_identity import request_identity_middleware
 
 
@@ -110,9 +114,11 @@ async def validate_automation_credential_key_on_startup() -> None:
         logger.exception("Failed to warm the MySQL connection pool during startup.")
     start_cleanup_worker()
     start_retention_worker()
+    start_process_artifact_mirror_worker()
 
 
 async def stop_download_center_cleanup_worker_on_shutdown() -> None:
+    stop_process_artifact_mirror_worker()
     stop_retention_worker()
     stop_cleanup_worker()
     await close_run_observer_bridge()

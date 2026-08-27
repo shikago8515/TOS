@@ -22,7 +22,12 @@ from modules.shipping_pdf_reconciliation_module import (
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
-from utils.file_utils import copy_upload_to_path, resolve_download_path, validate_upload_filename
+from utils.file_utils import (
+    backup_saved_upload_path,
+    copy_upload_to_path,
+    resolve_download_path,
+    validate_upload_filename,
+)
 
 
 router = APIRouter(
@@ -115,7 +120,11 @@ async def process_shipping_pdf_reconciliation(
             ),
         )
 
-        pdf_paths = await _save_pdf_uploads(uploads, work_dir)
+        pdf_paths = await _save_pdf_uploads(
+            uploads,
+            work_dir,
+            request_id=request_id,
+        )
         result = await run_in_threadpool(
             shipping_pdf_reconciliation_module.process,
             excel_path=excel_path,
@@ -198,7 +207,12 @@ async def _validate_upload_size(
     await upload.seek(0)
 
 
-async def _save_pdf_uploads(uploads: list[UploadFile], work_dir: Path) -> list[Path]:
+async def _save_pdf_uploads(
+    uploads: list[UploadFile],
+    work_dir: Path,
+    *,
+    request_id: str,
+) -> list[Path]:
     saved_paths: list[Path] = []
     total_bytes = 0
     used_names: set[str] = set()
@@ -228,6 +242,16 @@ async def _save_pdf_uploads(uploads: list[UploadFile], work_dir: Path) -> list[P
                 target.write(chunk)
         if file_bytes <= 0:
             raise HTTPException(status_code=400, detail=f"PDF“{safe_name}”内容为空。")
+        backup_saved_upload_path(
+            str(target_path),
+            ExcelUploadBackupContext(
+                module_id=MODULE_ID,
+                request_id=request_id,
+                file_role="source_pdf",
+                original_filename=safe_name,
+                content_type=getattr(upload, "content_type", "") or "application/pdf",
+            ),
+        )
         saved_paths.append(target_path)
     return saved_paths
 

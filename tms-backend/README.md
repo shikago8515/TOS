@@ -23,7 +23,7 @@ python -m compileall .
 
 上述 unittest 入口会加载 `tests/__init__.py` 并设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`，普通本地测试不需要本机 MinIO；真实历史归档请在服务器或受控集成环境中配置归档接口、MinIO 和 MySQL 后单独验证。
 
-普通本地、桌面和 unittest 环境默认不启用 Excel 上传备份，不会连接本机 MinIO/MySQL。服务器如需保存上传审计文件，必须在服务器私有环境中显式设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；备份失败不阻断当前 Excel 处理。
+普通本地、桌面和 unittest 环境默认不启用业务上传备份，不会连接本机 MinIO/MySQL。服务器必须在私有环境中显式设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；该兼容变量同时控制共享处理链路中的 Excel/PDF 源文件本地备份。备份失败不阻断当前业务处理，服务器部署门禁会拒绝缺少该配置的 Compose。
 
 日常工程检查优先从仓库根目录运行：
 
@@ -195,6 +195,15 @@ python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos
 - `remote` 模式通过 `TOS_EXCEL_SMART_ARCHIVE_BASE_URL` 和 `TOS_EXCEL_SMART_ARCHIVE_TOKEN` 配置目标。缺少任一配置时任务进入 `waiting_config`，不会尝试连接本机 MinIO。Token 必须与目标服务器的 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 匹配，且只能通过环境变量或已忽略的私有配置注入。
 - `TOS_EXCEL_SMART_OUTBOX_MAX_BYTES` 控制未完成 payload 的逻辑容量上限，默认 `10737418240`（10 GiB）。容量不足只产生归档警告，不阻断当前结果下载。
 - `GET /api/excel-template-mapper/archive-jobs/{request_id}` 查询归档状态；`POST /api/excel-template-mapper/archive-jobs/{request_id}/retry` 手工重试未完成任务。当前结果始终保留 `/api/excel-template-mapper/download/{filename}` 兜底下载路径。
+
+## 处理文件跨站镜像
+
+- 共享 Excel/PDF 处理链路的源文件和结果可以额外镜像到另一台 TOS 服务器。主站本地 MinIO/MySQL 归档与下载路径保持不变，镜像只做第二份异步副本。
+- 镜像 Outbox 位于 `TMS_BACKEND_DATA_DIR/process-artifact-mirror-outbox/jobs/`，支持 `.xls`、`.xlsx`、`.xlsm`、`.pdf`。任务先硬链接或复制到持久目录，再由单 Worker 上传；网络故障自动重试，后端重启后恢复，镜像失败不阻断本次处理。
+- 发送端私有环境设置 `TOS_PROCESS_ARTIFACT_MIRROR_ENABLED=true`、`TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL=<target-backend-base-url>` 和 `TOS_PROCESS_ARTIFACT_MIRROR_TOKEN=<target-write-token>`。目标 token 必须与接收端的 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 匹配。
+- `TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES` 控制未完成镜像 payload 的逻辑容量上限，默认 10 GiB。启用镜像但缺少目标地址或 token 时，任务保留为 `waiting_config`，部署门禁会拒绝该不完整配置。
+- 接收端 `/api/process-history/source-files` 接受 Excel/PDF 源文件并写入 `tos-upload-backups`，`/api/process-history/result-files` 写入 `tos-results`；两类索引都写入 MySQL。Outbox manifest 不保存 token、Cookie、权限或原文件路径。
+- 该 Outbox 当前覆盖接入共享上传/结果历史工具的业务处理模块。浏览器自动化运行产物仍走 automation storage 的本站持久化链路；跨站复制应通过受控对象存储复制或单独的自动化归档任务实施，不能误称已由本 Outbox 覆盖。
 
 ## Excel 表头定位与诊断
 
