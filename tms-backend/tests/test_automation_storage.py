@@ -1413,6 +1413,9 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(response["batch"]["status"], "success")
         self.assertEqual(response["batch"]["completedCount"], 2)
         self.assertEqual(storage.attempts[storage.attempt_id]["status"], "success")
+        self.assertEqual(len(storage.run_updates), 1)
+        self.assertEqual(storage.run_updates[0]["run_id"], storage.run_id)
+        self.assertEqual(storage.run_updates[0]["status"], "success")
         self.assertEqual(len(storage.objects), 1)
         self.assertIn(
             "/ship-attempt-final/result_json/result.json",
@@ -2220,6 +2223,7 @@ class PackingListStorageHarness:
         }
         self.objects: dict[str, bytes] = {}
         self.run_files: dict[str, dict] = {}
+        self.run_updates: list[dict[str, object]] = []
         self.put_object_calls = 0
 
     def patched_api(self):
@@ -2258,6 +2262,11 @@ class PackingListStorageHarness:
             automation_storage_api,
             "insert_automation_run_file",
             side_effect=self.insert_run_file,
+        ))
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "update_automation_run",
+            side_effect=self.update_run,
         ))
         return stack
 
@@ -2314,6 +2323,24 @@ class PackingListStorageHarness:
             "updated_at": datetime(2026, 7, 1, 11, 0, 0),
         })
         return row
+
+    def update_run(
+        self,
+        run_id: str,
+        status: str,
+        message: str,
+        result: object,
+        finished_at: datetime | None,
+    ) -> dict[str, object]:
+        update = {
+            "run_id": run_id,
+            "status": status,
+            "message": message,
+            "result": result,
+            "finished_at": finished_at,
+        }
+        self.run_updates.append(update)
+        return update
 
     def put_object(self, *, bucket, object_key, content, content_type):
         del bucket, content_type
