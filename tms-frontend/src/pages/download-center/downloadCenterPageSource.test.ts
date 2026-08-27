@@ -63,18 +63,54 @@ describe('DownloadCenterPage source', () => {
   it('keeps refresh, reset, and search controls together in the responsive filter grid', () => {
     expect(source).toContain('class="dc-filter-actions"')
     expect(source).toContain('refreshData')
-    expect(source).toContain('grid-template-columns: repeat(14, minmax(0, 1fr))')
+    expect(source).toContain('grid-template-columns: repeat(12, minmax(0, 1fr))')
     expect(source).toContain('grid-column: -4 / -1')
     expect(source).toContain(':deep(.dc-date-picker.el-date-editor)')
     expect(source).toContain('max-width: 100%')
   })
 
-  it('filters both views by person and keeps filter control typography compact', () => {
+  it('filters both views by workspace and keeps filter control typography compact', () => {
     expect(source).toContain('v-model="filters.personId"')
     expect(source).toContain("personId: filters.personId")
-    expect(source).toContain("text('全部人物')")
+    expect(source).toContain("text('全部工作区')")
     expect(source).toContain('.dc-element-select .el-select__placeholder')
     expect(source).toContain('font-size: 12px')
+  })
+
+  it('applies every filter dropdown immediately after selection', () => {
+    const filterSelectCount = source.match(/class="dc-element-select"/g)?.length ?? 0
+    const autoSearchSelectCount = source.match(/@change="(?:applySearch|handleWorkspaceChange)"/g)?.length ?? 0
+
+    expect(filterSelectCount).toBeGreaterThan(0)
+    expect(autoSearchSelectCount).toBe(filterSelectCount)
+  })
+
+  it('filters module options by the selected workspace and clears invalid module selections', () => {
+    expect(source).toContain("text('工作区')")
+    expect(source).toContain("text('全部工作区')")
+    expect(source).toContain('v-for="option in workspaceModuleOptions"')
+    expect(source).toContain('const workspaceModuleOptions = computed(() => {')
+    expect(source).toContain('option.workspaceIds?.some')
+    expect(source).toContain('function handleWorkspaceChange(): void')
+    expect(source).toContain("filters.moduleId = ''")
+  })
+
+  it('hides internal source, storage, and run identifiers from the download center tables', () => {
+    const activityTableStart = source.indexOf('<table v-if="activeView')
+    const fileTableStart = source.indexOf('<table v-else class="dc-table dc-file-table">')
+    const activityTable = source.slice(activityTableStart, fileTableStart)
+    const fileTable = source.slice(fileTableStart, source.indexOf('</table>', fileTableStart))
+
+    expect(source).not.toContain('v-model="filters.storageProvider"')
+    expect(source).not.toContain('v-model="filters.sourceSystem"')
+    expect(source).not.toContain('storageProvider: filters.storageProvider')
+    expect(source).not.toContain('sourceSystem: filters.sourceSystem')
+    expect(activityTable).not.toContain("<th>{{ text('来源系统') }}</th>")
+    expect(activityTable).toContain('colspan="9"')
+    expect(fileTable).not.toContain("<th>{{ text('执行编号') }}</th>")
+    expect(fileTable).not.toContain("<th>{{ text('存储位置') }}</th>")
+    expect(fileTable).not.toContain('compactId(file.activityId)')
+    expect(fileTable).toContain('colspan="8"')
   })
 
   it('switches the internal view without navigating and remounting the page', () => {

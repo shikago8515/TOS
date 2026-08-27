@@ -127,19 +127,20 @@
       </label>
 
       <label class="dc-field">
-        <span>{{ text('人物') }}</span>
+        <span>{{ text('工作区') }}</span>
         <ElSelect
           v-model="filters.personId"
           class="dc-element-select"
           popper-class="dc-select-popper"
-          :placeholder="text('全部人物')"
+          :placeholder="text('全部工作区')"
+          @change="handleWorkspaceChange"
         >
-          <ElOption :label="text('全部人物')" value="" />
+          <ElOption :label="text('全部工作区')" value="" />
           <ElOption
-            v-for="personId in filterOptions.people"
-            :key="personId"
-            :label="personLabel(personId)"
-            :value="personId"
+            v-for="workspaceId in filterOptions.people"
+            :key="workspaceId"
+            :label="workspaceLabel(workspaceId)"
+            :value="workspaceId"
           />
         </ElSelect>
       </label>
@@ -151,10 +152,11 @@
           class="dc-element-select"
           popper-class="dc-select-popper"
           :placeholder="text('全部模块')"
+          @change="applySearch"
         >
           <ElOption :label="text('全部模块')" value="" />
           <ElOption
-            v-for="option in filterOptions.modules"
+            v-for="option in workspaceModuleOptions"
             :key="option.value"
             :label="option.label"
             :value="option.value"
@@ -169,6 +171,7 @@
           class="dc-element-select"
           popper-class="dc-select-popper"
           :placeholder="text('全部类型')"
+          @change="applySearch"
         >
           <ElOption :label="text('全部类型')" value="" />
           <ElOption
@@ -187,6 +190,7 @@
           class="dc-element-select"
           popper-class="dc-select-popper"
           :placeholder="text('全部文件')"
+          @change="applySearch"
         >
           <ElOption :label="text('全部文件')" value="" />
           <ElOption v-for="option in filterOptions.fileTypes" :key="option" :label="text(option)" :value="option" />
@@ -200,6 +204,7 @@
           class="dc-element-select"
           popper-class="dc-select-popper"
           :placeholder="text('全部状态')"
+          @change="applySearch"
         >
           <ElOption :label="text('全部状态')" value="" />
           <ElOption :label="text('运行中')" value="running" />
@@ -207,37 +212,6 @@
           <ElOption :label="text('部分成功')" value="partial" />
           <ElOption :label="text('失败')" value="failed" />
           <ElOption :label="text('已中断')" value="interrupted" />
-        </ElSelect>
-      </label>
-
-      <label v-if="activeView === 'files'" class="dc-field">
-        <span>{{ text('存储位置') }}</span>
-        <ElSelect
-          v-model="filters.storageProvider"
-          class="dc-element-select"
-          popper-class="dc-select-popper"
-          :placeholder="text('全部位置')"
-        >
-          <ElOption :label="text('全部位置')" value="" />
-          <ElOption
-            v-for="option in filterOptions.storageProviders"
-            :key="option"
-            :label="option"
-            :value="option"
-          />
-        </ElSelect>
-      </label>
-
-      <label class="dc-field">
-        <span>{{ text('来源系统') }}</span>
-        <ElSelect
-          v-model="filters.sourceSystem"
-          class="dc-element-select"
-          popper-class="dc-select-popper"
-          :placeholder="text('全部来源')"
-        >
-          <ElOption :label="text('全部来源')" value="" />
-          <ElOption v-for="option in filterOptions.sourceSystems" :key="option" :label="option" :value="option" />
         </ElSelect>
       </label>
 
@@ -300,7 +274,6 @@
             <th>{{ text('可下载文件') }}</th>
             <th>{{ text('耗时') }}</th>
             <th>{{ text('开始时间') }}</th>
-            <th>{{ text('来源系统') }}</th>
             <th class="dc-action-heading">{{ text('操作') }}</th>
           </tr>
         </thead>
@@ -345,7 +318,6 @@
             </td>
             <td>{{ formatDuration(record.durationMs) }}</td>
             <td class="dc-time">{{ record.startedAtBeijing || record.createdAtBeijing || '—' }}</td>
-            <td>{{ record.sourceSystem || '—' }}</td>
             <td>
               <div class="dc-row-actions">
                 <button class="dc-detail-button" type="button" @click="openActivity(record)">
@@ -366,7 +338,7 @@
             </td>
           </tr>
           <tr v-if="!loading && activities.length === 0">
-            <td class="dc-empty" colspan="10">
+            <td class="dc-empty" colspan="9">
               <AppIcon name="file-search" />
               <strong>{{ text('没有匹配的执行记录') }}</strong>
               <span>{{ text('请调整筛选条件后重新搜索') }}</span>
@@ -383,10 +355,8 @@
             <th>{{ text('结果文件名') }}</th>
             <th>{{ text('文件类型') }}</th>
             <th>{{ text('执行状态') }}</th>
-            <th>{{ text('执行编号') }}</th>
             <th>{{ text('文件大小') }}</th>
             <th>{{ text('生成时间') }}</th>
-            <th>{{ text('存储位置') }}</th>
             <th class="dc-action-heading">{{ text('操作') }}</th>
           </tr>
         </thead>
@@ -427,10 +397,8 @@
                 {{ text(file.statusLabel || statusLabel(file.status)) }}
               </span>
             </td>
-            <td :title="file.activityId">{{ compactId(file.activityId) }}</td>
             <td>{{ formatFileSize(file.fileSize) }}</td>
             <td class="dc-time">{{ file.createdAtBeijing || file.createdAt || '—' }}</td>
-            <td>{{ file.storageProvider || 'MinIO' }}</td>
             <td>
               <div class="dc-row-actions">
                 <button
@@ -456,7 +424,7 @@
             </td>
           </tr>
           <tr v-if="!loading && files.length === 0">
-            <td class="dc-empty" colspan="10">
+            <td class="dc-empty" colspan="8">
               <AppIcon name="download-cloud" />
               <strong>{{ text('没有匹配的可下载文件') }}</strong>
               <span>{{ text('只有已经写入文件存储的 Excel、PDF、截图等文件会显示在这里') }}</span>
@@ -762,10 +730,19 @@ const filters = reactive({
   activityType: '',
   fileType: '',
   status: '',
-  storageProvider: '',
-  sourceSystem: '',
   dateFrom: '',
   dateTo: '',
+})
+const workspaceModuleOptions = computed(() => {
+  const workspaceId = normalizeWorkspaceId(filters.personId)
+  if (!workspaceId) return filterOptions.modules
+
+  const hasWorkspaceLinks = filterOptions.modules.some((option) => Array.isArray(option.workspaceIds))
+  if (!hasWorkspaceLinks) return filterOptions.modules
+
+  return filterOptions.modules.filter((option) => (
+    option.workspaceIds?.some((candidate) => normalizeWorkspaceId(candidate) === workspaceId)
+  ))
 })
 
 const metrics = computed<Array<{ icon: string; label: string; value: number; tone: MetricTone; note?: string }>>(() => {
@@ -893,7 +870,6 @@ async function loadCurrentPage(options: {
       activityType: filters.activityType,
       status: filters.status,
       keyword: filters.keyword,
-      sourceSystem: filters.sourceSystem,
       dateFrom: filters.dateFrom,
       dateTo: filters.dateTo,
       page: currentPage.value,
@@ -905,7 +881,6 @@ async function loadCurrentPage(options: {
       ...commonQuery,
       view: requestedView,
       fileType: filters.fileType,
-      storageProvider: filters.storageProvider,
     }
     if (options.refreshSummaries) {
       summaryPromise = loadSummaryData(summaryQuery, requestedView)
@@ -983,6 +958,16 @@ function applySearch(): void {
   void loadCurrentPage({ refreshSummaries: true })
 }
 
+function handleWorkspaceChange(): void {
+  if (
+    filters.moduleId
+    && !workspaceModuleOptions.value.some((option) => option.value === filters.moduleId)
+  ) {
+    filters.moduleId = ''
+  }
+  applySearch()
+}
+
 async function refreshData(): Promise<void> {
   if (refreshing.value) return
   refreshing.value = true
@@ -1002,18 +987,20 @@ function resetFilters(): void {
     activityType: '',
     fileType: '',
     status: '',
-    storageProvider: '',
-    sourceSystem: '',
     dateFrom: '',
     dateTo: '',
   })
   applySearch()
 }
 
-function personLabel(personId: string): string {
-  const normalizedId = personId.trim().toLowerCase()
-  const knownPerson = findProcessHistoryPersonById(normalizedId)
-  if (knownPerson) return knownPerson.label
+function normalizeWorkspaceId(workspaceId: string): string {
+  return workspaceId.trim().toLowerCase()
+}
+
+function workspaceLabel(workspaceId: string): string {
+  const normalizedId = normalizeWorkspaceId(workspaceId)
+  const knownWorkspace = findProcessHistoryPersonById(normalizedId)
+  if (knownWorkspace) return knownWorkspace.label
   return normalizedId
     .replace(/[-_]+/g, ' ')
     .replace(/(^|\s)\S/g, (character) => character.toUpperCase())
@@ -1423,7 +1410,7 @@ function readError(error: unknown, fallback: string): string {
 
 .dc-filters {
   display: grid;
-  grid-template-columns: repeat(14, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 10px;
   align-items: end;
   border-bottom: 1px solid var(--dc-line);
@@ -1482,6 +1469,7 @@ function readError(error: unknown, fallback: string): string {
 :deep(.dc-date-picker .el-range-separator) {
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 :global(.dc-select-popper .el-select-dropdown__item) {
@@ -1519,6 +1507,7 @@ function readError(error: unknown, fallback: string): string {
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .dc-button--secondary { border: 1px solid #dce3ec; background: #fff; color: #536078; }
 .dc-button--secondary:hover:not(:disabled) {
@@ -1718,9 +1707,9 @@ function readError(error: unknown, fallback: string): string {
 .dc-table th:nth-child(7) { width: 90px; }
 .dc-table th:nth-child(8) { width: 145px; }
 .dc-table th:nth-child(9) { width: 110px; }
-.dc-table th:nth-child(10) { width: 92px; }
+.dc-table th.dc-action-heading { width: 92px; }
 .download-center--admin .dc-table { min-width: 1210px; }
-.download-center--admin .dc-table th:nth-child(10) { width: 158px; }
+.download-center--admin .dc-table th.dc-action-heading { width: 158px; }
 
 .dc-module,
 .dc-file-name { display: flex; min-width: 0; align-items: center; gap: 8px; }

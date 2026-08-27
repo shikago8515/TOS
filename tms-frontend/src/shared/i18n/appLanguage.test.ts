@@ -132,6 +132,8 @@ describe('appLanguage', () => {
       ['可下载结果', 'Downloadable Results'],
       ['当前页', 'Current Page'],
       ['全部模块', 'All Modules'],
+      ['工作区', 'Workspace'],
+      ['全部工作区', 'All Workspaces'],
       ['远端读取失败，当前显示本机缓存', 'Remote loading failed. Showing local cache.'],
       ['正在读取历史结果', 'Loading history results'],
       ['近30天暂无已归档结果', 'No archived results in the last 30 days'],

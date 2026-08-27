@@ -24,6 +24,7 @@ export interface DownloadCenterSummary {
 export interface DownloadCenterOption {
   value: string
   label: string
+  workspaceIds?: string[]
 }
 
 export interface DownloadCenterFilterOptions {
