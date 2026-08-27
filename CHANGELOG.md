@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.185](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.184...v1.0.0-beta.3.185) (2026-08-27)
+
+### Features
+
+* **storage:** secure cross-site process archive edge ([66caddd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/66cadddda552d33b9f8cffc18923447b510d74ec))
+
 ## [1.0.0-beta.3.184](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.183...v1.0.0-beta.3.184) (2026-08-27)
 
 ### Bug Fixes

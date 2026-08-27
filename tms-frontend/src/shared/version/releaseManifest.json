@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.184",
-  "tag": "v1.0.0-beta.3.184",
-  "gitSha": "0a0d3474d2ae287fdebb3726cf02703dfb8ab0d2",
+  "version": "1.0.0-beta.3.185",
+  "tag": "v1.0.0-beta.3.185",
+  "gitSha": "5bf23123727b6d08796c60b7cc60b5171d22951c",
   "releaseDate": "2026-08-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.184",
+    "version": "1.0.0-beta.3.185",
     "date": "2026-08-27",
-    "noticeId": "2026-08-27-v1.0.0-beta.3.184",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
-    "fixed": [
-      "修复验货报告断点能力透传"
+    "noticeId": "2026-08-27-v1.0.0-beta.3.185",
+    "showPopup": true,
+    "added": [
+      "secure cross-site process archive edge"
     ],
+    "improved": [],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.184",
-    "version": "1.0.0-beta.3.184",
+    "noticeId": "v1.0.0-beta.3.185",
+    "version": "1.0.0-beta.3.185",
     "releaseDate": "2026-08-27",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "修复验货报告断点能力透传"
+          "secure cross-site process archive edge"
         ]
       }
     ]
