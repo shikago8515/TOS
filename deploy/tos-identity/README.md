@@ -7,10 +7,12 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
 
 - `/tos/`：TOS 前端，必须保持公开，未登录用户由 Vue 路由进入 `/login`。
 - `/tos/identity-api/**`：Java 身份服务代理入口。
-- `/tos/desktop-api/**`：现有 FastAPI；默认必须先由 Nginx 调用 Java `/api/v1/authz`。唯一例外是
+- `/tos/desktop-api/**`：现有 FastAPI；默认必须先由 Nginx 调用 Java `/api/v1/authz`。其中面向服务调用的例外包括
   `/tos/desktop-api/api/run-observer/v1/source-agents/**` 与
   `/tos/desktop-api/api/run-observer/v1/source-investigations/**`：它们只供本机 LuenThai Source Agent
-  使用，并由 FastAPI 独立校验 `RUN_OBSERVER_SOURCE_AGENT_TOKEN` Bearer token。
+  使用，并由 FastAPI 独立校验 `RUN_OBSERVER_SOURCE_AGENT_TOKEN` Bearer token；以及跨站文件镜像使用的
+  精确 `POST /tos/desktop-api/api/process-history/source-files`、`result-files`，由 FastAPI 独立校验
+  `X-TOS-History-Write-Token`，不得放宽为整个 `process-history` 前缀。
 - `/tos/cloudreve/`：可通过受控 SSO bridge 与 TOS 同源部署。用户先由 Java 校验 TOS
   会话，再使用 Redis 中的短时一次性票据建立 Cloudreve 会话；bridge 向原始 Cloudreve
   反代前会移除 TOS 会话 Cookie，Cloudreve 不直接信任该 Cookie。
@@ -58,7 +60,8 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    `TOS_IDENTITY_BOOTSTRAP_*`，并以 `--force-recreate` 重建容器，不能只执行 restart。
 7. TOS 路径必须取消 Authelia 表单登录；Authelia 只允许保留给 TOS 之外的运维入口。
    `/tos/`、`/tos/identity-api/`、`/tos/cloudreve/` 与内部 `/_tos_identity_authz` 必须显式
-   `auth_request off`；除下述两个 Source Agent 精确前缀外，`/tos/desktop-api/` 必须且只能使用 Java 身份服务的
+   `auth_request off`；除下述 Source Agent 精确前缀、跨站归档精确 POST 路径和只读安装入口外，
+   `/tos/desktop-api/` 必须且只能使用 Java 身份服务的
    `auth_request`，避免双登录、子请求递归和登出状态不一致。同源 Cloudreve 只能由 SSO
    bridge 进入，不能暴露原始 Cloudreve 登录接口。
 8. `tos-backend` 生产容器必须显式设置 `TOS_FASTAPI_IDENTITY_MODE=server`，并配置至少
@@ -204,7 +207,9 @@ Compose 只把该值作为 `Dockerfile.prebuilt` 的 `FROM` build arg，不在�
    `installer-versions`、`automation-helper`、`tos-desktop` 与 `tos-desktop-full` 精确安装包/热更新
    payload 读取路径。这些只读入口不携带浏览器 Cookie，必须跳过 Java 会话鉴权，但 Nginx 必须
    清空 Authorization、Cookie 与全部可信身份头，并用 `limit_except GET` 拒绝写方法；不得放宽到
-   其他 `/api/system/config/**` 路径。
+   其他 `/api/system/config/**` 路径。跨站归档只允许精确 `source-files`、`result-files` POST，必须清空
+   浏览器 Cookie、Authorization 和可信身份头，只转发 `X-TOS-History-Write-Token`，并由 FastAPI
+   对服务令牌以及租户、用户归属声明做第二次校验。
 5. 将模板中的 `__TOS_IDENTITY_GATEWAY_SECRET__` 替换为服务器私有值；替换后的文件
    不回传仓库。
 6. 确认 `/tos/desktop-api/` 中没有 Authelia `auth_request`，再运行 `nginx -t` 和 reload。
