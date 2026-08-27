@@ -355,12 +355,26 @@ def inject(header):
             depth -= 1
         end += 1
     block = text[start:end]
-    if "# BEGIN TOS JAVA AUTH" in block:
-        return
     insertion = "\n        # BEGIN TOS JAVA AUTH\n" + "\n".join(
         "        " + line if line else "" for line in auth.splitlines()
     ) + "\n        # END TOS JAVA AUTH\n"
-    text = text[:body_start] + insertion + text[body_start:]
+    begin_marker = "# BEGIN TOS JAVA AUTH"
+    end_marker = "# END TOS JAVA AUTH"
+    marker_start = block.find(begin_marker)
+    if marker_start < 0:
+        text = text[:body_start] + insertion + text[body_start:]
+        return
+
+    marker_end = block.find(end_marker, marker_start)
+    if marker_end < 0:
+        raise SystemExit(f"Incomplete TOS Java auth markers in Nginx location: {header}")
+    line_start = block.rfind("\n", 0, marker_start)
+    line_end = block.find("\n", marker_end + len(end_marker))
+    if line_start < 0:
+        raise SystemExit(f"Invalid TOS Java auth marker position in Nginx location: {header}")
+    if line_end < 0:
+        line_end = len(block)
+    text = text[:start + line_start] + insertion + text[start + line_end:]
 
 
 inject("    location /tos/desktop-api/api/ {")

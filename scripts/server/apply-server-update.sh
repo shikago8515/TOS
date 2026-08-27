@@ -27,6 +27,7 @@ CLOUDREVE_PROBE_BASE_URL=""
 PUBLIC_CURL_PROTOCOL="=https"
 PERSISTENCE_PREFLIGHT_ERROR="Backend data persistence preflight failed."
 PERSISTENCE_VERIFICATION_ERROR="Backend data persistence verification failed."
+FRONTEND_DIST_FILE_COUNT=""
 
 fail_persistence_preflight() {
   echo "$PERSISTENCE_PREFLIGHT_ERROR" >&2
@@ -107,6 +108,116 @@ require_command() {
     echo "Missing required command: $1" >&2
     exit 1
   fi
+}
+
+validate_prebuilt_frontend_dist() {
+  local checksum_output="${1:-}"
+  python3 - "$MANIFEST" "$SRC/tms-frontend/dist" "$checksum_output" <<'PY'
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+
+manifest_path = Path(sys.argv[1])
+dist_root = Path(sys.argv[2])
+checksum_output = Path(sys.argv[3]) if sys.argv[3] else None
+sha256_pattern = re.compile(r"[0-9a-f]{64}")
+
+with manifest_path.open("r", encoding="utf-8") as handle:
+    manifest = json.load(handle)
+
+contract = manifest.get("frontendDist")
+if not isinstance(contract, dict) or contract.get("algorithm") != "sha256":
+    raise SystemExit("manifest is missing the SHA-256 frontend dist contract")
+
+declared_files = contract.get("files")
+declared_count = contract.get("fileCount")
+declared_tree_hash = contract.get("treeSha256")
+if (
+    not isinstance(declared_files, list)
+    or isinstance(declared_count, bool)
+    or not isinstance(declared_count, int)
+    or declared_count <= 0
+    or declared_count != len(declared_files)
+    or not isinstance(declared_tree_hash, str)
+    or not sha256_pattern.fullmatch(declared_tree_hash)
+):
+    raise SystemExit("manifest contains an invalid frontend dist contract")
+
+normalized_entries = []
+for entry in declared_files:
+    if not isinstance(entry, dict):
+        raise SystemExit("frontend dist manifest entry must be an object")
+    relative_path = entry.get("path")
+    digest = entry.get("sha256")
+    if (
+        not isinstance(relative_path, str)
+        or not relative_path
+        or relative_path.startswith("/")
+        or "\\" in relative_path
+        or any(character in relative_path for character in "\r\n\t\0")
+        or any(
+            not component
+            or component in {".", ".."}
+            or component != component.strip()
+            for component in relative_path.split("/")
+        )
+        or not isinstance(digest, str)
+        or not sha256_pattern.fullmatch(digest)
+    ):
+        raise SystemExit("frontend dist manifest entry is unsafe or invalid")
+    normalized_entries.append((relative_path, digest))
+
+if normalized_entries != sorted(normalized_entries) or len(set(normalized_entries)) != len(normalized_entries):
+    raise SystemExit("frontend dist manifest entries must be unique and sorted")
+if not any(relative_path == "index.html" for relative_path, _ in normalized_entries):
+    raise SystemExit("frontend dist manifest does not contain index.html")
+if not dist_root.is_dir() or dist_root.is_symlink():
+    raise SystemExit("packaged frontend dist is missing or is a symbolic link")
+
+actual_paths = []
+for current_root, directory_names, file_names in os.walk(dist_root, followlinks=False):
+    current_path = Path(current_root)
+    for directory_name in directory_names:
+        if (current_path / directory_name).is_symlink():
+            raise SystemExit("packaged frontend dist contains a symbolic-link directory")
+    for file_name in file_names:
+        file_path = current_path / file_name
+        if file_path.is_symlink() or not file_path.is_file():
+            raise SystemExit("packaged frontend dist contains an unsupported entry")
+        actual_paths.append(file_path.relative_to(dist_root).as_posix())
+
+actual_paths.sort()
+declared_paths = [relative_path for relative_path, _ in normalized_entries]
+if actual_paths != declared_paths:
+    raise SystemExit("packaged frontend dist file set does not match the manifest")
+
+tree_hash = hashlib.sha256()
+checksum_lines = []
+for relative_path, declared_digest in normalized_entries:
+    file_hash = hashlib.sha256()
+    with (dist_root / relative_path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            file_hash.update(block)
+    actual_digest = file_hash.hexdigest()
+    if actual_digest != declared_digest:
+        raise SystemExit(f"packaged frontend dist hash mismatch: {relative_path}")
+    tree_hash.update(relative_path.encode("utf-8"))
+    tree_hash.update(b"\0")
+    tree_hash.update(actual_digest.encode("ascii"))
+    tree_hash.update(b"\n")
+    checksum_lines.append(f"{actual_digest}  {relative_path}\n")
+
+if tree_hash.hexdigest() != declared_tree_hash:
+    raise SystemExit("packaged frontend dist tree hash does not match the manifest")
+if checksum_output is not None:
+    checksum_output.write_text("".join(checksum_lines), encoding="utf-8", newline="\n")
+
+print(len(normalized_entries), end="")
+PY
 }
 
 validate_public_url_contract() {
@@ -548,6 +659,7 @@ test -d "$SRC/run-observer" || { echo "Missing Run Observer source in package"; 
 test -f "$SRC/deploy/run-observer.compose.yml" || { echo "Missing Run Observer compose overlay in package"; exit 1; }
 test -f "$SRC/deploy/run-observer.env.example" || { echo "Missing Run Observer environment contract in package"; exit 1; }
 test -d "$SRC/tms-frontend" || { echo "Missing frontend source in package"; exit 1; }
+test -f "$SRC/tms-frontend/dist/index.html" || { echo "Missing prebuilt frontend dist in package"; exit 1; }
 
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$MANIFEST" | head -n 1)"
 test -n "$VERSION" || { echo "Missing version in manifest"; exit 1; }
@@ -558,6 +670,16 @@ require_command grep
 require_command mktemp
 require_command python3
 require_command sudo
+require_command tar
+
+if ! FRONTEND_DIST_FILE_COUNT="$(validate_prebuilt_frontend_dist)"; then
+  echo "Prebuilt frontend dist failed manifest verification" >&2
+  exit 1
+fi
+if ! [[ "$FRONTEND_DIST_FILE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Prebuilt frontend dist manifest returned an invalid file count" >&2
+  exit 1
+fi
 
 test -f docker-compose.tos.yml || {
   echo "Missing deployment compose file: $ROOT/docker-compose.tos.yml" >&2
@@ -640,6 +762,7 @@ esac
 
 RUN_OBSERVER_SERVICE=""
 RUN_OBSERVER_ENV_FILE=""
+RUN_OBSERVER_ROOT_ENV_ARGS=()
 RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS=()
 if [ "$RUN_OBSERVER_ENABLED" = "1" ]; then
   if [ -z "${TOS_RUN_OBSERVER_ENV_FILE:-}" ]; then
@@ -718,7 +841,16 @@ PY
     RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS=(--env-file "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE")
   fi
 
+  # Passing any explicit --env-file makes Docker Compose stop loading the
+  # deployment root .env automatically. Keep the existing server-private
+  # values (for example n8n and release-write tokens), then layer the Run
+  # Observer-specific environment on top.
+  if [ -f "$ROOT/.env" ]; then
+    RUN_OBSERVER_ROOT_ENV_ARGS=(--env-file "$ROOT/.env")
+  fi
+
   ACTIVE_COMPOSE_ARGS=(
+    "${RUN_OBSERVER_ROOT_ENV_ARGS[@]}"
     --env-file "$RUN_OBSERVER_ENV_FILE"
     "${RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS[@]}"
     --profile run-observer
@@ -758,6 +890,62 @@ docker_compose() {
   sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
 }
 
+restore_frontend_runtime_from_archive() {
+  local runtime_backup="$1"
+  docker_compose exec -T tos-frontend sh -lc \
+    'set -eu; webroot=/usr/share/nginx/html; find "$webroot" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar -C "$webroot" -xf -' \
+    <"$runtime_backup" \
+    && docker_compose exec -T tos-frontend nginx -s reload
+}
+
+sync_prebuilt_frontend_dist() {
+  local checksum_file=""
+  local runtime_backup=""
+  local sync_failed=0
+  local checksum_container_path="/tmp/tos-frontend-dist-$DEPLOY_ID.sha256"
+
+  checksum_file="$(mktemp "${TMPDIR:-/tmp}/tos-frontend-dist.XXXXXX.sha256")"
+  runtime_backup="$(mktemp "${TMPDIR:-/tmp}/tos-frontend-runtime.XXXXXX.tar")"
+  if ! validate_prebuilt_frontend_dist "$checksum_file" >/dev/null; then
+    rm -f -- "$checksum_file" "$runtime_backup"
+    echo "Prebuilt frontend dist changed after preflight verification" >&2
+    return 1
+  fi
+  if ! docker_compose exec -T tos-frontend sh -lc \
+    'tar -C /usr/share/nginx/html -cf - .' >"$runtime_backup"; then
+    rm -f -- "$checksum_file" "$runtime_backup"
+    echo "Could not back up the current frontend container webroot" >&2
+    return 1
+  fi
+
+  if ! tar -C "$ROOT/tms-frontend/dist" -cf - . \
+    | docker_compose exec -T tos-frontend sh -lc \
+      'set -eu; webroot=/usr/share/nginx/html; find "$webroot" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar -C "$webroot" -xf -'; then
+    sync_failed=1
+  elif ! docker_compose exec -T tos-frontend sh -lc \
+    "cat > '$checksum_container_path'" <"$checksum_file"; then
+    sync_failed=1
+  elif ! docker_compose exec -T tos-frontend sh -lc \
+    "set -eu; cd /usr/share/nginx/html; test \"\$(find . -type f | wc -l | tr -d '[:space:]')\" = '$FRONTEND_DIST_FILE_COUNT'; test -z \"\$(find . -type l -print -quit)\"; sha256sum -c '$checksum_container_path' >/dev/null; rm -f -- '$checksum_container_path'"; then
+    sync_failed=1
+  elif ! docker_compose exec -T tos-frontend nginx -s reload; then
+    sync_failed=1
+  fi
+
+  docker_compose exec -T tos-frontend rm -f -- "$checksum_container_path" >/dev/null 2>&1 || true
+  if [ "$sync_failed" -ne 0 ]; then
+    echo "Frontend runtime sync failed; restoring the previous container webroot" >&2
+    if ! restore_frontend_runtime_from_archive "$runtime_backup"; then
+      echo "Frontend runtime rollback also failed" >&2
+    fi
+    rm -f -- "$checksum_file" "$runtime_backup"
+    return 1
+  fi
+
+  rm -f -- "$checksum_file" "$runtime_backup"
+  echo "Frontend runtime now matches the single prebuilt dist ($FRONTEND_DIST_FILE_COUNT files)."
+}
+
 resolve_backend_image_reference() {
   local compose_json=""
   compose_json="$(docker_compose config --format json 2>/dev/null)" || return 1
@@ -786,6 +974,14 @@ print(image, end="")
 
 validate_public_url_contract
 validate_local_identity_readiness_url
+
+FRONTEND_IMAGE_ID=""
+if ! read_single_nonempty_command_line \
+  FRONTEND_IMAGE_ID \
+  docker_compose images -q tos-frontend; then
+  echo "Refusing server update: tos-frontend has no pre-existing image; server-side frontend builds are forbidden" >&2
+  exit 1
+fi
 
 if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
   PERSISTENCE_VALIDATOR_ARGS=(
@@ -894,9 +1090,9 @@ else
 fi
 
 if [ -n "$RUN_OBSERVER_SERVICE" ]; then
-  docker_compose build "${BUILD_ARGS[@]}" tos-backend tos-frontend "$RUN_OBSERVER_SERVICE"
+  docker_compose build "${BUILD_ARGS[@]}" tos-backend "$RUN_OBSERVER_SERVICE"
 else
-  docker_compose build "${BUILD_ARGS[@]}" tos-backend tos-frontend
+  docker_compose build "${BUILD_ARGS[@]}" tos-backend
 fi
 if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
   BACKEND_IMAGE_REFERENCE=""
@@ -916,9 +1112,9 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
   fi
 fi
 if [ -n "$RUN_OBSERVER_SERVICE" ]; then
-  docker_compose up -d "$RUN_OBSERVER_SERVICE" tos-backend tos-frontend
+  docker_compose up -d "$RUN_OBSERVER_SERVICE" tos-backend
 else
-  docker_compose up -d tos-backend tos-frontend
+  docker_compose up -d tos-backend
 fi
 if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
   test "$(docker_compose exec -T tos-backend printenv TOS_FASTAPI_IDENTITY_MODE)" = server
@@ -945,6 +1141,8 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
     fail_persistence_verification
   fi
 fi
+docker_compose up -d --no-build tos-frontend
+sync_prebuilt_frontend_dist
 docker_compose build "${BUILD_ARGS[@]}" tos-identity
 docker_compose up -d tos-identity
 docker_compose ps

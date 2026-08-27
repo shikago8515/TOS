@@ -118,15 +118,29 @@
           />
         </section>
 
+        <section v-if="sections.generalTools" class="workspace-sidebar__section">
+          <h2 class="workspace-sidebar__section-title">{{ text('通用工具') }}</h2>
+          <WorkspaceSidebarGroup
+            :group="sections.generalTools"
+            :expanded="isGroupExpanded(sections.generalTools.id)"
+            :expanded-categories="expandedCategories"
+            :active-route-name="activeRouteName"
+            :is-parent-expanded="isParentExpanded"
+            :get-module-icon="getModuleIcon"
+            compact
+            @toggle-group="emit('toggle-group', $event)"
+            @toggle-category="emit('toggle-category', $event)"
+            @toggle-parent="emit('toggle-parent', $event)"
+          />
+        </section>
       </nav>
     </div>
 
     <div
-      v-if="authStore.canUsePortal || authStore.canManageUsers || sections.generalTools"
+      v-if="authStore.canUsePortal || authStore.canManageUsers"
       class="workspace-sidebar__footer"
     >
       <nav
-        v-if="authStore.canUsePortal || authStore.canManageUsers"
         class="workspace-sidebar__shortcuts"
         :aria-label="text('常用入口')"
       >
@@ -152,20 +166,6 @@
           </RouterLink>
         </div>
       </nav>
-
-      <WorkspaceSidebarGroup
-        v-if="sections.generalTools"
-        :group="sections.generalTools"
-        :expanded="isGroupExpanded(sections.generalTools.id)"
-        :expanded-categories="expandedCategories"
-        :active-route-name="activeRouteName"
-        :is-parent-expanded="isParentExpanded"
-        :get-module-icon="getModuleIcon"
-        compact
-        @toggle-group="emit('toggle-group', $event)"
-        @toggle-category="emit('toggle-category', $event)"
-        @toggle-parent="emit('toggle-parent', $event)"
-      />
     </div>
 
     <slot name="resize-handle" />
@@ -224,10 +224,10 @@ const { text } = useAppLanguage()
   min-width: var(--sidebar-width, 256px);
   height: 100vh;
   overflow: visible;
-  border-right: 1px solid #e0e7ec;
-  background: #fff;
-  color: #28364e;
-  box-shadow: 5px 0 18px rgba(45, 68, 93, 0.025);
+  border-right: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e293b;
+  box-shadow: 1px 0 3px 0 rgba(0, 0, 0, 0.02), 4px 0 16px -4px rgba(15, 23, 42, 0.03);
   transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
 }
 
@@ -245,7 +245,8 @@ const { text } = useAppLanguage()
   min-height: 72px;
   padding: 0 16px;
   overflow: hidden;
-  border-bottom: 1px solid #e5eaf0;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
   color: inherit;
 }
 
@@ -268,7 +269,7 @@ const { text } = useAppLanguage()
 
 .workspace-sidebar__brand-copy {
   min-width: 0;
-  font-family: Inter, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
 .workspace-sidebar__brand-copy strong,
@@ -280,59 +281,70 @@ const { text } = useAppLanguage()
 }
 
 .workspace-sidebar__brand-copy strong {
-  color: #17243b;
+  color: #0f172a;
   font-size: 20px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.04em;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
 }
 
 .workspace-sidebar__brand-copy small {
-  margin-top: 6px;
-  color: #78879d;
-  font-size: 8px;
-  font-weight: 750;
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 8.5px;
+  font-weight: 700;
   line-height: 1;
   letter-spacing: 0.12em;
 }
 
 .workspace-sidebar__primary {
   display: grid;
-  gap: 11px;
-  padding: 13px 12px 10px;
+  gap: 8px;
+  padding: 12px 10px 8px;
 }
 
 .workspace-sidebar__home {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 42px;
-  padding: 0 13px;
-  border-radius: 9px;
-  color: #4e5e75;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: #475569;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 550;
   text-decoration: none;
-  transition: background 0.16s ease, color 0.16s ease;
+  transition: all 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .workspace-sidebar__home::before {
   position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: -12px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: #07958d;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: #0d9488;
   content: '';
   opacity: 0;
+  transition: opacity 0.15s ease;
 }
 
-.workspace-sidebar__home:hover,
+.workspace-sidebar__home:hover {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0f766e;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
 .workspace-sidebar__home.is-active {
-  background: #eaf7f5;
-  color: #087f79;
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0d9488;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .workspace-sidebar__home.is-active::before {
@@ -340,7 +352,14 @@ const { text } = useAppLanguage()
 }
 
 .workspace-sidebar__home .app-icon {
-  font-size: 17px;
+  font-size: 16px;
+  color: #64748b;
+  transition: color 0.15s ease;
+}
+
+.workspace-sidebar__home:hover .app-icon,
+.workspace-sidebar__home.is-active .app-icon {
+  color: #0d9488;
 }
 
 .workspace-sidebar__scroll {
@@ -348,25 +367,25 @@ const { text } = useAppLanguage()
   flex: 1;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #ccd7df transparent;
+  scrollbar-color: #cbd5e1 transparent;
 }
 
 .workspace-sidebar__scroll::-webkit-scrollbar {
-  width: 6px;
+  width: 4px;
 }
 
 .workspace-sidebar__scroll::-webkit-scrollbar-thumb {
   border-radius: 99px;
-  background: #ccd7df;
+  background: #cbd5e1;
 }
 
 .workspace-sidebar__nav {
-  padding: 1px 10px 14px;
+  padding: 4px 8px 14px;
 }
 
 .workspace-sidebar__section {
-  padding: 5px 0 6px;
-  border-top: 1px solid #eef2f5;
+  padding: 8px 0;
+  border-top: 1px solid #edf2f7;
 }
 
 .workspace-sidebar__section:first-child {
@@ -374,20 +393,30 @@ const { text } = useAppLanguage()
 }
 
 .workspace-sidebar__section-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
-  padding: 8px 9px 5px;
-  color: #7d8ba0;
+  padding: 6px 8px 6px;
+  color: #64748b;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.25;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .workspace-sidebar__current-user {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 46px;
-  padding: 5px 8px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .workspace-sidebar__current-avatar {
@@ -395,14 +424,15 @@ const { text } = useAppLanguage()
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
   border-radius: 50%;
-  background: #108f88;
+  background: #0d9488;
   color: #fff;
   font-size: 12px;
   font-weight: 700;
+  box-shadow: 0 2px 4px rgba(13, 148, 136, 0.2);
 }
 
 .workspace-sidebar__current-copy {
@@ -420,21 +450,22 @@ const { text } = useAppLanguage()
 .workspace-sidebar__current-copy strong {
   font-size: 12.5px;
   font-weight: 650;
+  color: #0f172a;
 }
 
 .workspace-sidebar__current-copy small {
   max-width: 158px;
-  margin-top: 3px;
-  color: #8794a7;
+  margin-top: 2px;
+  color: #64748b;
   font-size: 10px;
 }
 
 .workspace-sidebar__access-list {
   display: grid;
-  gap: 1px;
-  margin: 2px 0 2px 17px;
-  padding-left: 13px;
-  border-left: 1px solid #e0e7ec;
+  gap: 2px;
+  margin: 4px 0 2px 14px;
+  padding-left: 10px;
+  border-left: 1.5px solid #e2e8f0;
 }
 
 .workspace-sidebar__access-item {
@@ -442,23 +473,25 @@ const { text } = useAppLanguage()
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
-  color: #596980;
+  color: #475569;
   cursor: pointer;
-  font: 500 11.5px/1.2 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif;
+  font: 500 12px/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   text-align: left;
   text-decoration: none;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: all 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .workspace-sidebar__access-item:hover,
 .workspace-sidebar__access-item.is-active {
-  background: #edf8f6;
-  color: #087f79;
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0d9488;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .workspace-sidebar__access-item:disabled {
@@ -484,7 +517,7 @@ const { text } = useAppLanguage()
 }
 
 .workspace-sidebar__access-tail {
-  color: #9aa7b7;
+  color: #94a3b8;
   font-size: 11px !important;
 }
 
@@ -494,106 +527,144 @@ const { text } = useAppLanguage()
 }
 
 .workspace-sidebar__footer {
-  max-height: 46vh;
-  overflow-y: auto;
-  padding: 8px 10px 9px;
-  border-top: 1px solid #e7ecef;
-  background: rgba(255, 255, 255, 0.97);
+  flex-shrink: 0;
+  padding: 8px 10px 10px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
 }
 
 .workspace-sidebar__shortcuts {
-  padding: 1px 0 7px;
+  padding: 1px 0 6px;
 }
 
 .workspace-sidebar__shortcuts-title {
   display: block;
-  padding: 2px 9px 6px;
-  color: #7d8ba0;
+  padding: 2px 8px 6px;
+  color: #64748b;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .workspace-sidebar__shortcuts-list {
   display: grid;
-  gap: 2px;
+  gap: 3px;
 }
 
 .workspace-sidebar__shortcut {
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 31px;
-  padding: 0 9px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
   border-radius: 7px;
-  color: #596980;
-  font-size: 11.5px;
-  font-weight: 520;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 550;
   text-decoration: none;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: all 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 
-.workspace-sidebar__shortcut:hover,
+.workspace-sidebar__shortcut:hover {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0f766e;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
 .workspace-sidebar__shortcut.is-active {
-  background: #edf8f6;
-  color: #087f79;
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0d9488;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .workspace-sidebar__shortcut > .app-icon {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 20px;
+  flex: 0 0 22px;
   border-radius: 6px;
-  background: #f0f7f6;
-  color: #0a8c87;
+  background: #e2e8f0;
+  color: #0d9488;
   font-size: 13px;
+  transition: background 0.15s ease;
+}
+
+.workspace-sidebar__shortcut:hover > .app-icon,
+.workspace-sidebar__shortcut.is-active > .app-icon {
+  background: #ccfbf1;
 }
 
 html.dark .workspace-sidebar,
+html.dark .workspace-sidebar__brand,
 html.dark .workspace-sidebar__footer {
-  border-color: #343638;
-  background: #141414;
-  color: #e5eaf3;
+  border-color: #26292d;
+  background: #131518;
+  color: #e2e8f0;
 }
 
-html.dark .workspace-sidebar__brand,
+html.dark .workspace-sidebar {
+  box-shadow: 1px 0 4px 0 rgba(0, 0, 0, 0.25);
+}
+
 html.dark .workspace-sidebar__section,
 html.dark .workspace-sidebar__access-list {
-  border-color: #343638;
+  border-color: #26292d;
 }
 
 html.dark .workspace-sidebar__brand-copy strong,
 html.dark .workspace-sidebar__current-copy strong {
-  color: #e5eaf3;
+  color: #f1f5f9;
 }
 
 html.dark .workspace-sidebar__brand-copy small,
 html.dark .workspace-sidebar__section-title,
 html.dark .workspace-sidebar__shortcuts-title,
 html.dark .workspace-sidebar__current-copy small {
-  color: #9da4ad;
+  color: #94a3b8;
 }
 
 html.dark .workspace-sidebar__home,
 html.dark .workspace-sidebar__access-item,
 html.dark .workspace-sidebar__shortcut {
-  color: #c4c9d1;
+  color: #94a3b8;
 }
 
 html.dark .workspace-sidebar__home:hover,
-html.dark .workspace-sidebar__home.is-active,
 html.dark .workspace-sidebar__access-item:hover,
+html.dark .workspace-sidebar__shortcut:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #26292d;
+  color: #f1f5f9;
+}
+
+html.dark .workspace-sidebar__home.is-active,
 html.dark .workspace-sidebar__access-item.is-active,
-html.dark .workspace-sidebar__shortcut:hover,
 html.dark .workspace-sidebar__shortcut.is-active {
-  background: rgba(var(--el-color-primary-rgb), 0.16);
-  color: var(--el-color-primary);
+  background: rgba(13, 148, 136, 0.18);
+  border-color: rgba(13, 148, 136, 0.35);
+  color: #2dd4bf;
 }
 
 html.dark .workspace-sidebar__shortcut > .app-icon {
-  background: #242626;
+  background: #1e2227;
+  color: #2dd4bf;
+}
+
+html.dark .workspace-sidebar__shortcut:hover > .app-icon,
+html.dark .workspace-sidebar__shortcut.is-active > .app-icon {
+  background: rgba(13, 148, 136, 0.3);
+}
+
+html.dark .workspace-sidebar__current-user {
+  background: #1a1d21;
+  border-color: #26292d;
 }
 
 @media (max-width: 992px) {

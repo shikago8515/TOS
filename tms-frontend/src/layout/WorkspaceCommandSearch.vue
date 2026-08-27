@@ -143,12 +143,12 @@ function selectItem(item: WorkspaceSearchItem): void {
   display: flex;
   align-items: center;
   min-width: 0;
-  height: 38px;
-  border: 1px solid #dfe7ee;
-  border-radius: 10px;
-  background: #fff;
-  color: #718096;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+  height: 36px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #64748b;
+  transition: all 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .workspace-search--topbar {
@@ -159,34 +159,44 @@ function selectItem(item: WorkspaceSearchItem): void {
 
 .workspace-search--sidebar {
   width: 100%;
-  height: 39px;
-  border-radius: 9px;
-  background: #fbfcfd;
+  height: 36px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.workspace-search:hover {
+  border-color: #cbd5e1;
 }
 
 .workspace-search:focus-within {
-  border-color: #58bdb4;
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(15, 139, 132, 0.1);
+  border-color: #0d9488;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12);
 }
 
 .workspace-search__icon {
-  margin-left: 12px;
+  margin-left: 10px;
   flex: 0 0 auto;
-  color: #61728a;
-  font-size: 16px;
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+.workspace-search:focus-within .workspace-search__icon {
+  color: #0d9488;
 }
 
 .workspace-search__input {
   width: 100%;
   min-width: 0;
   height: 100%;
-  padding: 0 34px 0 9px;
+  padding: 0 28px 0 8px;
   border: 0;
   outline: 0;
   background: transparent;
-  color: #24324a;
-  font: 500 13px/1.2 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif;
+  color: #1e293b;
+  font: 500 12.5px/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
 }
 
 .workspace-search__input::-webkit-search-cancel-button {
@@ -194,38 +204,38 @@ function selectItem(item: WorkspaceSearchItem): void {
 }
 
 .workspace-search__input::placeholder {
-  color: #8b98aa;
+  color: #94a3b8;
 }
 
 .workspace-search__shortcut {
   position: absolute;
-  right: 9px;
+  right: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border: 1px solid #e2e8f0;
-  border-radius: 5px;
-  background: #f8fafc;
+  border-radius: 4px;
+  background: #f1f5f9;
   color: #94a3b8;
-  font: 600 11px/1 'Segoe UI', sans-serif;
+  font: 600 10.5px/1 'Segoe UI', sans-serif;
   box-shadow: none;
 }
 
 .workspace-search__results {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 6px);
   left: 0;
   z-index: 900;
-  width: max(100%, 330px);
-  max-height: min(430px, 60vh);
-  padding: 6px;
+  width: max(100%, 320px);
+  max-height: min(420px, 60vh);
+  padding: 5px;
   overflow: auto;
-  border: 1px solid #dfe7ee;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 18px 44px rgba(30, 48, 76, 0.16), 0 4px 12px rgba(30, 48, 76, 0.08);
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 4px 8px rgba(15, 23, 42, 0.04);
 }
 
 .workspace-search--sidebar .workspace-search__results {
@@ -235,35 +245,41 @@ function selectItem(item: WorkspaceSearchItem): void {
 .workspace-search__result {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  min-height: 48px;
-  padding: 6px 8px;
+  min-height: 44px;
+  padding: 5px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: #334155;
   cursor: pointer;
   text-align: left;
+  transition: all 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .workspace-search__result:hover,
 .workspace-search__result.is-active {
-  background: #eef9f7;
-  color: #0b7f79;
+  background: #f0fdfa;
+  color: #0d9488;
 }
 
 .workspace-search__result-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
-  border-radius: 8px;
-  background: #f0f5f7;
-  color: #168c85;
-  font-size: 15px;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #0d9488;
+  font-size: 14px;
+}
+
+.workspace-search__result:hover .workspace-search__result-icon,
+.workspace-search__result.is-active .workspace-search__result-icon {
+  background: #ccfbf1;
 }
 
 .workspace-search__result-copy {
@@ -281,25 +297,25 @@ function selectItem(item: WorkspaceSearchItem): void {
 
 .workspace-search__result-copy strong {
   font-size: 12.5px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .workspace-search__result-copy small {
-  margin-top: 3px;
-  color: #8491a3;
+  margin-top: 2px;
+  color: #94a3b8;
   font-size: 10.5px;
 }
 
 .workspace-search__result-arrow {
   flex: 0 0 auto;
-  color: #9aa7b8;
-  font-size: 13px;
+  color: #94a3b8;
+  font-size: 12px;
 }
 
 .workspace-search__empty {
   margin: 0;
-  padding: 18px 12px;
-  color: #8491a3;
+  padding: 16px 12px;
+  color: #94a3b8;
   font-size: 12px;
   text-align: center;
 }
@@ -317,29 +333,34 @@ function selectItem(item: WorkspaceSearchItem): void {
 
 html.dark .workspace-search,
 html.dark .workspace-search__results {
-  border-color: #3d3d3f;
-  background: #1b1b1c;
-  color: #a3a6ad;
+  border-color: #26292d;
+  background: #131518;
+  color: #94a3b8;
+}
+
+html.dark .workspace-search--sidebar {
+  background: #1a1d21;
 }
 
 html.dark .workspace-search__input {
-  color: #e5eaf3;
+  color: #f1f5f9;
 }
 
 html.dark .workspace-search__shortcut,
 html.dark .workspace-search__result-icon {
-  border-color: #3d3d3f;
-  background: #252526;
+  border-color: #26292d;
+  background: #1e2227;
+  color: #2dd4bf;
 }
 
 html.dark .workspace-search__result {
-  color: #cfd3dc;
+  color: #cbd5e1;
 }
 
 html.dark .workspace-search__result:hover,
 html.dark .workspace-search__result.is-active {
-  background: rgba(var(--el-color-primary-rgb), 0.16);
-  color: var(--el-color-primary);
+  background: rgba(13, 148, 136, 0.15);
+  color: #2dd4bf;
 }
 
 @media (max-width: 1500px) {

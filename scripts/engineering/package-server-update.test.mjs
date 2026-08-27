@@ -344,7 +344,6 @@ async function createApplyPackageSkeleton(packageRoot) {
   await writeText(join(packageRoot, 'deploy', 'apply-server-update.sh'), applyScript)
   await chmod(join(packageRoot, 'deploy', 'apply-server-update.sh'), 0o755)
   await writeText(join(packageRoot, 'deploy', 'validate-backend-persistence.py'), validator)
-  await writeJson(join(packageRoot, 'deploy', 'manifest.json'), { version: '1.2.3' })
   for (const directory of ['api', 'data', 'modules', 'scripts', 'templates', 'utils']) {
     await writeText(join(packageRoot, 'tms-backend', directory, '.fixture'), 'fixture\n')
   }
@@ -354,6 +353,10 @@ async function createApplyPackageSkeleton(packageRoot) {
   for (const directory of ['src', 'dist']) {
     await writeText(join(packageRoot, 'tms-frontend', directory, '.fixture'), 'fixture\n')
   }
+  await writeText(
+    join(packageRoot, 'tms-frontend', 'dist', 'index.html'),
+    '<!doctype html><html><body><div id="app"></div></body></html>\n',
+  )
   for (const file of [
     'index.html',
     'package.json',
@@ -372,6 +375,24 @@ async function createApplyPackageSkeleton(packageRoot) {
   await writeText(join(packageRoot, 'run-observer', 'agent_runtime', '.fixture'), 'fixture\n')
   await writeText(join(packageRoot, 'deploy', 'run-observer.compose.yml'), 'services: {}\n')
   await writeText(join(packageRoot, 'deploy', 'run-observer.env.example'), 'fixture\n')
+  const frontendDistFiles = [
+    { path: '.fixture', sha256: sha256('fixture\n') },
+    {
+      path: 'index.html',
+      sha256: sha256('<!doctype html><html><body><div id="app"></div></body></html>\n'),
+    },
+  ]
+  await writeJson(join(packageRoot, 'deploy', 'manifest.json'), {
+    version: '1.2.3',
+    frontendDist: {
+      algorithm: 'sha256',
+      fileCount: frontendDistFiles.length,
+      treeSha256: sha256(frontendDistFiles
+        .map((entry) => `${entry.path}\0${entry.sha256}\n`)
+        .join('')),
+      files: frontendDistFiles,
+    },
+  })
   await writeJson(join(packageRoot, 'app-version.json'), { version: '1.2.3' })
 }
 
@@ -380,6 +401,7 @@ async function createDeploymentSkeleton(deploymentRoot) {
   await writeText(join(deploymentRoot, 'tms-frontend', 'src', 'original.txt'), 'original frontend\n')
   await writeText(join(deploymentRoot, 'app-version.json'), '{"version":"old"}\n')
   await writeText(join(deploymentRoot, 'docker-compose.tos.yml'), 'services: {}\n')
+  await writeText(join(deploymentRoot, 'docker-compose.identity-staging.yml'), 'services: {}\n')
 }
 
 async function runServerApplyFixture(testContext, {
@@ -395,6 +417,7 @@ async function runServerApplyFixture(testContext, {
   cleanupFailureStep = '',
   stoppedStateOutput = 'false\n',
   composePreflightDelay = '0',
+  tamperFrontendDist = false,
 } = {}) {
   const bashCommand = resolveBehaviorBashCommand()
   const pythonCommand = resolveFixturePython()
@@ -425,6 +448,12 @@ async function runServerApplyFixture(testContext, {
   const packageArtifact = join(deploymentRoot, '.deploy_uploads', 'fixture-package.tar.gz')
 
   await createApplyPackageSkeleton(packageRoot)
+  if (tamperFrontendDist) {
+    await writeText(
+      join(packageRoot, 'tms-frontend', 'dist', 'index.html'),
+      '<!doctype html><html><body>tampered</body></html>\n',
+    )
+  }
   await createDeploymentSkeleton(deploymentRoot)
   if (createHostDataDirectories) {
     await mkdir(hostDataDir, { recursive: true })
@@ -491,9 +520,15 @@ case "$*" in
     printf '%s\\n' legacy-compose-images >> "$EVENT_LOG"
     printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"
     ;;
+  "docker compose -f docker-compose.tos.yml images -q tos-frontend")
+    printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"
+    ;;
   *" compose "*" up -d "*)
     printf '%s\\n' up >> "$EVENT_LOG"
     touch "$UP_MARKER"
+    ;;
+  *" compose "*" exec -T tos-frontend "*)
+    cat >/dev/null
     ;;
   "docker compose -f docker-compose.tos.yml ps -q tos-backend")
     printf '%s\\n' container-id >> "$EVENT_LOG"
@@ -732,14 +767,16 @@ cp -a "$PACKAGE_TEMPLATE_DIR/." "$work_dir/"
   await writeText(join(stubBin, 'sudo'), `#!/bin/bash
 printf '%s\\n' "$*" >> "$COMMAND_LOG"
 case "$*" in
-  "docker compose -f docker-compose.tos.yml config --services") printf '%s\\n' tos-backend tos-frontend tos-identity ;;
-  "docker compose -f docker-compose.tos.yml config --format json") cat "$COMPOSE_JSON" ;;
+  *" compose "*" config --services") printf '%s\\n' tos-backend tos-frontend tos-identity ;;
+  *" compose "*" config --format json") cat "$COMPOSE_JSON" ;;
   *" compose "*" build "*) : ;;
-  "docker compose -f docker-compose.tos.yml config --images tos-backend") cat "$BUILD_IMAGE_REFERENCE_FILE" ;;
+  *" compose "*" config --images tos-backend") cat "$BUILD_IMAGE_REFERENCE_FILE" ;;
   "docker image inspect --format {{.Id}} $NEW_BUILD_IMAGE_REFERENCE") cat "$BUILD_IMAGE_ID_FILE" ;;
-  "docker compose -f docker-compose.tos.yml images -q tos-backend") printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID" ;;
+  *" compose "*" images -q tos-backend") printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID" ;;
+  *" compose "*" images -q tos-frontend") printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID" ;;
   *" compose "*" up -d "*) : ;;
-  "docker compose -f docker-compose.tos.yml ps -q tos-backend") printf '%s\\n' "$FIXTURE_BACKEND_CONTAINER_ID" ;;
+  *" compose "*" exec -T tos-frontend "*) cat >/dev/null ;;
+  *" compose "*" ps -q tos-backend") printf '%s\\n' "$FIXTURE_BACKEND_CONTAINER_ID" ;;
   "docker inspect $FIXTURE_BACKEND_CONTAINER_ID") cat "$INSPECT_JSON" ;;
   "docker inspect tos-backend") cat "$INSPECT_JSON" ;;
   "docker exec tos-backend printenv TMS_BACKEND_DATA_DIR") printf '%s\\n' '/app/backend-data' ;;
@@ -906,6 +943,22 @@ test('server apply script replaces backend data files from the package', async (
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/scripts" tms-backend\//)
 })
 
+test('server apply rejects a changed frontend dist before any deployment mutation', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, { tamperFrontendDist: true })
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.match(fixture.result.stderr, /frontend dist hash mismatch|manifest verification/)
+  await assertPathDoesNotExist(join(fixture.deploymentRoot, 'backups'))
+  await assertPathDoesNotExist(fixture.buildMarker)
+  await assertPathDoesNotExist(fixture.upMarker)
+  assert.equal(
+    await readFile(join(fixture.deploymentRoot, 'tms-backend', 'api', 'original.txt'), 'utf8'),
+    'original backend\n',
+  )
+})
+
 test('default server apply skips persistence validation when host data directories are absent', {
   skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
 }, async (testContext) => {
@@ -978,6 +1031,7 @@ test('public server apply validates all three mounts before and after deployment
     'container-id',
     'container-inspect',
     'runtime-validator',
+    'up',
     'build',
     'up',
     'health',
@@ -1360,17 +1414,18 @@ test('server apply script removes deploy-owned top-level files after backup and 
   )
 })
 
-test('server apply script uses Docker cache by default with an opt-in no-cache rebuild', async () => {
+test('server apply script reuses one verified frontend dist without rebuilding it', async () => {
   const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
 
   assert.match(deployScript, /BUILD_ARGS=\(\)/)
   assert.match(deployScript, /if \[ "\$\{TOS_DOCKER_NO_CACHE:-0\}" = "1" \]; then/)
   assert.match(deployScript, /BUILD_ARGS\+=\(--no-cache\)/)
-  assert.match(
-    deployScript,
-    /docker_compose build "\$\{BUILD_ARGS\[@\]\}" tos-backend tos-frontend/,
-  )
-  assert.doesNotMatch(deployScript, /build --no-cache tos-backend tos-frontend/)
+  assert.match(deployScript, /docker_compose build "\$\{BUILD_ARGS\[@\]\}" tos-backend/)
+  assert.doesNotMatch(deployScript, /docker_compose build[^\n]*tos-frontend/)
+  assert.match(deployScript, /docker_compose up -d --no-build tos-frontend/)
+  assert.match(deployScript, /validate_prebuilt_frontend_dist/)
+  assert.match(deployScript, /sha256sum -c '\$checksum_container_path'/)
+  assert.match(deployScript, /find "\$webroot" -mindepth 1 -maxdepth 1 -exec rm -rf -- \{\} \+/)
 })
 
 test('server apply script requires and starts the Java identity service', async () => {
@@ -1422,6 +1477,9 @@ test('server apply script uses an explicit fail-closed Run Observer overlay gate
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENABLED must be exactly 0 or 1/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENV_FILE is not set/)
   assert.match(deployScript, /Run Observer environment file does not exist/)
+  assert.match(deployScript, /RUN_OBSERVER_ROOT_ENV_ARGS=\(\)/)
+  assert.match(deployScript, /RUN_OBSERVER_ROOT_ENV_ARGS=\(--env-file "\$ROOT\/\.env"\)/)
+  assert.match(deployScript, /"\$\{RUN_OBSERVER_ROOT_ENV_ARGS\[@\]\}"/)
   assert.match(deployScript, /--env-file "\$RUN_OBSERVER_ENV_FILE"/)
   assert.match(deployScript, /run-observer-source-agent\.env/)
   assert.match(deployScript, /secrets\.token_urlsafe\(48\)/)
@@ -1776,7 +1834,7 @@ test('Beijing remote apply invokes the common validator in single-mount mode', {
   const dockerCommands = await readFile(fixture.commandLog, 'utf8')
   assert.match(dockerCommands, /config --format json/)
   assert.match(dockerCommands, /docker image inspect --format \{\{\.Id\}\}/)
-  assert.doesNotMatch(dockerCommands, /config --images|images -q/)
+  assert.doesNotMatch(dockerCommands, /config --images tos-backend|images -q tos-backend/)
 })
 
 test('PowerShell runtime resolution returns null when pwsh is unavailable on Linux', () => {
@@ -2163,7 +2221,10 @@ test('server package builds the Identity JAR locally for the prebuilt runtime im
 
   assert.match(packageScript, /runIdentityJarBuild\(root\)/)
   assert.match(packageScript, /'mvn\.cmd'\s*:\s*'mvn'/)
-  assert.match(packageScript, /\['-B', '-DskipTests', 'package'\]/)
+  assert.match(packageScript, /process\.env\.TOS_MAVEN_REPO_LOCAL/)
+  assert.match(packageScript, /-Dmaven\.repo\.local=/)
+  assert.match(packageScript, /const args = \['-B'\]/)
+  assert.match(packageScript, /args\.push\('-DskipTests', 'package'\)/)
   assert.match(packageScript, /tms-identity-service-0\.1\.0-SNAPSHOT\.jar/)
   assert.match(prebuiltDockerfile, /^FROM eclipse-temurin:21-jre-alpine/m)
   assert.match(
@@ -2428,6 +2489,18 @@ test('creates a server update archive with LF-normalized migration tools and mat
   assert(manifest.includedPaths.includes('deploy/run-observer.compose.yml'))
   assert(manifest.includedPaths.includes('deploy/run-observer.env.example'))
   assert(!manifest.includedPaths.includes('deploy/tos-identity'))
+  const frontendIndexDigest = sha256('<html></html>\n')
+  assert.deepEqual(manifest.frontendDist, {
+    algorithm: 'sha256',
+    fileCount: 1,
+    treeSha256: sha256(`index.html\0${frontendIndexDigest}\n`),
+    files: [
+      {
+        path: 'index.html',
+        sha256: frontendIndexDigest,
+      },
+    ],
+  })
   assert.deepEqual(manifest.migrationTools, [
     {
       path: 'deploy/migrate-backend-data.py',

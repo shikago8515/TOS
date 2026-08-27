@@ -99,6 +99,7 @@ describe('localAutomationSchedule', () => {
   it('passes the scoped Beijing scheduled-run registration to the local helper', async () => {
     const scheduledRun = {
       backendBaseUrl: 'http://172.16.8.13/tos/desktop-api',
+      scheduleId: 'schedule-yuentai-1',
       startPath: '/api/automation-executor/shipping-automation/scheduled-runs',
       capabilityToken: 'schedule-capability-token',
       capabilityExpiresAt: '2027-08-26T00:00:00Z',

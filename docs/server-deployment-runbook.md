@@ -147,16 +147,19 @@ PKG="$PKG" DEPLOY_ID="$DEPLOY_ID" bash "$WORK/deploy/apply-server-update.sh"
 
 包内脚本会：
 
-- 校验 `deploy/manifest.json`。
+- 校验 `deploy/manifest.json`，包括包内 `tms-frontend/dist` 的完整文件清单、逐文件 SHA-256 和目录树 SHA-256。
 - 备份 `tms-backend`、`tms-frontend`、已有 `tms-identity-service` 和 `app-version.json`。
 - 覆盖 FastAPI 后端、前端、Java 身份服务源码和前端 `dist`。
 - 保留服务器已有 `tms-backend/Dockerfile`、`tms-frontend/Dockerfile`、`tms-frontend/nginx.conf`、`docker-compose.tos.yml` 和 `authelia/`。
 - 在任何备份/复制前确认私有 Compose 包含 `tos-identity`，并校验三个公开 URL 环境变量均为
   HTTPS，且 Cloudreve 使用独立 hostname。
-- 重建并启动 `tos-backend`、`tos-frontend` 和 `tos-identity`；仅当显式设置 Observer 开关和私有环境文件时，才以可选 overlay 同时重建 `run-observer`。
+- 重建并启动 `tos-backend` 和 `tos-identity`；仅当显式设置 Observer 开关和私有环境文件时，才以可选 overlay 同时重建 `run-observer`。
+- `tos-frontend` 必须已有服务器私有镜像。应用脚本使用 `up -d --no-build` 启动它，先备份容器 webroot，再清空 `/usr/share/nginx/html`、原样写入包内唯一的预构建 `dist`，最后按文件数和逐文件 SHA-256 校验；服务器端禁止再次构建前端，失败时恢复原 webroot。
 - 必检后端、前端、Java 本地 readiness，以及公开 portal、identity capabilities 和 Cloudreve
   ping；任何 302、Authelia、非 200 或 capabilities 契约错误都使部署失败。
 - 成功后将上传包移动到 `.deploy_uploads/applied/`。
+
+同一版本发布东莞和北京时，必须执行“构建一次、两边复用”：只生成一个标准 `.tar.gz` 和它的 `.sha256`，先在东莞应用并验证，再把这两个完全相同的文件上传北京应用。第二台服务器不得重新运行 `npm run server:package`，也不得使用会重新生成包的一键入口；两边最终以 `deploy/manifest.json.frontendDist.treeSha256` 作为前端产物身份，而不是比较文件时间或仅检查首页能否打开。
 
 默认备份路径：
 

@@ -32,6 +32,13 @@ import type { LocalAutomationModuleSyncResult } from '../web-automation/webAutom
 type NoticeTone = 'info' | 'success' | 'warning' | 'error'
 type UpdateAction = '' | 'init' | 'check' | 'download' | 'install' | 'manual'
 type HelperModuleSyncSummaryTone = 'info' | 'success' | 'warning' | 'danger'
+type HelperUpdateTagType = 'info' | 'success' | 'warning' | 'danger'
+
+interface HelperUpdateView {
+  label: string
+  tagType: HelperUpdateTagType
+  message: string
+}
 
 interface HelperModuleSyncSummaryItem {
   key: string
@@ -221,7 +228,7 @@ export function useSettingsPageModel() {
     const version = helperUpdateServerRawVersion.value.trim()
     return version ? formatDisplayVersion(version) : '-'
   })
-  const helperUpdateView = computed(() => {
+  const helperUpdateView = computed<HelperUpdateView>(() => {
     if (helperModuleSyncing.value) {
       return {
         label: '热更新中',

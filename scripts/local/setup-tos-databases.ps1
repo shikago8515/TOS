@@ -707,23 +707,25 @@ function Test-IdentitySchemaCurrent {
 }
 
 function Ensure-LocalFactoryTestTenants {
-    # 这些固定组织只存在于本地开发库；不进入 Flyway，避免测试资料混入生产环境。
-    Invoke-MySqlRootSql -Sql @"
-INSERT INTO $identitySchema.iam_tenant
-    (tenant_id, tenant_code, tenant_name, tenant_type, enabled)
-VALUES
-    ('40000000-0000-0000-0000-000000000001', 'TEST-DG-FACTORY', CONVERT(0xE4B89CE88E9EE6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),
-    ('40000000-0000-0000-0000-000000000002', 'TEST-HZ-FACTORY', CONVERT(0xE683A0E5B79EE6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),
-    ('40000000-0000-0000-0000-000000000003', 'TEST-ZS-FACTORY', CONVERT(0xE4B8ADE5B1B1E6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),
-    ('40000000-0000-0000-0000-000000000004', 'TEST-VN-FACTORY', CONVERT(0xE8B68AE58D97E6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),
-    ('40000000-0000-0000-0000-000000000005', 'TEST-KH-FACTORY', CONVERT(0xE69FACE59F94E5AFA8E6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1)
-ON DUPLICATE KEY UPDATE
-    tenant_code = VALUES(tenant_code),
-    tenant_name = VALUES(tenant_name),
-    tenant_type = 'FACTORY',
-    enabled = 1,
-    updated_at = CURRENT_TIMESTAMP(6);
-"@ | Out-Null
+    # These fixed tenants exist only in the local database and never enter Flyway.
+    # Use a string array so Windows PowerShell 5.1 and PowerShell 7 parse this file identically.
+    $seedFactoryTenantsSql = @(
+        "INSERT INTO $identitySchema.iam_tenant"
+        "    (tenant_id, tenant_code, tenant_name, tenant_type, enabled)"
+        "VALUES"
+        "    ('40000000-0000-0000-0000-000000000001', 'TEST-DG-FACTORY', CONVERT(0xE4B89CE88E9EE6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),"
+        "    ('40000000-0000-0000-0000-000000000002', 'TEST-HZ-FACTORY', CONVERT(0xE683A0E5B79EE6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),"
+        "    ('40000000-0000-0000-0000-000000000003', 'TEST-ZS-FACTORY', CONVERT(0xE4B8ADE5B1B1E6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),"
+        "    ('40000000-0000-0000-0000-000000000004', 'TEST-VN-FACTORY', CONVERT(0xE8B68AE58D97E6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1),"
+        "    ('40000000-0000-0000-0000-000000000005', 'TEST-KH-FACTORY', CONVERT(0xE69FACE59F94E5AFA8E6B58BE8AF95E5B7A5E58E82 USING utf8mb4), 'FACTORY', 1)"
+        "ON DUPLICATE KEY UPDATE"
+        "    tenant_code = VALUES(tenant_code),"
+        "    tenant_name = VALUES(tenant_name),"
+        "    tenant_type = 'FACTORY',"
+        "    enabled = 1,"
+        "    updated_at = CURRENT_TIMESTAMP(6);"
+    ) -join "`n"
+    Invoke-MySqlRootSql -Sql $seedFactoryTenantsSql | Out-Null
 }
 
 function Assert-MinimumPrivileges {
@@ -840,18 +842,27 @@ Ensure-LocalFactoryTestTenants
 $expectedTosTables = @(
     "release_announcements",
     "tos_activity_files",
+    "tos_activity_deletion_tombstones",
     "tos_activity_records",
     "tos_automation_batch_attempts",
     "tos_automation_batches",
+    "tos_delay_report_import_batches",
+    "tos_delay_report_mapping_profiles",
+    "tos_delay_reports",
+    "tos_download_retention_runs",
+    "tos_download_retention_settings",
     "tos_login_accounts",
     "tos_module_templates",
     "tos_modules",
     "tos_oc_all_styles",
+    "tos_oc_data_revision",
     "tos_oc_factory_capacity",
     "tos_oc_factory_directory",
+    "tos_oc_factories",
     "tos_oc_import_batches",
     "tos_oc_order_status_overrides",
     "tos_oc_release_orders",
+    "tos_object_cleanup_jobs",
     "tos_people",
     "tos_release_records",
     "tos_schema_migrations",
@@ -861,13 +872,25 @@ $expectedTosTables = @(
 $expectedIdentityTables = @(
     "flyway_schema_history",
     "iam_audit_log",
+    "iam_cloud_drive_group",
+    "iam_cloud_drive_group_file",
+    "iam_cloud_drive_group_folder",
+    "iam_cloud_drive_group_member",
+    "iam_external_identity_link",
+    "iam_factory_notification_subscription",
+    "iam_notification_email_outbox",
+    "iam_notification_event_inbox",
+    "iam_notification_preference",
     "iam_permission",
+    "iam_personal_notification",
     "iam_role",
     "iam_role_permission",
     "iam_session",
     "iam_tenant",
     "iam_user",
-    "iam_user_role"
+    "iam_user_role",
+    "iam_user_workspace",
+    "iam_workspace"
 )
 
 Write-Step "Verifying tables, columns, indexes, Flyway, seed, and minimum privileges"

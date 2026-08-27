@@ -250,6 +250,7 @@
 7. 服务器发布包不包含 `tms-electron-app/automation-apps`、`automation-launcher`、`browser-plugins` 或 `external-apps`；桌面自动化修复需要单独走 Electron/automation helper 交付链路。
 8. 截图或服务器中如存在 `_deploy_uploads`、`_source_uploads`，视为历史目录；新流程不写入这些目录。
 9. `~/TOS-source` 仍是源码 Git checkout；`~/TOS` 仍是 Docker Compose 部署目录，不允许在 `~/TOS` 中执行 `git pull`。
+10. 同一版本同时发布东莞和北京时，前端只能在发布端构建一次：生成一个标准服务器包后，必须先在东莞验证，再把同一个 `.tar.gz`（以及同一个 `.sha256`）原样上传北京；不得在第二台服务器重新运行 `server:package`，也不得让 `apply-server-update.sh` 执行 `docker compose build tos-frontend`。包内 `deploy/manifest.json.frontendDist`、宿主机 `tms-frontend/dist` 和运行容器 `/usr/share/nginx/html` 的文件集合及 SHA-256 必须完全一致。
 
 ## 可用检查命令
 

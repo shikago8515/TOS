@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -254,10 +254,63 @@ async function stageDeployableFiles({ repoRoot, stagingRoot, manifest }) {
       sha256: await calculateStagedFileSha256(resolve(stagingRoot, tool.target)),
     })
   }
+  const frontendDist = await buildFrontendDistManifest(
+    resolve(stagingRoot, 'tms-frontend', 'dist'),
+  )
   await writeJson(resolve(stagingRoot, 'deploy', 'manifest.json'), {
     ...manifest,
+    frontendDist,
     migrationTools: migrationTools.sort((left, right) => left.path.localeCompare(right.path)),
   })
+}
+
+async function buildFrontendDistManifest(distRoot) {
+  const files = []
+
+  async function walk(currentRoot, portablePrefix = '') {
+    const entries = await readdir(currentRoot, { withFileTypes: true })
+    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
+
+    for (const entry of entries) {
+      const portablePath = portablePrefix ? `${portablePrefix}/${entry.name}` : entry.name
+      const absolutePath = resolve(currentRoot, entry.name)
+      if (entry.isSymbolicLink()) {
+        throw new Error(`Frontend dist must not contain symbolic links: ${portablePath}`)
+      }
+      if (entry.isDirectory()) {
+        await walk(absolutePath, portablePath)
+        continue
+      }
+      if (!entry.isFile()) {
+        throw new Error(`Frontend dist contains an unsupported entry: ${portablePath}`)
+      }
+      files.push({
+        path: portablePath,
+        sha256: await calculateStagedFileSha256(absolutePath),
+      })
+    }
+  }
+
+  await walk(distRoot)
+  files.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0)
+  if (!files.some((entry) => entry.path === 'index.html')) {
+    throw new Error('Frontend dist must contain index.html')
+  }
+
+  const treeHash = createHash('sha256')
+  for (const entry of files) {
+    treeHash.update(entry.path)
+    treeHash.update('\0')
+    treeHash.update(entry.sha256)
+    treeHash.update('\n')
+  }
+
+  return {
+    algorithm: 'sha256',
+    fileCount: files.length,
+    treeSha256: treeHash.digest('hex'),
+    files,
+  }
 }
 
 async function calculateStagedFileSha256(filePath) {
@@ -395,7 +448,13 @@ async function runFrontendBuild(repoRoot, backendUrl) {
 
 async function runIdentityJarBuild(repoRoot) {
   const executable = process.platform === 'win32' ? 'mvn.cmd' : 'mvn'
-  await runCommand(executable, ['-B', '-DskipTests', 'package'], {
+  const args = ['-B']
+  const localRepository = process.env.TOS_MAVEN_REPO_LOCAL?.trim()
+  if (localRepository) {
+    args.push(`-Dmaven.repo.local=${resolve(repoRoot, localRepository)}`)
+  }
+  args.push('-DskipTests', 'package')
+  await runCommand(executable, args, {
     cwd: resolve(repoRoot, 'tms-identity-service'),
     shell: process.platform === 'win32',
   })

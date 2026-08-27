@@ -258,6 +258,10 @@ tms-backend/
 tms-frontend/dist/
 ```
 
+`npm run server:package` 只在发布端构建一次前端，并把 `dist` 的完整文件集合、逐文件 SHA-256 和目录树 SHA-256 写入 `deploy/manifest.json.frontendDist`。服务器应用包时不再构建 `tos-frontend`：它只启动已有镜像，清空运行容器 webroot，复制包内这套 `dist` 并逐文件校验。
+
+同一版本同时发布东莞和北京时，只允许生成一个标准包和一个 `.sha256`：先部署东莞并验证，再把完全相同的两个文件上传北京。不要在北京重新执行 `server:package`，也不要让两台服务器分别运行前端构建。
+
 包内不得包含：
 
 ```text
@@ -282,7 +286,7 @@ authelia
 deploy-tos
 ```
 
-`deploy-tos` 指向 `/home/obito_li/server-scripts/deploy-tos.sh`，通过 `TOS_GITEA_REMOTE_URL=ssh://git@gitea-tos/luenthai-ai/TOS.git` 使用只读 deploy key 免密拉取 Gitea `main`，再调用 `scripts/server/deploy-gitea-main.sh`。脚本会在服务器本地运行部署包检查、生成 `tos-server-update-*.tar.gz`，复制到 `~/TOS/.deploy_uploads/`，再部署到 `~/TOS` 并重建重启 `tos-backend`、`tos-frontend`。默认不重复运行前端/后端全量测试，必要时用 `TOS_RUN_DEPLOY_TESTS=1 deploy-tos` 显式开启；Docker 构建默认复用缓存，必要时用 `TOS_DOCKER_NO_CACHE=1 deploy-tos` 强制无缓存重建。
+`deploy-tos` 指向 `/home/obito_li/server-scripts/deploy-tos.sh`，通过 `TOS_GITEA_REMOTE_URL=ssh://git@gitea-tos/luenthai-ai/TOS.git` 使用只读 deploy key 免密拉取 Gitea `main`，再调用 `scripts/server/deploy-gitea-main.sh`。脚本会在单服务器发布场景中运行部署包检查、生成 `tos-server-update-*.tar.gz`，复制到 `~/TOS/.deploy_uploads/`，再部署到 `~/TOS`；后端、身份服务和可选 Observer 按需构建，前端只加载包内预构建 `dist`，不会在服务器重新构建。默认不重复运行前端/后端全量测试，必要时用 `TOS_RUN_DEPLOY_TESTS=1 deploy-tos` 显式开启；`TOS_DOCKER_NO_CACHE=1` 只影响仍需构建的后端、身份服务和 Observer。东莞、北京联合发布必须改用上一节的同一标准包，不能在两边各运行一次 `deploy-tos`。
 
 手动排障时可展开执行：
 
