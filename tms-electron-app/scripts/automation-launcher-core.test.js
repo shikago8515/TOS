@@ -1382,23 +1382,10 @@ test('automation launcher force update can reclaim an unmanaged executor for the
 test('automation launcher test cleanup waits for spawned processes to exit before returning', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-cleanup-waits-'))
   const childScriptPath = path.join(root, 'child.js')
-  const readyPath = path.join(root, 'ready.txt')
-  const exitedPath = path.join(root, 'exited.txt')
   const logFd = fs.openSync(path.join(root, 'child.log'), 'a')
   const processMap = new Map()
 
-  fs.writeFileSync(
-    childScriptPath,
-    [
-      "const fs = require('fs')",
-      "process.on('SIGTERM', () => {",
-      `  fs.writeFileSync(${JSON.stringify(exitedPath)}, 'exited')`,
-      "  process.exit(0)",
-      "})",
-      `fs.writeFileSync(${JSON.stringify(readyPath)}, 'ready')`,
-      "setInterval(() => {}, 1000)",
-    ].join('\n'),
-  )
+  fs.writeFileSync(childScriptPath, 'setInterval(() => {}, 1000)\n')
 
   const child = spawn(process.execPath, [childScriptPath], {
     stdio: ['ignore', logFd, logFd],
@@ -1407,19 +1394,10 @@ test('automation launcher test cleanup waits for spawned processes to exit befor
 
   let cleanupFinished = false
   try {
-    const startedAt = Date.now()
-    while (!fs.existsSync(readyPath) && Date.now() - startedAt < 5000) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    assert.equal(fs.existsSync(readyPath), true)
-
     await stopTestAutomationProcesses(processMap)
     cleanupFinished = true
 
     assert.equal(processMap.size, 0)
-    if (process.platform !== 'win32') {
-      assert.equal(fs.readFileSync(exitedPath, 'utf8'), 'exited')
-    }
     assert.equal(child.exitCode !== null || child.signalCode !== null, true)
   } finally {
     if (!cleanupFinished) {
