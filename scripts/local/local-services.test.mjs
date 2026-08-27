@@ -233,7 +233,9 @@ test('dedicated identity MinIO stays loopback-only and receives credentials from
   assert.match(exampleEnvironment, /TOS_IDENTITY_MINIO_MANAGED_LOCAL=true/)
 })
 
-test('native command probe returns an exit code without leaking stderr as a PowerShell error', () => {
+test('native command probe returns an exit code without leaking stderr as a PowerShell error', {
+  skip: process.platform !== 'win32',
+}, () => {
   const escapePowerShell = (value) => value.replaceAll("'", "''")
   const command = [
     "$ErrorActionPreference = 'Stop'",

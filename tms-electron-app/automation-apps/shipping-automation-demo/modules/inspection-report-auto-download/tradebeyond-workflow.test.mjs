@@ -141,12 +141,29 @@ assert.deepEqual(resolveTradeBeyondInspectionReportFilterFields({
   inspectors: { fieldId: "inspectorText", label: "Inspector(s)", type: "Text" },
   factory: { fieldId: "factoryLink", label: "Factory Name", type: "Hyperlink" },
 });
+const makeTestJwt = (domainId, workingForUserId, workingDomain = domainId) => [
+  Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
+  Buffer.from(JSON.stringify({
+    domain_id: domainId,
+    working_domain: workingDomain,
+    workingForUserId,
+  })).toString("base64url"),
+  "signature",
+].join(".");
 const filterOptionRequests = [];
+const filterSourceToken = makeTestJwt("VDID-OWNER", "WORKING-OWNER");
+const filterFactoryAToken = makeTestJwt("VDID-OWNER", "WORKING-FACTORY-A");
+const filterFactoryBToken = makeTestJwt("VDID-OWNER", "WORKING-FACTORY-B");
+const filterAuthorization = attachTradeBeyondAuthorizationRefreshToken({
+  authMethod: "request",
+  headers: { Authorization: `Bearer ${filterSourceToken}` },
+}, "filter-refresh-seed");
+let rotatedFilterAuthorization = null;
 const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
+  authorization: filterAuthorization,
   baseUrl: "https://adidas.tradebeyond.com",
-  headers: { Authorization: "Bearer test-token" },
-  fetchImpl: async (url) => {
-    filterOptionRequests.push(url);
+  fetchImpl: async (url, init = {}) => {
+    filterOptionRequests.push({ url, init });
     let payload;
     if (url.includes("/api/users/current")) {
       payload = {
@@ -159,16 +176,24 @@ const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
             refEntity: "FACT",
             refNo: "1L8006",
             name: "Factory A",
+          }, {
+            id: "40288e2f9e01d2ca019e035a5b99110b",
+            refEntity: "FACT",
+            refNo: "1L8012",
+            name: "Factory B",
           }],
         },
       };
-    } else if (url.includes("/api/users/getWorkingForUserList/id=USER-CURRENT")) {
+    } else if (url.includes("/api/users/getWorkingForUserList/id=WORKING-OWNER")) {
       payload = [
-        { id: "USER-CURRENT", userName: "Current User" },
+        { id: "WORKING-OWNER", userName: "Current User" },
         {
           id: "WORKING-FACTORY-A",
-          domainId: "VDID-TARGET",
           userName: "Factory A",
+        },
+        {
+          id: "WORKING-FACTORY-B",
+          userName: "Factory B",
         },
       ];
     } else if (url.includes("/api/views/v2/inspectReportView")) {
@@ -179,14 +204,32 @@ const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
           { fieldId: "factoryLink", name: "Factory Name", type: "Hyperlink" },
         ],
       };
+    } else if (url.endsWith("/oauth2/token")) {
+      const form = new URLSearchParams(init.body);
+      const targetFactory = form.get("workingForUserId");
+      payload = {
+        access_token: targetFactory === "WORKING-FACTORY-A"
+          ? filterFactoryAToken
+          : filterFactoryBToken,
+        refresh_token: targetFactory === "WORKING-FACTORY-A"
+          ? "filter-refresh-a"
+          : "filter-refresh-b",
+      };
+    } else if (url.includes("/api/auth/login?action=CREATE")) {
+      payload = {};
     } else {
+      const authorization = String(init.headers?.Authorization || "");
       payload = {
         totalPage: 99,
-        records: [
-          { reportNo: "QCR2608-000001", inspectors: "Blair Yang" },
-          { reportNo: "QCR2608-000002", inspectors: "Andy Kang" },
-          { reportNo: "QCR2608-000003", inspectors: "Blair Yang" },
-        ],
+        records: authorization === `Bearer ${filterFactoryAToken}`
+          ? [
+            { reportNo: "QCR2608-000001", inspectors: "Blair Yang" },
+            { reportNo: "QCR2608-000002", inspectors: "Andy Kang" },
+          ]
+          : [
+            { reportNo: "QCR2608-000003", inspectors: "Cathy Zhou" },
+            { reportNo: "QCR2608-000004", inspectors: "Blair Yang" },
+          ],
       };
     }
     return new Response(JSON.stringify(payload), {
@@ -194,21 +237,21 @@ const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
       headers: { "content-type": "application/json" },
     });
   },
+  onAuthorizationRotated(authorization) {
+    rotatedFilterAuthorization = authorization;
+  },
 });
-assert.equal(filterOptionRequests.length, 4);
+assert.equal(filterOptionRequests.length, 9);
 assert.equal(
-  filterOptionRequests.filter((url) => url.includes("/api/inspectReport/view/inspectReportView")).length,
-  1,
+  filterOptionRequests.filter(({ url }) => url.includes("/api/inspectReport/view/inspectReportView")).length,
+  2,
 );
-assert.deepEqual(filterOptions.inspectors, ["Andy Kang", "Blair Yang"]);
-assert.deepEqual(filterOptions.factories, [{
-  id: "WORKING-FACTORY-A",
-  code: "",
-  domainId: "VDID-TARGET",
-  refNo: "",
-  name: "Factory A",
-  workingForUserId: "WORKING-FACTORY-A",
-}]);
+const filterRefreshRequests = filterOptionRequests.filter(({ url }) => url.endsWith("/oauth2/token"));
+assert.equal(new URLSearchParams(filterRefreshRequests[0].init.body).get("refresh_token"), "filter-refresh-seed");
+assert.equal(new URLSearchParams(filterRefreshRequests[1].init.body).get("refresh_token"), "filter-refresh-a");
+assert.equal(readTradeBeyondAuthorizationRefreshToken(rotatedFilterAuthorization), "filter-refresh-b");
+assert.deepEqual(filterOptions.inspectors, ["Andy Kang", "Blair Yang", "Cathy Zhou"]);
+assert.deepEqual(filterOptions.factories.map((factory) => factory.name), ["Factory A", "Factory B"]);
 const duplicateFactorySelections = resolveTradeBeyondFactorySelections([
   {
     name: "1L8006 DANDONG SLT GARMENT INDUSTRY CO., LTD",
@@ -233,15 +276,6 @@ assert.deepEqual(
   ["VDID-FACTORY-A", "VDID-FACTORY-B"],
 );
 assert.deepEqual(duplicateFactorySelections.unavailableFactories, []);
-const makeTestJwt = (domainId, workingForUserId, workingDomain = domainId) => [
-  Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
-  Buffer.from(JSON.stringify({
-    domain_id: domainId,
-    working_domain: workingDomain,
-    workingForUserId,
-  })).toString("base64url"),
-  "signature",
-].join(".");
 const sourceFactoryToken = makeTestJwt("VDID-SOURCE", "WORKING-SOURCE");
 const targetFactoryToken = makeTestJwt("VDID-TARGET", "WORKING-TARGET");
 const sourceFactoryAuthorization = attachTradeBeyondAuthorizationRefreshToken({

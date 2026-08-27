@@ -1,3 +1,43 @@
+## [1.0.0-beta.3.182](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.181...v1.0.0-beta.3.182) (2026-08-27)
+
+### Bug Fixes
+
+* 修复验货报告多工厂授权与验货人 ([ab156a1](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ab156a1cb12b657f9e94a27af772cc8c5ba46eaa))
+
+## [1.0.0-beta.3.181](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.180...v1.0.0-beta.3.181) (2026-08-27)
+
+### Features
+
+* **backend:** mirror process artifacts to test storage ([a6c6aff](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a6c6aff1e1e478b0d4f65b21bc0162ed2a8ee39d))
+
+### Bug Fixes
+
+* **release:** restore beta channel continuity ([a49cfbc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a49cfbcee9e263bd5fef14a582df1e0bd197b662))
+* send Ticket email when AI is unavailable ([1c7d2ca](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1c7d2ca7c83b9fb3744c6035d8b9c4281b6d3557))
+* 修复后端迁移所有权门禁 ([2603ff2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2603ff2e94d28a2e1759aac193a33e69cd37e05b))
+* 修复验货报告断点归档鉴权 ([3a12450](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3a12450d256eaf5236c6e6246e8c93f7977d1988))
+* 更新可直接修复的依赖安全版本 ([6fdddf8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6fdddf8f7a26430e1537613ecb33b82a7dfe5670))
+* 稳定 Windows 本地服务重启 ([0fd4552](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0fd45525b671e2c25adff56f06b68d42ebfa0790))
+* 稳定 Windows 迁移隔离目录清理 ([e224c0b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e224c0bb0e348915df2cf080fecbda2c8325bdaa))
+
+## [1.0.0-beta.3.179](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.178...v1.0.0-beta.3.179) (2026-08-27)
+
+### Features
+
+* **backend:** mirror process artifacts to test storage ([a6c6aff](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a6c6aff1e1e478b0d4f65b21bc0162ed2a8ee39d))
+* 统一工作台设置与服务器发布产物 ([fb29f51](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fb29f513a684e01cca7e7add805f40fa86ac15d4))
+
+### Bug Fixes
+
+* expose exact installer routes at Beijing edge ([2cc5934](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2cc59344f479caa53e64e5f7825ea317db25ae70))
+* secure Ticket scheduler result downloads ([6a47870](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6a47870117364d00b09ecf8ae4c25ed256bc070a))
+* send Ticket email when AI is unavailable ([1c7d2ca](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1c7d2ca7c83b9fb3744c6035d8b9c4281b6d3557))
+* 修复后端迁移所有权门禁 ([2603ff2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2603ff2e94d28a2e1759aac193a33e69cd37e05b))
+* 完善本地环境和结果下载链路 ([83c7af6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/83c7af6873765d69f09e9348157ab1ad2c938187))
+* 更新可直接修复的依赖安全版本 ([6fdddf8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6fdddf8f7a26430e1537613ecb33b82a7dfe5670))
+* 稳定 Windows 本地服务重启 ([0fd4552](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0fd45525b671e2c25adff56f06b68d42ebfa0790))
+* 稳定 Windows 迁移隔离目录清理 ([e224c0b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e224c0bb0e348915df2cf080fecbda2c8325bdaa))
+
 ## [1.0.0-beta.3.178](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.177...v1.0.0-beta.3.178) (2026-08-27)
 
 ### Bug Fixes

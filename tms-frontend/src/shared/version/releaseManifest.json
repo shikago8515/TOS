@@ -1,29 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.180",
-  "tag": "v1.0.0-beta.3.180",
-  "gitSha": "",
+  "version": "1.0.0-beta.3.182",
+  "tag": "v1.0.0-beta.3.182",
+  "gitSha": "cd6533deb93d22d9f8250ab0e45fd709c00caa8b",
   "releaseDate": "2026-08-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.180",
+    "version": "1.0.0-beta.3.182",
     "date": "2026-08-27",
-    "noticeId": "2026-08-27-v1.0.0-beta.3.180",
+    "noticeId": "2026-08-27-v1.0.0-beta.3.182",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "validate Beijing deployment candidates safely",
-      "补齐 YUEN TAI 定时执行归档",
-      "harden selective Beijing deployment",
-      "share Ticket scheduler within Jane workspace",
-      "修复 Ticket 定时任务结果下载鉴权，DeepSeek 无额度时仍发送 Excel 报告邮件"
+      "修复验货报告多工厂授权与验货人"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.180",
-    "version": "1.0.0-beta.3.180",
+    "noticeId": "v1.0.0-beta.3.182",
+    "version": "1.0.0-beta.3.182",
     "releaseDate": "2026-08-27",
     "showPopup": false,
     "level": "maintenance",
@@ -33,11 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "validate Beijing deployment candidates safely",
-          "补齐 YUEN TAI 定时执行归档",
-          "harden selective Beijing deployment",
-          "share Ticket scheduler within Jane workspace",
-          "修复 Ticket 定时任务结果下载鉴权，DeepSeek 无额度时仍发送 Excel 报告邮件"
+          "修复验货报告多工厂授权与验货人"
         ]
       }
     ]
