@@ -464,6 +464,15 @@ export interface PackingListBatchAttempt {
   checkpointTokenExpiresAt?: string
 }
 
+export interface AutomationScheduledRunRegistration {
+  backendBaseUrl: string
+  scheduleId: string
+  startPath: string
+  capabilityToken: string
+  capabilityExpiresAt: string
+  requireVisibleBrowser: boolean
+}
+
 export type AutomationHelperPanelOpenResult =
   | { status: 'opened'; message: string }
   | { status: 'not-running' | 'unsupported' | 'error'; message: string }
@@ -1118,6 +1127,48 @@ function blobToBase64(blob: Blob): Promise<string> {
     reader.onerror = () => reject(reader.error || new Error('读取批次源 Excel 失败。'))
     reader.readAsDataURL(blob)
   })
+}
+
+export async function createAutomationScheduledRunRegistration(
+  automationId: string,
+  input: {
+    scheduleId: string
+    sourceFile: File
+    backendBaseUrl?: string
+  },
+): Promise<AutomationScheduledRunRegistration> {
+  const backendBaseUrl = input.backendBaseUrl
+    || await getAutomationCheckpointStorageBackendBaseUrl(automationId)
+  const sourceFileBase64 = await blobToBase64(input.sourceFile)
+  const payload = await requestBackendJson<{
+    scheduledRun?: {
+      scheduleId?: string
+      startPath?: string
+      capabilityToken?: string
+      capabilityExpiresAt?: string
+    }
+  }>({
+    method: 'POST',
+    path: `/api/automation/${encodeURIComponent(automationId)}/scheduled-run-capabilities`,
+    body: {
+      scheduleId: input.scheduleId,
+      sourceFileName: input.sourceFile.name,
+      sourceFileBase64,
+    },
+    baseUrl: backendBaseUrl,
+  })
+  const registration = payload.scheduledRun
+  if (!registration?.startPath || !registration.capabilityToken) {
+    throw new Error('北京后端没有返回定时任务执行能力。')
+  }
+  return {
+    backendBaseUrl,
+    scheduleId: String(registration.scheduleId || input.scheduleId),
+    startPath: String(registration.startPath),
+    capabilityToken: String(registration.capabilityToken),
+    capabilityExpiresAt: String(registration.capabilityExpiresAt || ''),
+    requireVisibleBrowser: true,
+  }
 }
 
 export async function finishAutomationRunRecord(

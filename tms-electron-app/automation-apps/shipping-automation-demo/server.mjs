@@ -72,6 +72,11 @@ import {
   runWithInforNexusTransientRetry,
 } from "./modules/shared/infornexus-transient-recovery.mjs";
 import { createShippingCheckpointState } from "./modules/shared/shipping-checkpoint.mjs";
+import {
+  assertInforNexusDesktopBridgeInstallationReady,
+  waitForInforNexusDesktopBridgeReady,
+} from "./modules/shared/infornexus-desktop-preflight.mjs";
+import { persistScheduledShippingArtifacts } from "./modules/shared/shipping-scheduled-artifacts.mjs";
 import { runShippingRequestAutomation } from "./modules/shipping-request-automation/workflow.mjs";
 import { createBrowserSession } from "./shared/browser-session-factory.mjs";
 
@@ -737,6 +742,8 @@ const server = http.createServer(async (req, res) => {
           attemptId: String(body?.attemptId || "").trim(),
           resumeMode: String(body?.resumeMode || "new").trim(),
           checkpoint: body?.checkpoint && typeof body.checkpoint === "object" ? body.checkpoint : null,
+          requireDesktopUtilityPreflight: Boolean(body?.requireDesktopUtilityPreflight),
+          scheduledExecutionLogPath: String(body?.scheduledExecutionLogPath || "").trim(),
           shipmentScanAction: isXinlongtaiShippingRun ? "remove-change-equipment-id" : "assign-equipment-id",
           fillOriginDeclaration: isXinlongtaiShippingRun && shouldFillOriginDeclaration(body),
           existingManifestKeysByEquipment: body?.existingManifestKeysByEquipment
@@ -779,6 +786,9 @@ const server = http.createServer(async (req, res) => {
           sourceWorkbookBuffer,
           inputFileName,
         });
+        if (shippingRunOptions.checkpoint?.enabled) {
+          await persistScheduledShippingArtifacts({ result, runOptions: shippingRunOptions, log });
+        }
         recordCompletedRun({
           runId: activeRun.runId,
           startedAt: activeRun.startedAt,
@@ -2833,7 +2843,6 @@ async function runInfornexusAutoAddWorkflow(credentials, runContext) {
     lifecycle = trackBrowserLifecycle(page, context, browser);
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
-
     await showRunBadge("正在打开 Infor Nexus 登录页", {
       phase: "open-login",
     });
@@ -3213,6 +3222,15 @@ async function runShippingWorkflow(credentials, runContext) {
     lifecycle = trackBrowserLifecycle(page, context, browser);
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+    if (runContext?.requireDesktopUtilityPreflight && shouldOpenShipmentScan) {
+      assertInforNexusDesktopBridgeInstallationReady({
+        browserName: config.browser,
+        browserLaunchOptions,
+        extensionPath: config.inforNexusExtensionPath,
+        diagnostics: collectInforNexusDesktopBridgeDiagnostics(),
+        log,
+      });
+    }
     requestContractRecorder = createInforNexusRequestContractRecorder({
       artifactsDir,
       enabled: isInforNexusRequestContractCaptureEnabled(runContext?.captureRequestContract),
@@ -3248,6 +3266,20 @@ async function runShippingWorkflow(credentials, runContext) {
         context: "open Shipment Scan",
         onProgress: showRunBadge,
       });
+      if (runContext?.requireDesktopUtilityPreflight) {
+        await showRunBadge("正在检测 Web Extension 和 Desktop Utility", {
+          phase: "desktop-utility-preflight",
+        });
+        await waitForInforNexusDesktopBridgeReady({
+          page,
+          getConnectionIssue: getDesktopUtilityConnectionIssue,
+          desktopUtilityErrorMessage: buildDesktopUtilityConnectionMessage({
+            stage: "Print-Scan-Ship",
+            operation: "YUEN TAI+XO 定时任务",
+          }),
+          log,
+        });
+      }
       await showRunBadge("Shipment Scan 已打开", {
         phase: "shipment-scan-ready",
       });
@@ -11074,6 +11106,9 @@ async function clickLocator(locator, label) {
 async function persistRunArtifacts(result, poRows, runId, options = {}) {
   await mkdir(artifactsDir, { recursive: true });
 
+  const workflowArtifacts = result?.artifacts && typeof result.artifacts === "object"
+    ? result.artifacts
+    : {};
   const safeRunId = sanitizeFileSegment(runId || result?.runId || createRunId("artifact"));
   const previewPdfArtifacts = await persistCreateShipmentPreviewPdfArtifacts(result, safeRunId);
   const resultJsonName = `${safeRunId}-result.json`;
@@ -11109,6 +11144,10 @@ async function persistRunArtifacts(result, poRows, runId, options = {}) {
     failedRowCount: failedRows.length,
     cartonRangeMismatchCount: Number(result?.cartonRangeMismatchCount || 0),
     previewPdfArtifactCount: previewPdfArtifacts.length,
+    latestScreenshotPath: String(workflowArtifacts.latestScreenshotPath || "").trim(),
+    lifecycleEvents: Array.isArray(workflowArtifacts.lifecycleEvents)
+      ? workflowArtifacts.lifecycleEvents
+      : [],
     downloadUrls: {
       resultJsonUrl: `/artifacts/${resultJsonName}`,
       resultExcelUrl: `/artifacts/${resultExcelName}`,

@@ -1,3 +1,5 @@
+import type { AutomationScheduledRunRegistration } from './webAutomationApi'
+
 export type LocalAutomationScheduleCadence = 'daily' | 'weekly'
 export type LocalAutomationScheduleRunStatus = 'idle' | 'running' | 'success' | 'failed'
 export type LocalAutomationScheduleFileRequirement = 'required' | 'optional' | 'none'
@@ -27,6 +29,7 @@ export interface LocalAutomationSchedule {
 }
 
 export interface LocalAutomationScheduleInput {
+  scheduleId?: string
   automationId: string
   automationTitle: string
   routePath: string
@@ -42,6 +45,7 @@ export interface LocalAutomationScheduleInput {
   executorToken?: string
   requestPayload?: Record<string, unknown>
   credentials: { username: string; password: string }
+  scheduledRun?: AutomationScheduledRunRegistration | null
 }
 
 export interface LocalAutomationScheduleBooleanConfigurationField {
@@ -117,6 +121,7 @@ export async function buildLocalAutomationScheduleRequestBody(
       }
     : {}
   return {
+    scheduleId: input.scheduleId || '',
     automationId: input.automationId,
     automationTitle: input.automationTitle,
     routePath: input.routePath,
@@ -130,6 +135,7 @@ export async function buildLocalAutomationScheduleRequestBody(
     executorToken: input.executorToken || '',
     requestPayload: input.requestPayload || {},
     credentials: input.credentials,
+    scheduledRun: input.scheduledRun || null,
     sourceFileMode,
     ...sourceFilePayload,
   }

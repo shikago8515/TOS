@@ -44,6 +44,7 @@
             executor-path="/api/run-xinlongtai-shipping-file"
             :executor-token="entry?.localExecutorToken || ''"
             :resolve-credentials="resolveRunCredentialsPayload"
+            :prepare-scheduled-execution="prepareXinlongtaiScheduledExecution"
           />
         </div>
       </header>
@@ -356,7 +357,7 @@ import type {
 } from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationTypes'
 import { buildShippingPdfReconciliationCompletionMessage } from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationSummary'
 import type { AutomationAppInfo } from '../../../types/electronApi'
-import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
+import type { AutomationRunFileInput, AutomationRunRecord, AutomationScheduledRunRegistration, AutomationTemplate, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
 import { useAutomationCheckpointBatch, type AutomationCheckpointResumeMode } from '../../web-automation/useAutomationCheckpointBatch'
 import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
 import {
@@ -365,7 +366,7 @@ import {
   mergeAutomationRunFileContents,
 } from '../../web-automation/automationRunFileContent'
 import {
-  createAutomationRunRecord, downloadAutomationTemplate,
+  createAutomationRunRecord, createAutomationScheduledRunRegistration, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
   findLocalExecutorActiveRun,
   getAutomationExecutorStatusMessage,
@@ -497,7 +498,21 @@ const localScheduleConfiguration = computed(() => ({
   downloadPreviewPdf: true,
   previewPdfSaveDirectory: previewPdfSaveDirectory.value.trim(),
   previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim(),
+  requireDesktopUtilityPreflight: true,
 }))
+
+async function prepareXinlongtaiScheduledExecution(input: {
+  scheduleId: string
+  scheduleName: string
+  sourceFile: File
+}): Promise<AutomationScheduledRunRegistration> {
+  const backendBaseUrl = await batchResume.resolveStorageBackendBaseUrl()
+  return createAutomationScheduledRunRegistration(XINLONGTAI_SHIPPING_ENTRY_ID, {
+    scheduleId: input.scheduleId,
+    sourceFile: input.sourceFile,
+    backendBaseUrl,
+  })
+}
 const messageIconName = computed(() => { if (messageTone.value === 'success') return 'check-circle'; if (messageTone.value === 'error') return 'alert-circle'; if (messageTone.value === 'warning') return 'info'; return 'activity' })
 const activeShippingRun = computed(() => findXinlongtaiShippingActiveRun(executorHealth.value))
 const previewPdfResultSummary = computed(() => summarizePreviewPdfResults(previewPdfResults.value))

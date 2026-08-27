@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 from io import BytesIO
 import json
 import logging
@@ -69,8 +71,10 @@ from utils.request_identity import (
 from utils.automation_checkpoint_capability import (
     AutomationCheckpointCapabilityError,
     issue_automation_checkpoint_capability,
+    issue_automation_schedule_capability,
     resolve_automation_checkpoint_signing_key,
     verify_automation_checkpoint_capability,
+    verify_automation_schedule_capability,
 )
 
 
@@ -159,6 +163,15 @@ SHIPPING_AUTOMATION_STORAGE_CONFIG: dict[str, dict[str, str]] = {
         "display_name": "YUEN TAI+XO Shipping",
     },
 }
+MAX_SCHEDULE_SOURCE_FILE_BYTES = 64 * 1024 * 1024
+MAX_SHIPPING_CHECKPOINT_FILE_BYTES = 64 * 1024 * 1024
+SHIPPING_CHECKPOINT_FILE_ROLES = {
+    "result_excel",
+    "failure_excel",
+    "screenshot",
+    "execution_log",
+    "preview_pdf",
+}
 
 
 class CredentialPayload(BaseModel):
@@ -227,12 +240,28 @@ class ShippingCheckpointPayload(BaseModel):
     checkpoint: dict[str, Any] = Field(default_factory=dict)
     itemResult: dict[str, Any] | None = None
     result: dict[str, Any] | None = None
+    files: list[PackingListCheckpointFilePayload] = Field(default_factory=list)
 
 
 class ShippingInterruptPayload(BaseModel):
     runId: str = ""
     attemptId: str = ""
     message: str = "用户已停止本机执行器，当前 Shipping 批次已中断，可从断点继续。"
+
+
+class ShippingScheduleCapabilityPayload(BaseModel):
+    scheduleId: str = Field(min_length=1, max_length=160)
+    sourceFileName: str = Field(min_length=1, max_length=255)
+    sourceFileBase64: str = Field(min_length=1)
+
+
+class ShippingScheduledRunPayload(BaseModel):
+    scheduleId: str = Field(min_length=1, max_length=160)
+    executionId: str = Field(min_length=1, max_length=160)
+    scheduleName: str = Field(default="", max_length=255)
+    sourceFileName: str = Field(min_length=1, max_length=255)
+    sourceFileType: str = Field(default=EXCEL_CONTENT_TYPE, max_length=255)
+    sourceFileBase64: str = Field(min_length=1)
 
 
 class TicketOwnerAttemptPayload(BaseModel):
@@ -1084,30 +1113,64 @@ async def create_shipping_batch(
     content = await source_file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Shipping 断点批次源 Excel 为空。")
+    created = _create_shipping_batch_from_bytes(
+        shipping_automation_id,
+        run_id=run_id,
+        batch_name=batch_name,
+        source_file_name=safe_filename,
+        source_file_type=source_file.content_type or EXCEL_CONTENT_TYPE,
+        content=content,
+        storage_config=storage_config,
+        scope=scope,
+    )
+    return {
+        "ok": True,
+        "batch": _packing_list_batch_payload(created["row"]),
+        "sourceFile": created["source_file"],
+        "file": _run_file_payload(created["file_row"]) if created["file_row"] else None,
+    }
 
+
+def _create_shipping_batch_from_bytes(
+    shipping_automation_id: str,
+    *,
+    run_id: str,
+    batch_name: str,
+    source_file_name: str,
+    source_file_type: str,
+    content: bytes,
+    storage_config: dict[str, str],
+    scope: DataScope,
+    batch_id: str = "",
+) -> dict[str, Any]:
     now = datetime.utcnow()
-    batch_id = f"{storage_config['batch_prefix']}-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+    resolved_batch_id = batch_id or (
+        f"{storage_config['batch_prefix']}-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+    )
     date_folder = _packing_list_date_folder(now)
     bucket = get_minio_bucket(storage_config["bucket_key"])
-    object_prefix = f"{storage_config['object_root']}/{date_folder}/{batch_id}"
-    object_key = f"{object_prefix}/source/{safe_filename}"
+    object_prefix = f"{storage_config['object_root']}/{date_folder}/{resolved_batch_id}"
+    object_key = f"{object_prefix}/source/{source_file_name}"
     storage_record = put_object_bytes(
         bucket=bucket,
         object_key=object_key,
         content=content,
-        content_type=source_file.content_type or EXCEL_CONTENT_TYPE,
+        content_type=source_file_type or EXCEL_CONTENT_TYPE,
     )
     source_file_payload = {
         "bucket": bucket,
         "objectKey": object_key,
-        "originalFilename": safe_filename,
-        "contentType": source_file.content_type or EXCEL_CONTENT_TYPE,
+        "originalFilename": source_file_name,
+        "contentType": source_file_type or EXCEL_CONTENT_TYPE,
         "fileSize": storage_record["file_size"],
         "sha256": storage_record["sha256"],
-        "downloadPath": f"/api/automation/{shipping_automation_id}/batches/{batch_id}/source/download",
+        "downloadPath": (
+            f"/api/automation/{shipping_automation_id}/batches/"
+            f"{resolved_batch_id}/source/download"
+        ),
     }
     checkpoint = {
-        "batchId": batch_id,
+        "batchId": resolved_batch_id,
         "automationId": shipping_automation_id,
         "status": "pending",
         "items": [],
@@ -1115,12 +1178,12 @@ async def create_shipping_batch(
         "updatedAt": now.isoformat(),
     }
     row = _scoped_call(create_automation_batch, {
-        "batch_id": batch_id,
+        "batch_id": resolved_batch_id,
         "automation_id": shipping_automation_id,
         "module_id": shipping_automation_id,
         "run_id": run_id,
-        "batch_name": batch_name or safe_filename,
-        "source_file_name": safe_filename,
+        "batch_name": batch_name or source_file_name,
+        "source_file_name": source_file_name,
         "source_file_sha256": storage_record["sha256"],
         "source_file": source_file_payload,
         "status": "pending",
@@ -1140,16 +1203,195 @@ async def create_shipping_batch(
             "file_role": "source_excel",
             "bucket": bucket,
             "object_key": object_key,
-            "original_filename": safe_filename,
-            "content_type": source_file.content_type or EXCEL_CONTENT_TYPE,
+            "original_filename": source_file_name,
+            "content_type": source_file_type or EXCEL_CONTENT_TYPE,
             "file_size": storage_record["file_size"],
             "sha256": storage_record["sha256"],
         }, scope=scope)
     return {
+        "row": row,
+        "source_file": source_file_payload,
+        "file_row": file_row,
+    }
+
+
+@router.post("/{shipping_automation_id}/scheduled-run-capabilities")
+def create_shipping_scheduled_run_capability(
+    shipping_automation_id: str,
+    payload: ShippingScheduleCapabilityPayload,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_injected_scope(scope).for_owner_data()
+    _shipping_storage_config(shipping_automation_id)
+    safe_filename = sanitize_object_segment(payload.sourceFileName or "shipping.xlsx")
+    if not safe_filename.lower().endswith((".xlsx", ".xls", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Shipping 定时任务只支持 Excel 文件。")
+    try:
+        source_content = base64.b64decode(payload.sourceFileBase64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="定时任务 Excel 内容无效。") from exc
+    if not source_content:
+        raise HTTPException(status_code=400, detail="定时任务 Excel 为空。")
+    if len(source_content) > MAX_SCHEDULE_SOURCE_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="定时任务 Excel 超过 64 MB。")
+    source_sha256 = hashlib.sha256(source_content).hexdigest()
+    try:
+        signing_key = resolve_automation_checkpoint_signing_key()
+        token, claims = issue_automation_schedule_capability(
+            signing_key,
+            automation_id=shipping_automation_id,
+            schedule_id=payload.scheduleId,
+            source_file_sha256=source_sha256,
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            username=scope.username,
+            visibility=scope.visibility,
+        )
+    except AutomationCheckpointCapabilityError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Shipping 定时任务执行器认证暂不可用。",
+        ) from exc
+    return {
         "ok": True,
-        "batch": _packing_list_batch_payload(row),
-        "sourceFile": source_file_payload,
-        "file": _run_file_payload(file_row) if file_row else None,
+        "scheduledRun": {
+            "scheduleId": claims.schedule_id,
+            "startPath": (
+                f"/api/automation-executor/{quote(shipping_automation_id, safe='')}"
+                "/scheduled-runs"
+            ),
+            "capabilityToken": token,
+            "capabilityExpiresAt": datetime.fromtimestamp(
+                claims.expires_at,
+                tz=timezone.utc,
+            ).isoformat().replace("+00:00", "Z"),
+        },
+    }
+
+
+@executor_router.post("/{shipping_automation_id}/scheduled-runs")
+def create_shipping_scheduled_run(
+    shipping_automation_id: str,
+    payload: ShippingScheduledRunPayload,
+    schedule_token: str | None = Header(
+        default=None,
+        alias="X-TOS-Automation-Schedule-Token",
+    ),
+) -> dict[str, Any]:
+    storage_config = _shipping_storage_config(shipping_automation_id)
+    try:
+        signing_key = resolve_automation_checkpoint_signing_key()
+        claims = verify_automation_schedule_capability(
+            signing_key,
+            str(schedule_token or ""),
+        )
+    except AutomationCheckpointCapabilityError as exc:
+        status_code = 503 if "signing key" in str(exc) else 401
+        raise HTTPException(
+            status_code=status_code,
+            detail=(
+                "Shipping 定时任务执行器认证暂不可用。"
+                if status_code == 503
+                else "Shipping 定时任务执行器令牌无效或已过期。"
+            ),
+        ) from exc
+    if claims.automation_id != shipping_automation_id or claims.schedule_id != payload.scheduleId:
+        raise HTTPException(
+            status_code=403,
+            detail="Shipping 定时任务执行器令牌与当前计划不匹配。",
+        )
+    try:
+        source_content = base64.b64decode(payload.sourceFileBase64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="定时任务 Excel 内容无效。") from exc
+    if not source_content:
+        raise HTTPException(status_code=400, detail="定时任务 Excel 为空。")
+    if len(source_content) > MAX_SCHEDULE_SOURCE_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="定时任务 Excel 超过 64 MB。")
+    source_sha256 = hashlib.sha256(source_content).hexdigest()
+    if not hmac.compare_digest(source_sha256, claims.source_file_sha256):
+        raise HTTPException(
+            status_code=403,
+            detail="定时任务 Excel 与创建计划时绑定的文件不一致。",
+        )
+    safe_filename = sanitize_object_segment(payload.sourceFileName or "shipping.xlsx")
+    if not safe_filename.lower().endswith((".xlsx", ".xls", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Shipping 定时任务只支持 Excel 文件。")
+
+    scope = (
+        LEGACY_LOCAL_DATA_SCOPE
+        if claims.visibility == "legacy_all"
+        else DataScope(
+            tenant_id=claims.tenant_id,
+            user_id=claims.user_id,
+            username=claims.username,
+            permissions=("tos.portal.use",),
+            visibility="owner",
+        )
+    )
+    execution_digest = hashlib.sha256(
+        f"{shipping_automation_id}\n{claims.schedule_id}\n{payload.executionId}".encode("utf-8")
+    ).hexdigest()
+    run_id = f"scheduled-{execution_digest[:40]}"
+    batch_id = f"{storage_config['batch_prefix']}-scheduled-{execution_digest[:24]}"
+    attempt_id = f"{storage_config['batch_prefix']}-attempt-{execution_digest[:24]}"
+    run = _scoped_call(create_automation_run, {
+        "run_id": run_id,
+        "automation_id": shipping_automation_id,
+        "module_id": shipping_automation_id,
+        "run_name": payload.scheduleName or safe_filename,
+        "status": "running",
+        "message": "本机定时任务已启动，正在等待可视 Chrome 执行。",
+        "started_at": datetime.utcnow(),
+    }, scope=scope)
+    created = _create_shipping_batch_from_bytes(
+        shipping_automation_id,
+        run_id=run_id,
+        batch_name=payload.scheduleName or safe_filename,
+        source_file_name=safe_filename,
+        source_file_type=payload.sourceFileType or EXCEL_CONTENT_TYPE,
+        content=source_content,
+        storage_config=storage_config,
+        scope=scope,
+        batch_id=batch_id,
+    )
+    attempt = _scoped_call(create_automation_batch_attempt, {
+        "attempt_id": attempt_id,
+        "batch_id": batch_id,
+        "run_id": run_id,
+        "mode": "new",
+        "status": "running",
+        "message": "scheduled attempt started",
+        "started_at": datetime.utcnow(),
+    }, scope=scope)
+    checkpoint_token, checkpoint_claims = issue_automation_checkpoint_capability(
+        signing_key,
+        automation_id=shipping_automation_id,
+        batch_id=batch_id,
+        attempt_id=attempt_id,
+        run_id=run_id,
+        tenant_id=scope.tenant_id,
+        user_id=scope.user_id,
+        username=scope.username,
+        visibility=scope.visibility,
+    )
+    attempt_payload = _packing_list_attempt_payload(attempt) or {}
+    attempt_payload.update({
+        "checkpointToken": checkpoint_token,
+        "checkpointPath": (
+            f"/api/automation-executor/{quote(shipping_automation_id, safe='')}"
+            f"/batches/{quote(batch_id, safe='')}/checkpoint"
+        ),
+        "checkpointTokenExpiresAt": datetime.fromtimestamp(
+            checkpoint_claims.expires_at,
+            tz=timezone.utc,
+        ).isoformat().replace("+00:00", "Z"),
+    })
+    return {
+        "ok": True,
+        "run": _run_payload(run),
+        "batch": _packing_list_batch_payload(created["row"]),
+        "attempt": attempt_payload,
     }
 
 
@@ -1408,7 +1650,10 @@ def _write_shipping_checkpoint(
             "started_at": datetime.utcnow(),
         }, scope=scope)
 
-    stored_files: list[dict[str, Any]] = []
+    stored_files: list[dict[str, Any]] = [
+        _store_shipping_checkpoint_file(row, payload, file_payload, scope=scope)
+        for file_payload in payload.files
+    ]
     if isinstance(payload.result, dict) and str(payload.status or "").lower() in {
         "success", "partial", "failed", "interrupted"
     }:
@@ -1439,6 +1684,18 @@ def _write_shipping_checkpoint(
             "result": {**(payload.result or {}), "checkpoint": checkpoint},
             "finished_at": datetime.utcnow() if terminal else None,
         }, scope=scope)
+    if status in {"success", "failed", "partial", "interrupted"}:
+        storage_run_id = requested_run_id or bound_run_id
+        if storage_run_id:
+            _scoped_call(
+                update_automation_run,
+                storage_run_id,
+                status,
+                payload.message or checkpoint.get("message", ""),
+                {**(payload.result or {}), "checkpoint": checkpoint},
+                datetime.utcnow(),
+                scope=scope,
+            )
     return {
         "ok": True,
         "batch": _packing_list_batch_payload(updated_row or row),
@@ -2516,6 +2773,76 @@ def _store_shipping_checkpoint_result_json(
         "object_key": object_key,
         "original_filename": "result.json",
         "content_type": "application/json; charset=utf-8",
+        "file_size": storage_record["file_size"],
+        "sha256": storage_record["sha256"],
+    }, scope)
+
+
+def _store_shipping_checkpoint_file(
+    batch_row: dict[str, Any],
+    payload: ShippingCheckpointPayload,
+    file_payload: PackingListCheckpointFilePayload,
+    *,
+    scope: DataScope | None = None,
+) -> dict[str, Any]:
+    try:
+        content = base64.b64decode(file_payload.contentBase64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Shipping checkpoint 文件 Base64 无效。") from exc
+    if not content:
+        raise HTTPException(status_code=400, detail="Shipping checkpoint 文件为空。")
+    if len(content) > MAX_SHIPPING_CHECKPOINT_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="Shipping checkpoint 单文件超过 64 MB。")
+    file_role = sanitize_object_segment(file_payload.fileRole or "execution_log").replace("-", "_")
+    if file_role not in SHIPPING_CHECKPOINT_FILE_ROLES:
+        raise HTTPException(status_code=400, detail="Shipping checkpoint 文件类型不受支持。")
+    filename = sanitize_object_segment(file_payload.fileName or f"{file_role}.bin")
+    if file_role in {"result_excel", "failure_excel"} and not (
+        content.startswith(b"PK") or content.startswith(bytes.fromhex("D0CF11E0A1B11AE1"))
+    ):
+        raise HTTPException(status_code=400, detail="Shipping checkpoint Excel 文件无效。")
+    if file_role == "screenshot" and not (
+        content.startswith(b"\x89PNG\r\n\x1a\n") or content.startswith(b"\xff\xd8\xff")
+    ):
+        raise HTTPException(status_code=400, detail="Shipping checkpoint 截图文件无效。")
+    if file_role == "preview_pdf" and not content.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="Shipping checkpoint PDF 文件无效。")
+    object_prefix = str(batch_row.get("object_prefix") or "").strip()
+    if not object_prefix:
+        automation_id = str(batch_row.get("automation_id") or "").strip()
+        storage_config = _shipping_storage_config(automation_id)
+        object_prefix = (
+            f"{storage_config['object_root']}/{_packing_list_date_folder()}/"
+            f"{sanitize_object_segment(batch_row['batch_id'])}"
+        )
+    attempt_id = sanitize_object_segment(payload.attemptId or "attempt")
+    content_sha256 = sha256_bytes(content)
+    idempotency_key = sanitize_object_segment(
+        file_payload.idempotencyKey or content_sha256[:24]
+    )
+    object_key = f"{object_prefix}/{attempt_id}/{file_role}/{idempotency_key}-{filename}"
+    bucket = str(batch_row.get("bucket") or "").strip()
+    if not bucket:
+        automation_id = str(batch_row.get("automation_id") or "").strip()
+        bucket = get_minio_bucket(_shipping_storage_config(automation_id)["bucket_key"])
+    storage_record = put_object_bytes(
+        bucket=bucket,
+        object_key=object_key,
+        content=content,
+        content_type=file_payload.contentType or "application/octet-stream",
+    )
+    storage_run_id = (
+        payload.runId.strip()
+        or str(batch_row.get("run_id") or "").strip()
+        or str(batch_row["batch_id"])
+    )
+    return _insert_scoped_run_file({
+        "run_id": storage_run_id,
+        "file_role": file_role,
+        "bucket": bucket,
+        "object_key": object_key,
+        "original_filename": filename,
+        "content_type": file_payload.contentType or "application/octet-stream",
         "file_size": storage_record["file_size"],
         "sha256": storage_record["sha256"],
     }, scope)

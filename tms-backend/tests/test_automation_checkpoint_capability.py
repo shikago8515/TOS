@@ -1,14 +1,23 @@
+import base64
+import hashlib
 import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
 
 from api import automation_storage_api
-from api.automation_storage_api import ShippingAttemptPayload, ShippingCheckpointPayload
+from api.automation_storage_api import (
+    ShippingAttemptPayload,
+    ShippingCheckpointPayload,
+    ShippingScheduleCapabilityPayload,
+    ShippingScheduledRunPayload,
+)
 from utils.automation_checkpoint_capability import (
     AutomationCheckpointCapabilityError,
     issue_automation_checkpoint_capability,
+    issue_automation_schedule_capability,
     verify_automation_checkpoint_capability,
+    verify_automation_schedule_capability,
 )
 from utils.request_identity import DataScope
 
@@ -66,6 +75,135 @@ class AutomationCheckpointCapabilityTests(unittest.TestCase):
                 token,
                 now=issued.expires_at,
             )
+
+    def test_schedule_capability_is_bound_to_plan_source_and_owner(self):
+        source_sha256 = hashlib.sha256(b"scheduled workbook").hexdigest()
+        token, issued = issue_automation_schedule_capability(
+            SIGNING_KEY,
+            automation_id="xinlongtai-shipping-automation",
+            schedule_id="schedule-1",
+            source_file_sha256=source_sha256,
+            tenant_id=OWNER_SCOPE.tenant_id,
+            user_id=OWNER_SCOPE.user_id,
+            username=OWNER_SCOPE.username,
+            visibility=OWNER_SCOPE.visibility,
+            now=1_800_000_000,
+        )
+
+        verified = verify_automation_schedule_capability(
+            SIGNING_KEY,
+            token,
+            now=issued.issued_at + 1,
+        )
+        self.assertEqual(verified.schedule_id, "schedule-1")
+        self.assertEqual(verified.source_file_sha256, source_sha256)
+        self.assertEqual(verified.user_id, OWNER_SCOPE.user_id)
+        self.assertEqual(verified.expires_at - verified.issued_at, 365 * 24 * 60 * 60)
+
+    def test_schedule_capability_hashes_the_uploaded_workbook_on_the_backend(self):
+        source = b"scheduled workbook from an insecure HTTP page"
+        payload = ShippingScheduleCapabilityPayload(
+            scheduleId="schedule-http-1",
+            sourceFileName="shipping.xlsx",
+            sourceFileBase64=base64.b64encode(source).decode("ascii"),
+        )
+        with patch.object(
+            automation_storage_api,
+            "resolve_automation_checkpoint_signing_key",
+            return_value=SIGNING_KEY,
+        ):
+            response = automation_storage_api.create_shipping_scheduled_run_capability(
+                "xinlongtai-shipping-automation",
+                payload,
+                scope=OWNER_SCOPE,
+            )
+
+        token = response["scheduledRun"]["capabilityToken"]
+        claims = verify_automation_schedule_capability(SIGNING_KEY, token)
+        self.assertEqual(claims.schedule_id, "schedule-http-1")
+        self.assertEqual(claims.source_file_sha256, hashlib.sha256(source).hexdigest())
+
+    def test_scheduled_run_creates_deterministic_beijing_run_batch_attempt(self):
+        source = b"scheduled workbook"
+        source_sha256 = hashlib.sha256(source).hexdigest()
+        schedule_token, schedule_claims = issue_automation_schedule_capability(
+            SIGNING_KEY,
+            automation_id="xinlongtai-shipping-automation",
+            schedule_id="schedule-1",
+            source_file_sha256=source_sha256,
+            tenant_id=OWNER_SCOPE.tenant_id,
+            user_id=OWNER_SCOPE.user_id,
+            username=OWNER_SCOPE.username,
+            visibility=OWNER_SCOPE.visibility,
+        )
+        payload = ShippingScheduledRunPayload(
+            scheduleId="schedule-1",
+            executionId="execution-1",
+            scheduleName="nightly YUEN TAI",
+            sourceFileName="shipping.xlsx",
+            sourceFileBase64=base64.b64encode(source).decode("ascii"),
+        )
+        created_ids = {}
+
+        def create_run(record, *, scope):
+            created_ids["run"] = record["run_id"]
+            return {**record, "created_at": None, "updated_at": None}
+
+        def create_batch(*_args, **kwargs):
+            created_ids["batch"] = kwargs["batch_id"]
+            return {
+                "row": {
+                    "batch_id": kwargs["batch_id"],
+                    "automation_id": "xinlongtai-shipping-automation",
+                    "run_id": kwargs["run_id"],
+                    "status": "pending",
+                    "checkpoint_json": "{}",
+                    "source_file_json": "{}",
+                    "created_at": None,
+                    "updated_at": None,
+                },
+                "source_file": {},
+                "file_row": None,
+            }
+
+        def create_attempt(record, *, scope):
+            created_ids["attempt"] = record["attempt_id"]
+            return {**record, "created_at": None, "updated_at": None}
+
+        with (
+            patch.object(
+                automation_storage_api,
+                "resolve_automation_checkpoint_signing_key",
+                return_value=SIGNING_KEY,
+            ),
+            patch.object(
+                automation_storage_api,
+                "verify_automation_schedule_capability",
+                return_value=schedule_claims,
+            ),
+            patch.object(automation_storage_api, "create_automation_run", side_effect=create_run),
+            patch.object(
+                automation_storage_api,
+                "_create_shipping_batch_from_bytes",
+                side_effect=create_batch,
+            ),
+            patch.object(
+                automation_storage_api,
+                "create_automation_batch_attempt",
+                side_effect=create_attempt,
+            ),
+        ):
+            response = automation_storage_api.create_shipping_scheduled_run(
+                "xinlongtai-shipping-automation",
+                payload,
+                schedule_token=schedule_token,
+            )
+
+        self.assertTrue(created_ids["run"].startswith("scheduled-"))
+        self.assertIn("-scheduled-", created_ids["batch"])
+        self.assertIn("-attempt-", created_ids["attempt"])
+        self.assertEqual(response["attempt"]["checkpointToken"].split(".")[0], "toscp1")
+        self.assertTrue(response["attempt"]["checkpointPath"].endswith("/checkpoint"))
 
     def test_executor_route_reconstructs_only_the_signed_owner_scope(self):
         token, issued = self.issue()

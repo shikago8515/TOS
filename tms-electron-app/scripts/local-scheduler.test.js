@@ -185,3 +185,106 @@ test('local scheduler executes a no-Excel module without injecting file fields',
   const [finished] = await scheduler.listSchedules('ticket-owner-statistics')
   assert.equal(finished.lastStatus, 'success')
 })
+
+test('YUEN TAI schedule registers Beijing history and runs in visible Chrome with checkpoint context', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-local-scheduler-beijing-'))
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  let currentTime = new Date(2026, 7, 26, 21, 0)
+  let startRequest = null
+  let executorBody = null
+  const backend = http.createServer((request, response) => {
+    let raw = ''
+    request.setEncoding('utf8')
+    request.on('data', chunk => { raw += chunk })
+    request.on('end', () => {
+      startRequest = { headers: request.headers, body: JSON.parse(raw) }
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({
+        ok: true,
+        run: { runId: 'scheduled-run-1' },
+        batch: { batchId: 'scheduled-batch-1', checkpoint: { status: 'pending' } },
+        attempt: {
+          attemptId: 'scheduled-attempt-1',
+          checkpointPath: '/api/automation-executor/xinlongtai-shipping-automation/batches/scheduled-batch-1/checkpoint',
+          checkpointToken: 'checkpoint-capability',
+        },
+      }))
+    })
+  })
+  await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve))
+  t.after(() => backend.close())
+  const backendAddress = backend.address()
+  assert(backendAddress && typeof backendAddress === 'object')
+
+  const executor = http.createServer((request, response) => {
+    let raw = ''
+    request.setEncoding('utf8')
+    request.on('data', chunk => { raw += chunk })
+    request.on('end', () => {
+      executorBody = JSON.parse(raw)
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, message: 'visible scheduled run complete' }))
+    })
+  })
+  await new Promise(resolve => executor.listen(0, '127.0.0.1', resolve))
+  t.after(() => executor.close())
+  const executorAddress = executor.address()
+  assert(executorAddress && typeof executorAddress === 'object')
+  const logPath = path.join(dataDir, 'shipping-automation-demo.log')
+  fs.writeFileSync(logPath, 'executor started', 'utf8')
+
+  const scheduler = createLocalAutomationScheduler({
+    userDataDir: dataDir,
+    now: () => new Date(currentTime),
+    protectSecret: async value => `protected:${Buffer.from(value).toString('base64')}`,
+    unprotectSecret: async value => Buffer.from(value.replace(/^protected:/, ''), 'base64').toString('utf8'),
+    launchAutomationApp: async () => ({ success: true, logPath }),
+    getAutomationAppById: () => ({ url: `http://127.0.0.1:${executorAddress.port}` }),
+  })
+  const scheduleId = 'yuen-tai-schedule-1'
+  await scheduler.createSchedule({
+    scheduleId,
+    automationId: 'xinlongtai-shipping-automation',
+    automationTitle: 'YUEN TAI+XO',
+    routePath: '/web-automation/scenarios/xinlongtai-shipping-automation',
+    scheduleName: 'YUEN TAI nightly',
+    cadence: 'daily',
+    runTime: '22:00',
+    appId: 'shipping-automation-demo',
+    executorPath: '/api/run-xinlongtai-shipping-file',
+    executorToken: 'executor-token',
+    requestPayload: { requireDesktopUtilityPreflight: true },
+    credentials: { username: 'user@example.com', password: 'secret-password' },
+    sourceFileName: 'shipping.xlsx',
+    sourceFileType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    sourceFileBase64: Buffer.from('workbook-content').toString('base64'),
+    scheduledRun: {
+      backendBaseUrl: `http://127.0.0.1:${backendAddress.port}/tos/desktop-api`,
+      scheduleId,
+      startPath: '/api/automation-executor/xinlongtai-shipping-automation/scheduled-runs',
+      capabilityToken: 'schedule-capability-secret',
+      capabilityExpiresAt: '2027-08-26T00:00:00Z',
+      requireVisibleBrowser: true,
+    },
+  })
+
+  const storeText = fs.readFileSync(path.join(dataDir, 'automation-schedules', 'schedules.json'), 'utf8')
+  assert.doesNotMatch(storeText, /schedule-capability-secret|secret-password/)
+  currentTime = new Date(2026, 7, 26, 22, 1)
+  await scheduler.tick()
+
+  assert.equal(startRequest.headers['x-tos-automation-schedule-token'], 'schedule-capability-secret')
+  assert.equal(startRequest.body.scheduleId, scheduleId)
+  assert.equal(startRequest.body.sourceFileName, 'shipping.xlsx')
+  assert.equal(executorBody.headless, false)
+  assert.equal(executorBody.requireDesktopUtilityPreflight, true)
+  assert.equal(executorBody.backendRunId, 'scheduled-run-1')
+  assert.equal(executorBody.batchId, 'scheduled-batch-1')
+  assert.equal(executorBody.attemptId, 'scheduled-attempt-1')
+  assert.equal(executorBody.checkpoint.checkpointToken, 'checkpoint-capability')
+  assert.equal(executorBody.scheduledExecutionLogPath, logPath)
+  const [finished] = await scheduler.listSchedules('xinlongtai-shipping-automation')
+  assert.equal(finished.visibleBrowser, true)
+  assert.equal(finished.serverHistoryEnabled, true)
+  assert.equal(finished.lastStatus, 'success')
+})

@@ -95,4 +95,33 @@ describe('localAutomationSchedule', () => {
       fillOriginDeclaration: true,
     })
   })
+
+  it('passes the scoped Beijing scheduled-run registration to the local helper', async () => {
+    const scheduledRun = {
+      backendBaseUrl: 'http://172.16.8.13/tos/desktop-api',
+      startPath: '/api/automation-executor/shipping-automation/scheduled-runs',
+      capabilityToken: 'schedule-capability-token',
+      capabilityExpiresAt: '2027-08-26T00:00:00Z',
+      requireVisibleBrowser: true,
+    }
+    const body = await buildLocalAutomationScheduleRequestBody({
+      scheduleId: 'schedule-yuentai-1',
+      automationId: 'xinlongtai-shipping-automation',
+      automationTitle: 'YUEN TAI+XO',
+      routePath: '/web-automation/scenarios/xinlongtai-shipping-automation',
+      scheduleName: 'YUEN TAI+XO 定时任务',
+      cadence: 'daily',
+      runTime: '22:00',
+      sourceFileMode: 'none',
+      appId: 'shipping-automation-demo',
+      executorPath: '/api/run-xinlongtai-shipping-file',
+      requestPayload: { requireDesktopUtilityPreflight: true },
+      credentials: { username: 'user@example.com', password: 'secret' },
+      scheduledRun,
+    })
+
+    expect(body.scheduleId).toBe('schedule-yuentai-1')
+    expect(body.scheduledRun).toEqual(scheduledRun)
+    expect(body.requestPayload).toEqual({ requireDesktopUtilityPreflight: true })
+  })
 })

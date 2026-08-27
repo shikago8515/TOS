@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createShippingCheckpointState } from "./shipping-checkpoint.mjs";
+import {
+  createShippingCheckpointState,
+  persistShippingResultArtifacts,
+} from "./shipping-checkpoint.mjs";
 
 test("new Shipping batch checkpoints 150 business items without changing their order", async () => {
   const poRows = Array.from({ length: 120 }, (_, index) => ({
@@ -164,6 +167,53 @@ test("executor checkpoint capability uses the narrow route and never leaks into 
     "secret-capability-token",
   );
   assert.doesNotMatch(observed[0].init.body, /secret-capability-token/);
+});
+
+test("scheduled artifact persistence sends files through the same scoped checkpoint capability", async () => {
+  const observed = [];
+  await persistShippingResultArtifacts({
+    automationId: "xinlongtai-shipping-automation",
+    runId: "scheduled-run",
+    batchId: "scheduled-batch",
+    attemptId: "scheduled-attempt",
+    checkpointConfig: {
+      enabled: true,
+      backendBaseUrl: "https://example.test/tos/desktop-api",
+      checkpointPath: "/api/automation-executor/xinlongtai-shipping-automation/batches/scheduled-batch/checkpoint",
+      checkpointToken: "checkpoint-secret",
+      maxAttempts: 1,
+      fetch: async (url, init) => {
+        observed.push({ url, init, body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              ok: true,
+              batch: { batchId: "scheduled-batch", status: "failed" },
+              files: [{ fileRole: "failure_excel" }],
+            });
+          },
+        };
+      },
+    },
+  }, {
+    status: "failed",
+    message: "business failure",
+    checkpoint: { status: "failed" },
+    result: { ok: false },
+    files: [{
+      fileName: "failure.xlsx",
+      fileRole: "failure_excel",
+      contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      contentBase64: Buffer.from("PK-test").toString("base64"),
+    }],
+  });
+
+  assert.equal(observed.length, 1);
+  assert.equal(observed[0].body.files[0].fileRole, "failure_excel");
+  assert.equal(observed[0].init.headers["X-TOS-Automation-Checkpoint-Token"], "checkpoint-secret");
+  assert.doesNotMatch(observed[0].init.body, /checkpoint-secret/);
 });
 
 function checkpointItem(itemKey, kind, status, result) {

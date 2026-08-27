@@ -144,6 +144,33 @@ export function createShippingCheckpointState(options = {}) {
   };
 }
 
+export async function persistShippingResultArtifacts(options = {}, input = {}) {
+  const checkpointConfig = options.checkpointConfig && typeof options.checkpointConfig === "object"
+    ? options.checkpointConfig
+    : {};
+  const automationId = String(options.automationId || "shipping-automation").trim();
+  const batchId = String(checkpointConfig.batchId || options.batchId || "").trim();
+  const attemptId = String(checkpointConfig.attemptId || options.attemptId || "").trim();
+  if (!checkpointConfig.enabled || !checkpointConfig.backendBaseUrl || !batchId || !attemptId) {
+    return null;
+  }
+  return persistShippingCheckpoint({
+    automationId,
+    runId: String(options.runId || "").trim(),
+    batchId,
+    attemptId,
+    mode: normalizeShippingResumeMode(checkpointConfig.mode || options.resumeMode || "new"),
+    checkpointConfig,
+    log: options.log,
+  }, {
+    status: String(input.status || "failed").trim(),
+    message: String(input.message || "").trim(),
+    checkpoint: input.checkpoint && typeof input.checkpoint === "object" ? input.checkpoint : {},
+    result: input.result && typeof input.result === "object" ? input.result : null,
+    files: Array.isArray(input.files) ? input.files : [],
+  });
+}
+
 export function buildPoItemKey(poRow) {
   const rowIndex = Number(poRow?.rowIndex || 0);
   const poNo = String(poRow?.poNo || "").trim();
@@ -340,6 +367,7 @@ async function persistShippingCheckpoint(options, input) {
     checkpoint: input.checkpoint || {},
     itemResult: input.itemResult || null,
     result: input.result || null,
+    files: Array.isArray(input.files) ? input.files : [],
   };
   const responsePayload = await postCheckpointWithRetry(url, body, options.checkpointConfig);
   verifyCheckpointAcknowledgement(responsePayload, input.checkpoint, options.batchId);

@@ -253,6 +253,7 @@ import {
   type LocalAutomationScheduleBooleanConfigurationField,
   type LocalAutomationScheduleFileRequirement,
 } from '../localAutomationSchedule'
+import type { AutomationScheduledRunRegistration } from '../webAutomationApi'
 
 const props = withDefaults(defineProps<{
   automationId: string
@@ -268,6 +269,11 @@ const props = withDefaults(defineProps<{
   executorToken?: string
   validateConfiguration?: () => void | Promise<void>
   resolveCredentials?: () => Promise<Record<string, string>>
+  prepareScheduledExecution?: (input: {
+    scheduleId: string
+    scheduleName: string
+    sourceFile: File
+  }) => Promise<AutomationScheduledRunRegistration>
 }>(), {
   accountKey: 'default',
   file: null,
@@ -279,6 +285,7 @@ const props = withDefaults(defineProps<{
   executorToken: '',
   validateConfiguration: undefined,
   resolveCredentials: undefined,
+  prepareScheduledExecution: undefined,
 })
 
 const dialogOpen = ref(false)
@@ -365,7 +372,16 @@ async function saveSchedule(): Promise<void> {
   try {
     await props.validateConfiguration?.()
     const resolvedCredentials = await props.resolveCredentials()
+    const scheduleId = createScheduleId()
+    const scheduledRun = props.prepareScheduledExecution && sourceFile
+      ? await props.prepareScheduledExecution({
+          scheduleId,
+          scheduleName: form.scheduleName,
+          sourceFile,
+        })
+      : null
     await saveLocalAutomationSchedule({
+      scheduleId,
       automationId: props.automationId,
       automationTitle: props.automationTitle,
       routePath: props.routePath,
@@ -388,6 +404,7 @@ async function saveSchedule(): Promise<void> {
         username: String(resolvedCredentials.username || ''),
         password: String(resolvedCredentials.password || ''),
       },
+      scheduledRun,
     })
     ElMessage.success(sourceFile ? '已为当前 Excel 创建本机定时任务。' : '本机定时任务已创建。')
     scheduleFile.value = null
@@ -497,6 +514,11 @@ function formatSize(size: number): string {
 function defaultRunTime(): string {
   const next = new Date(Date.now() + 60 * 60 * 1000)
   return `${String(next.getHours()).padStart(2, '0')}:00`
+}
+
+function createScheduleId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
+  return `schedule-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 </script>
 

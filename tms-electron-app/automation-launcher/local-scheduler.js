@@ -1,5 +1,6 @@
 const fs = require('fs')
 const http = require('http')
+const https = require('https')
 const path = require('path')
 const { spawn } = require('child_process')
 const { randomUUID } = require('crypto')
@@ -52,6 +53,7 @@ function createLocalAutomationScheduler(options = {}) {
         schedule.lastStatus = 'failed'
         schedule.lastMessage = '小助手上次运行期间退出，任务锁已自动释放。'
         schedule.runningStartedAt = ''
+        schedule.runningExecutionId = ''
         schedule.updatedAt = now().toISOString()
         schedule.nextRunAt = schedule.enabled
           ? computeNextRunAt(schedule, now())
@@ -97,11 +99,14 @@ function createLocalAutomationScheduler(options = {}) {
 
   async function createSchedule(input = {}) {
     const prepared = validateScheduleInput(input)
-    const credentialCiphertext = await protectSecret(JSON.stringify(prepared.credentials))
+    const credentialCiphertext = await protectSecret(JSON.stringify({
+      credentials: prepared.credentials,
+      scheduledRunCapabilityToken: prepared.scheduledRunCapabilityToken,
+    }))
     return mutate(async () => {
       ensureStorageDirectories()
       const createdAt = now()
-      const scheduleId = randomUUID()
+      const scheduleId = prepared.scheduleId || randomUUID()
       const sourceFileName = prepared.sourceFileName
       const sourceBuffer = sourceFileName ? decodeSourceFile(prepared.sourceFileBase64) : null
       const sourceFilePath = sourceFileName
@@ -124,6 +129,7 @@ function createLocalAutomationScheduler(options = {}) {
         executorToken: prepared.executorToken,
         requestPayload: prepared.requestPayload,
         credentialCiphertext,
+        scheduledRun: prepared.scheduledRun,
         sourceFileMode: prepared.sourceFileMode,
         sourceFileName,
         sourceFileType: prepared.sourceFileType,
@@ -134,6 +140,7 @@ function createLocalAutomationScheduler(options = {}) {
         lastStatus: 'idle',
         lastMessage: '',
         runningStartedAt: '',
+        runningExecutionId: '',
         createdAt: createdAt.toISOString(),
         updatedAt: createdAt.toISOString(),
       }
@@ -205,6 +212,7 @@ function createLocalAutomationScheduler(options = {}) {
         due.lastStatus = 'running'
         due.lastMessage = '任务已到点，正在由本机小助手启动自动化。'
         due.runningStartedAt = current.toISOString()
+        due.runningExecutionId = randomUUID()
         due.updatedAt = current.toISOString()
         writeSchedules(schedules)
         return { ...due }
@@ -227,6 +235,7 @@ function createLocalAutomationScheduler(options = {}) {
         current.lastMessage = text(outcome.message)
           || (outcome.ok ? '本机定时任务执行完成。' : '本机定时任务执行失败。')
         current.runningStartedAt = ''
+        current.runningExecutionId = ''
         current.updatedAt = finishedAt.toISOString()
         current.nextRunAt = current.enabled ? computeNextRunAt(current, finishedAt) : ''
         writeSchedules(schedules)
@@ -241,41 +250,100 @@ function createLocalAutomationScheduler(options = {}) {
     if (typeof launchAutomationApp !== 'function' || typeof getAutomationAppById !== 'function') {
       throw new Error('本机小助手缺少自动化启动能力。')
     }
-    const credentials = JSON.parse(await unprotectSecret(schedule.credentialCiphertext))
-    const launchResult = await launchAutomationApp(schedule.appId, sharedOptions)
-    if (!launchResult?.success) {
-      throw new Error(launchResult?.error || launchResult?.message || `无法启动执行器：${schedule.appId}`)
-    }
-    const automationApp = getAutomationAppById(schedule.appId, sharedOptions)
-    if (!automationApp?.url) throw new Error(`找不到执行器：${schedule.appId}`)
+    const decrypted = JSON.parse(await unprotectSecret(schedule.credentialCiphertext))
+    const credentials = isPlainObject(decrypted?.credentials) ? decrypted.credentials : decrypted
+    const scheduledRunCapabilityToken = text(decrypted?.scheduledRunCapabilityToken)
     const sourceFilePayload = schedule.sourceFilePath || schedule.sourceFileName
       ? {
           fileName: schedule.sourceFileName,
           fileBase64: fs.readFileSync(validateStoredSourcePath(schedule.sourceFilePath)).toString('base64'),
         }
       : {}
-    const body = {
-      ...(isPlainObject(schedule.requestPayload) ? schedule.requestPayload : {}),
-      ...sourceFilePayload,
-      token: schedule.executorToken,
-      headless: true,
-      browserMode: 'local',
-      automationId: schedule.automationId,
-      username: text(credentials.username),
-      password: String(credentials.password || ''),
+    let scheduledContext = null
+    if (isPlainObject(schedule.scheduledRun)) {
+      if (!scheduledRunCapabilityToken) {
+        throw new Error('北京定时任务执行凭证缺失，请删除该计划后重新创建。')
+      }
+      const registrationResponse = await requestJson(
+        buildBackendUrl(schedule.scheduledRun.backendBaseUrl, schedule.scheduledRun.startPath),
+        {
+          scheduleId: schedule.scheduleId,
+          executionId: text(schedule.runningExecutionId) || randomUUID(),
+          scheduleName: schedule.scheduleName,
+          sourceFileName: schedule.sourceFileName,
+          sourceFileType: schedule.sourceFileType || 'application/octet-stream',
+          sourceFileBase64: sourceFilePayload.fileBase64 || '',
+        },
+        '',
+        Math.min(executionTimeoutMs, 120000),
+        { 'X-TOS-Automation-Schedule-Token': scheduledRunCapabilityToken },
+      )
+      if (registrationResponse.statusCode < 200 || registrationResponse.statusCode >= 300) {
+        throw new Error(readResponseMessage(registrationResponse, '北京未能创建定时任务历史记录。'))
+      }
+      scheduledContext = normalizeScheduledRunContext(
+        registrationResponse.payload,
+        schedule.scheduledRun.backendBaseUrl,
+      )
     }
-    const response = await requestJson(
-      new URL(schedule.executorPath, automationApp.url),
-      body,
-      schedule.executorToken,
-      executionTimeoutMs,
-    )
-    const resultPayload = isPlainObject(response.payload) ? response.payload : {}
-    const ok = response.statusCode >= 200 && response.statusCode < 300 && resultPayload.ok !== false
-    const message = text(resultPayload.message)
-      || text(resultPayload.error)
-      || (ok ? '本机定时任务执行完成。' : `执行器返回 HTTP ${response.statusCode}。`)
-    return { ok, message }
+
+    let launchResult = null
+    try {
+      launchResult = await launchAutomationApp(schedule.appId, sharedOptions)
+      if (!launchResult?.success) {
+        throw new Error(launchResult?.error || launchResult?.message || `无法启动执行器：${schedule.appId}`)
+      }
+      const automationApp = getAutomationAppById(schedule.appId, sharedOptions)
+      if (!automationApp?.url) throw new Error(`找不到执行器：${schedule.appId}`)
+      const requiresVisibleBrowser = Boolean(schedule.scheduledRun?.requireVisibleBrowser)
+      const body = {
+        ...(isPlainObject(schedule.requestPayload) ? schedule.requestPayload : {}),
+        ...sourceFilePayload,
+        token: schedule.executorToken,
+        headless: requiresVisibleBrowser ? false : true,
+        browserMode: 'local',
+        scheduledRun: Boolean(scheduledContext),
+        requireDesktopUtilityPreflight: Boolean(
+          scheduledContext && schedule.requestPayload?.requireDesktopUtilityPreflight !== false
+        ),
+        scheduledExecutionLogPath: text(launchResult.logPath),
+        automationId: schedule.automationId,
+        username: text(credentials.username),
+        password: String(credentials.password || ''),
+        ...(scheduledContext ? {
+          backendRunId: scheduledContext.runId,
+          batchId: scheduledContext.batchId,
+          attemptId: scheduledContext.attemptId,
+          resumeMode: 'new',
+          checkpoint: scheduledContext.checkpoint,
+        } : {}),
+      }
+      const response = await requestJson(
+        new URL(schedule.executorPath, automationApp.url),
+        body,
+        schedule.executorToken,
+        executionTimeoutMs,
+      )
+      const resultPayload = isPlainObject(response.payload) ? response.payload : {}
+      const ok = response.statusCode >= 200 && response.statusCode < 300 && resultPayload.ok !== false
+      const message = text(resultPayload.message)
+        || text(resultPayload.error)
+        || (ok ? '本机定时任务执行完成。' : `执行器返回 HTTP ${response.statusCode}。`)
+      return { ok, message }
+    } catch (error) {
+      if (scheduledContext) {
+        await persistScheduledLaunchFailure({
+          context: scheduledContext,
+          logPath: text(launchResult?.logPath),
+          message: safeErrorMessage(error) || '本机定时任务启动失败。',
+          now,
+          schedule,
+        }).catch(checkpointError => {
+          console.error(`Failed to persist scheduled launch failure: ${safeErrorMessage(checkpointError)}`)
+        })
+      }
+      throw error
+    }
   }
 
   function mutate(operation) {
@@ -384,7 +452,10 @@ function validateScheduleInput(input) {
   if (!text(credentials.username) || !String(credentials.password || '')) {
     throw httpError(400, '创建定时任务前，请先选择已保存的登录账号。')
   }
+  const scheduleId = normalizeOptionalScheduleId(input.scheduleId)
+  const scheduledRun = normalizeScheduledRun(input.scheduledRun, scheduleId, hasAnySourceFileField)
   return {
+    scheduleId,
     automationId,
     automationTitle: text(input.automationTitle) || automationId,
     routePath: normalizeRoutePath(input.routePath),
@@ -401,6 +472,8 @@ function validateScheduleInput(input) {
       username: text(credentials.username),
       password: String(credentials.password || ''),
     },
+    scheduledRun: scheduledRun?.metadata || null,
+    scheduledRunCapabilityToken: scheduledRun?.capabilityToken || '',
     sourceFileMode,
     sourceFileName,
     sourceFileType: sourceFileName ? text(input.sourceFileType) || 'application/octet-stream' : '',
@@ -427,7 +500,11 @@ function decodeSourceFile(base64) {
 function sanitizeRequestPayload(value) {
   if (!isPlainObject(value)) return {}
   const cloned = JSON.parse(JSON.stringify(value))
-  for (const key of ['fileName', 'fileBase64', 'username', 'password', 'token']) delete cloned[key]
+  for (const key of [
+    'fileName', 'fileBase64', 'username', 'password', 'token',
+    'checkpoint', 'scheduledRun', 'scheduledRunCapabilityToken',
+    'backendRunId', 'batchId', 'attemptId',
+  ]) delete cloned[key]
   return cloned
 }
 
@@ -454,6 +531,8 @@ function toPublicSchedule(schedule) {
     runningStartedAt: schedule.runningStartedAt || '',
     createdAt: schedule.createdAt || '',
     updatedAt: schedule.updatedAt || '',
+    visibleBrowser: Boolean(schedule.scheduledRun?.requireVisibleBrowser),
+    serverHistoryEnabled: Boolean(schedule.scheduledRun),
   }
 }
 
@@ -529,10 +608,11 @@ function compareSchedules(left, right) {
   return String(left.nextRunAt || '9999').localeCompare(String(right.nextRunAt || '9999'))
 }
 
-function requestJson(url, body, token, timeoutMs) {
+function requestJson(url, body, token, timeoutMs, additionalHeaders = {}) {
   return new Promise((resolve, reject) => {
     const requestBody = JSON.stringify(body)
-    const request = http.request({
+    const transport = url.protocol === 'https:' ? https : http
+    const request = transport.request({
       hostname: url.hostname,
       port: url.port,
       path: `${url.pathname}${url.search}`,
@@ -541,6 +621,7 @@ function requestJson(url, body, token, timeoutMs) {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(requestBody),
         ...(token ? { 'X-Executor-Token': token } : {}),
+        ...additionalHeaders,
       },
     }, response => {
       let raw = ''
@@ -558,6 +639,142 @@ function requestJson(url, body, token, timeoutMs) {
     request.on('error', reject)
     request.end(requestBody)
   })
+}
+
+function normalizeOptionalScheduleId(value) {
+  const normalized = text(value)
+  if (!normalized) return ''
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(normalized)) {
+    throw httpError(400, '定时任务编号无效。')
+  }
+  return normalized
+}
+
+function normalizeScheduledRun(value, scheduleId, hasSourceFile) {
+  if (!isPlainObject(value)) return null
+  if (!scheduleId || text(value.scheduleId) !== scheduleId) {
+    throw httpError(400, '北京定时任务执行凭证与计划编号不匹配。')
+  }
+  if (!hasSourceFile) throw httpError(400, '北京定时任务必须绑定 Excel 文件。')
+  let backendBaseUrl
+  try {
+    backendBaseUrl = new URL(requiredText(value.backendBaseUrl, '北京后端地址')).toString().replace(/\/+$/, '')
+  } catch (_error) {
+    throw httpError(400, '北京后端地址无效。')
+  }
+  if (!/^https?:\/\//i.test(backendBaseUrl)) throw httpError(400, '北京后端地址只支持 HTTP(S)。')
+  const startPath = requiredText(value.startPath, '北京定时任务接口')
+  if (!startPath.startsWith('/api/automation-executor/') || !startPath.endsWith('/scheduled-runs')) {
+    throw httpError(400, '北京定时任务接口路径不受信任。')
+  }
+  return {
+    capabilityToken: requiredText(value.capabilityToken, '北京定时任务执行凭证'),
+    metadata: {
+      backendBaseUrl,
+      startPath,
+      capabilityExpiresAt: text(value.capabilityExpiresAt),
+      requireVisibleBrowser: value.requireVisibleBrowser !== false,
+    },
+  }
+}
+
+function normalizeScheduledRunContext(payload, backendBaseUrl) {
+  const runId = text(payload?.run?.runId || payload?.run?.run_id)
+  const batchId = text(payload?.batch?.batchId || payload?.batch?.batch_id)
+  const attemptId = text(payload?.attempt?.attemptId || payload?.attempt?.attempt_id)
+  const checkpointPath = text(payload?.attempt?.checkpointPath)
+  const checkpointToken = text(payload?.attempt?.checkpointToken)
+  if (!runId || !batchId || !attemptId || !checkpointPath || !checkpointToken) {
+    throw new Error('北京定时任务历史记录响应不完整。')
+  }
+  return {
+    runId,
+    batchId,
+    attemptId,
+    checkpoint: {
+      enabled: true,
+      backendBaseUrl,
+      checkpointPath,
+      checkpointToken,
+      batchId,
+      attemptId,
+      runId,
+      mode: 'new',
+      snapshot: payload?.batch?.checkpoint || null,
+    },
+  }
+}
+
+async function persistScheduledLaunchFailure({ context, logPath, message, now, schedule }) {
+  const files = []
+  const logContent = readBoundedLogTail(logPath)
+  if (logContent) {
+    files.push({
+      fileRole: 'execution_log',
+      fileName: `${schedule.scheduleId}-${text(schedule.runningExecutionId) || 'execution'}-launcher.log`,
+      contentType: 'text/plain; charset=utf-8',
+      contentBase64: Buffer.from(logContent, 'utf8').toString('base64'),
+    })
+  }
+  const response = await requestJson(
+    buildBackendUrl(context.checkpoint.backendBaseUrl, context.checkpoint.checkpointPath),
+    {
+      runId: context.runId,
+      attemptId: context.attemptId,
+      mode: 'new',
+      status: 'failed',
+      message,
+      checkpoint: {
+        automationId: schedule.automationId,
+        batchId: context.batchId,
+        attemptId: context.attemptId,
+        runId: context.runId,
+        mode: 'new',
+        status: 'failed',
+        message,
+        totalCount: 0,
+        completedCount: 0,
+        failedCount: 0,
+        pendingCount: 0,
+        items: [],
+        updatedAt: now().toISOString(),
+      },
+      result: { ok: false, message, phase: 'launcher-preflight' },
+      files,
+    },
+    '',
+    120000,
+    { 'X-TOS-Automation-Checkpoint-Token': context.checkpoint.checkpointToken },
+  )
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new Error(readResponseMessage(response, '北京未能保存定时任务启动失败记录。'))
+  }
+}
+
+function readResponseMessage(response, fallback) {
+  return text(response?.payload?.detail)
+    || text(response?.payload?.message)
+    || `${fallback}（HTTP ${Number(response?.statusCode || 0)}）`
+}
+
+function readBoundedLogTail(logPath) {
+  const normalized = text(logPath)
+  if (!normalized || !fs.existsSync(normalized)) return ''
+  const maximumBytes = 2 * 1024 * 1024
+  const size = fs.statSync(normalized).size
+  const start = Math.max(0, size - maximumBytes)
+  const descriptor = fs.openSync(normalized, 'r')
+  try {
+    const buffer = Buffer.alloc(size - start)
+    fs.readSync(descriptor, buffer, 0, buffer.length, start)
+    return buffer.toString('utf8')
+  } finally {
+    fs.closeSync(descriptor)
+  }
+}
+
+function buildBackendUrl(backendBaseUrl, endpointPath) {
+  return new URL(`${String(backendBaseUrl || '').replace(/\/+$/, '')}${endpointPath}`)
 }
 
 function protectSecretWithDpapi(plaintext) {
