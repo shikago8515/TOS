@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.178",
-  "tag": "v1.0.0-beta.3.178",
-  "gitSha": "a5585f02adf4b569bb25c4deb16cbd9980828580",
+  "version": "1.0.0-beta.3.179",
+  "tag": "v1.0.0-beta.3.179",
+  "gitSha": "2cc59344f479caa53e64e5f7825ea317db25ae70",
   "releaseDate": "2026-08-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.178",
+    "version": "1.0.0-beta.3.179",
     "date": "2026-08-27",
-    "noticeId": "2026-08-27-v1.0.0-beta.3.178",
+    "noticeId": "2026-08-27-v1.0.0-beta.3.179",
     "showPopup": false,
     "added": [],
     "improved": [],
@@ -21,8 +21,8 @@
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.178",
-    "version": "1.0.0-beta.3.178",
+    "noticeId": "v1.0.0-beta.3.179",
+    "version": "1.0.0-beta.3.179",
     "releaseDate": "2026-08-27",
     "showPopup": false,
     "level": "maintenance",
