@@ -23,6 +23,7 @@ from api.ticket_owner_scheduler_api import (
     _schedule_payload,
     _time_text,
     add_ticket_owner_schedule,
+    download_ticket_owner_schedule_job_file,
     finish_ticket_owner_schedule_job,
     read_ticket_owner_schedules,
     read_ticket_owner_schedule_jobs,
@@ -217,6 +218,86 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as context:
                 _authorize_scheduler("wrong-token")
         self.assertEqual(context.exception.status_code, 401)
+
+    def test_scheduler_file_download_requires_exact_job_run_and_module(self):
+        job = {
+            "job_id": "ticket-job-test",
+            "run_id": "run-test",
+            "status": "success",
+        }
+        row = {
+            "id": 11,
+            "run_id": "run-test",
+            "automation_id": "ticket-owner-statistics",
+            "bucket": "ticket-results",
+            "object_key": "run-test/result.xlsx",
+        }
+        response = object()
+        with (
+            patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "scheduler-token"}, clear=False),
+            patch("api.ticket_owner_scheduler_api.get_ticket_owner_job", return_value=job),
+            patch("api.ticket_owner_scheduler_api.get_automation_run_file", return_value=row),
+            patch(
+                "api.ticket_owner_scheduler_api.automation_run_file_download_response",
+                return_value=response,
+            ) as stream_file,
+        ):
+            actual = download_ticket_owner_schedule_job_file(
+                "ticket-job-test",
+                11,
+                x_tos_scheduler_token="scheduler-token",
+            )
+
+        self.assertIs(actual, response)
+        stream_file.assert_called_once_with(row)
+
+    def test_scheduler_file_download_hides_mismatched_run_or_module(self):
+        job = {
+            "job_id": "ticket-job-test",
+            "run_id": "run-test",
+            "status": "success",
+        }
+        mismatches = (
+            {
+                "id": 11,
+                "run_id": "another-run",
+                "automation_id": "ticket-owner-statistics",
+            },
+            {
+                "id": 11,
+                "run_id": "run-test",
+                "automation_id": "shipping-automation",
+            },
+        )
+        for row in mismatches:
+            with self.subTest(row=row):
+                with (
+                    patch.dict(
+                        "os.environ",
+                        {"TOS_N8N_SERVICE_TOKEN": "scheduler-token"},
+                        clear=False,
+                    ),
+                    patch(
+                        "api.ticket_owner_scheduler_api.get_ticket_owner_job",
+                        return_value=job,
+                    ),
+                    patch(
+                        "api.ticket_owner_scheduler_api.get_automation_run_file",
+                        return_value=row,
+                    ),
+                    patch(
+                        "api.ticket_owner_scheduler_api.automation_run_file_download_response"
+                    ) as stream_file,
+                ):
+                    with self.assertRaises(HTTPException) as context:
+                        download_ticket_owner_schedule_job_file(
+                            "ticket-job-test",
+                            11,
+                            x_tos_scheduler_token="scheduler-token",
+                        )
+
+                self.assertEqual(context.exception.status_code, 404)
+                stream_file.assert_not_called()
 
     def test_jane_workspace_scope_shares_all_existing_schedules(self):
         jane_scope = _data_scope(user_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
@@ -917,7 +998,10 @@ class TicketOwnerSchedulerCompletionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             response["files"][0]["downloadPath"],
-            "/api/automation/run-files/11/download",
+            (
+                "/api/automation/ticket-owner-statistics/scheduler/"
+                "jobs/ticket-job-test/files/11/download"
+            ),
         )
         finish_run_mock.assert_awaited_once()
         archived_payload = finish_run_mock.await_args.args[1]

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from api.automation_storage_api import (
     RunUpdatePayload,
+    automation_run_file_download_response,
     compact_ticket_owner_database_result,
     finish_run,
 )
@@ -25,6 +26,7 @@ from utils.mysql_store import (
     get_automation_batch,
     get_automation_batch_attempt,
     get_automation_credentials,
+    get_automation_run_file,
     list_automation_run_files,
     list_automation_run_files_for_runs,
     update_automation_batch_attempt,
@@ -443,6 +445,35 @@ def read_ticket_owner_schedule_job_payload(
     }
 
 
+@router.get("/jobs/{job_id}/files/{file_id}/download")
+def download_ticket_owner_schedule_job_file(
+    job_id: str,
+    file_id: int,
+    x_tos_scheduler_token: str = Header(default="", alias="X-TOS-Scheduler-Token"),
+):
+    """Download one archived result for the exact scheduler job.
+
+    This server-to-server route deliberately stays outside the browser portal
+    identity dependency. The existing scheduler token authenticates n8n, while
+    the job/run/file checks keep that credential from becoming a general
+    automation artifact download capability.
+    """
+
+    _authorize_scheduler(x_tos_scheduler_token)
+    job = get_ticket_owner_job(job_id)
+    if not job or str(job.get("status") or "").lower() not in TERMINAL_JOB_STATUSES:
+        raise HTTPException(status_code=404, detail="定时任务结果不存在。")
+
+    row = get_automation_run_file(file_id)
+    if (
+        not row
+        or str(row.get("run_id") or "") != str(job.get("run_id") or "")
+        or str(row.get("automation_id") or "") != TICKET_OWNER_AUTOMATION_ID
+    ):
+        raise HTTPException(status_code=404, detail="定时任务结果文件不存在。")
+    return automation_run_file_download_response(row)
+
+
 @router.post("/jobs/{job_id}/complete")
 async def finish_ticket_owner_schedule_job(
     job_id: str,
@@ -575,7 +606,7 @@ async def finish_ticket_owner_schedule_job(
         "ok": status in {"success", "partial"},
         "job": job_response,
         "run": run_result.get("run"),
-        "files": job_response.get("files", []),
+        "files": _scheduler_download_files(job_id, job_response.get("files", [])),
         "warnings": run_result.get("warnings", []),
     }
 
@@ -817,10 +848,35 @@ def _terminal_job_response(job: dict[str, Any]) -> dict[str, Any]:
         "ok": status in {"success", "partial"},
         "job": job_response,
         "run": None,
-        "files": job_response.get("files", []),
+        "files": _scheduler_download_files(
+            str(job.get("job_id") or ""),
+            job_response.get("files", []),
+        ),
         "warnings": [],
         "idempotent": True,
     }
+
+
+def _scheduler_download_files(
+    job_id: str,
+    files: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return service-authenticated paths only in the private completion API."""
+
+    normalized_job_id = str(job_id or "").strip()
+    if not normalized_job_id:
+        return []
+    return [
+        {
+            **item,
+            "downloadPath": (
+                "/api/automation/ticket-owner-statistics/scheduler/"
+                f"jobs/{normalized_job_id}/files/{int(item['id'])}/download"
+            ),
+        }
+        for item in files
+        if item.get("id")
+    ]
 
 
 def _required_archive_roles(status: str) -> set[str]:

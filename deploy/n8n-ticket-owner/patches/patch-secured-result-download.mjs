@@ -1,0 +1,77 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HTTP_REQUEST_TYPE = "n8n-nodes-base.httpRequest";
+const HEADER_CREDENTIAL_TYPE = "httpHeaderAuth";
+
+
+export function patchSecuredResultDownload(
+  workflowDocument,
+  { credentialId, credentialName }
+) {
+  const workflows = Array.isArray(workflowDocument)
+    ? workflowDocument
+    : [workflowDocument];
+  if (!credentialId || !credentialName) {
+    throw new Error("Ticket result download credential id and name are required.");
+  }
+
+  let patchedCount = 0;
+  for (const workflow of workflows) {
+    for (const node of workflow?.nodes || []) {
+      if (node?.type !== HTTP_REQUEST_TYPE || !isResultDownloadNode(node)) continue;
+      node.parameters = {
+        ...(node.parameters || {}),
+        authentication: "genericCredentialType",
+        genericAuthType: HEADER_CREDENTIAL_TYPE,
+      };
+      node.credentials = {
+        ...(node.credentials || {}),
+        [HEADER_CREDENTIAL_TYPE]: {
+          id: credentialId,
+          name: credentialName,
+        },
+      };
+      patchedCount += 1;
+    }
+  }
+
+  if (patchedCount !== 1) {
+    throw new Error(
+      `Expected exactly one Ticket result download node, found ${patchedCount}.`
+    );
+  }
+  return workflowDocument;
+}
+
+
+function isResultDownloadNode(node) {
+  const url = String(node?.parameters?.url || "");
+  return (
+    url.includes("tos-backend:8000")
+    && url.includes("files.find")
+    && url.includes("downloadPath")
+    && url.includes("result_excel")
+  );
+}
+
+
+function main(argv) {
+  const [workflowPath, credentialId, credentialName] = argv;
+  if (!workflowPath) {
+    throw new Error(
+      "Usage: node patch-secured-result-download.mjs <workflow.json> "
+      + "<credential-id> <credential-name>"
+    );
+  }
+  const absolutePath = path.resolve(workflowPath);
+  const document = JSON.parse(fs.readFileSync(absolutePath, "utf8"));
+  patchSecuredResultDownload(document, { credentialId, credentialName });
+  fs.writeFileSync(absolutePath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+}
+
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2));
+}

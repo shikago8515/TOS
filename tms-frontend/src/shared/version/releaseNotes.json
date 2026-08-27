@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0-beta.3.179",
+  "version": "1.0.0-beta.3.180",
   "date": "2026-08-27",
-  "noticeId": "2026-08-27-v1.0.0-beta.3.179",
+  "noticeId": "2026-08-27-v1.0.0-beta.3.180",
   "showPopup": false,
   "added": [],
   "improved": [],
@@ -9,7 +9,8 @@
     "validate Beijing deployment candidates safely",
     "补齐 YUEN TAI 定时执行归档",
     "harden selective Beijing deployment",
-    "share Ticket scheduler within Jane workspace"
+    "share Ticket scheduler within Jane workspace",
+    "修复 Ticket 定时任务结果下载鉴权，恢复 AI 汇总与报告邮件"
   ],
   "modules": [],
   "sections": []

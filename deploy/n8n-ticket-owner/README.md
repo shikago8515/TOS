@@ -29,6 +29,11 @@
 - 执行器配置、浏览器临时文件和本地结果使用 `/data/executor` 内存盘，容器重启后自动清除。
 - n8n 成功、失败和手工执行数据均不持久化；业务结果只保存在 TOS 后端。
 - `.env` 只保存在服务器，不进入 Git。
+- n8n 下载 Ticket 结果文件时使用独立的 `httpHeaderAuth` 凭据发送
+  `X-TOS-Scheduler-Token`。该凭据从服务器私有环境变量导入并由 n8n 加密保存；
+  令牌不得写入工作流 JSON、Git、日志或前端。后端只允许该凭据下载当前
+  `jobId -> runId -> fileId` 且模块为 `ticket-owner-statistics` 的归档文件，
+  不能借此下载其他自动化模块或其他运行记录。
 
 ## 部署
 
@@ -58,7 +63,22 @@
    docker compose up -d --build
    ```
 
-5. 导入并启用工作流：
+5. 在服务器私有环境中，将 `TOS_N8N_SERVICE_TOKEN` 导入为类型
+   `httpHeaderAuth` 的 n8n 凭据，名称固定为 `TOS Ticket scheduler download`，
+   请求头名称为 `X-TOS-Scheduler-Token`。导入文件必须使用临时目录并在导入后
+   立即删除，不得提交到 Git。
+6. 导出当前在线 Ticket 工作流，备份 n8n 数据库和工作流 JSON，然后使用：
+
+   ```bash
+   node patches/patch-secured-result-download.mjs \
+     /tmp/ticket-owner-workflow.json \
+     tos-ticket-scheduler-download-auth \
+     "TOS Ticket scheduler download"
+   ```
+
+   该脚本只给结果 Excel 下载节点绑定加密凭据，不覆盖现有 SMTP、AI、计划或
+   业务参数；节点形状不符合预期时会直接失败。
+7. 导入并启用补丁后的工作流：
 
    ```bash
    docker compose exec -T tos-ticket-n8n \
@@ -67,7 +87,7 @@
      n8n publish:workflow --id=ticket-owner-scheduled-collection
    ```
 
-6. 验证：
+8. 验证：
 
    ```bash
    docker compose ps
@@ -80,6 +100,7 @@
 ```bash
 npm --prefix custom-nodes/n8n-nodes-tos-ticket-owner run check
 npm --prefix custom-nodes/n8n-nodes-tos-ticket-owner test
+node --test patches/patch-secured-result-download.test.mjs
 docker compose config --quiet
 ```
 

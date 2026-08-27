@@ -1911,6 +1911,18 @@ def download_run_file(
     if not row:
         raise HTTPException(status_code=404, detail="执行文件不存在。")
 
+    return automation_run_file_download_response(row)
+
+
+def automation_run_file_download_response(row: dict[str, Any]) -> StreamingResponse:
+    """Stream one already-authorized automation artifact from private storage.
+
+    Callers must complete their own user or service authorization before using
+    this helper. Keeping object retrieval in one place prevents the internal
+    Ticket scheduler download route from weakening the public portal boundary.
+    """
+
+    file_id = int(row.get("id") or 0)
     try:
         response = get_object_response(row["bucket"], row["object_key"])
     except Exception as exc:
