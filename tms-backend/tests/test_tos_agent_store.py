@@ -374,11 +374,11 @@ class TosAgentStoreTests(unittest.TestCase):
         dynamic_path = _SwitchingStoredPath(stored_path)
         dynamic_path.arm()
         invalid_commands = (
-            {"safe_name": _StringSubclass("result.xlsx")},
-            {"stored_path": dynamic_path},
-            {"stored_path": str(stored_path)},
-            {"size_bytes": _IntegerSubclass(256)},
-            {"sha256": _StringSubclass("e" * 64)},
+            ("safe_name_subclass", {"safe_name": _StringSubclass("result.xlsx")}),
+            ("stored_path_subclass", {"stored_path": dynamic_path}),
+            ("stored_path_string", {"stored_path": str(stored_path)}),
+            ("size_bytes_subclass", {"size_bytes": _IntegerSubclass(256)}),
+            ("sha256_subclass", {"sha256": _StringSubclass("e" * 64)}),
         )
         valid_arguments = {
             "safe_name": "result.xlsx",
@@ -386,8 +386,10 @@ class TosAgentStoreTests(unittest.TestCase):
             "size_bytes": 256,
             "sha256": "e" * 64,
         }
-        for override in invalid_commands:
-            with self.subTest(override=override):
+        for case_name, override in invalid_commands:
+            # 不把动态 Path 放进 subTest 参数；Python 3.14 会为了格式化
+            # 测试上下文调用它的 __str__，从而污染“零读取”安全断言。
+            with self.subTest(case=case_name):
                 with self.assertRaises(ValueError):
                     artifact_write_type(**(valid_arguments | override))
         self.assertEqual(0, dynamic_path.str_read_count())
