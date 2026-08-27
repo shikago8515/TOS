@@ -15,7 +15,9 @@ from api.inspection_report_storage_api import (
     _normalize_source_mode,
     create_batch,
     create_attempt,
+    executor_router,
     router,
+    write_executor_checkpoint,
 )
 from modules.inspection_report_storage_module import (
     AUTOMATION_ID,
@@ -31,6 +33,11 @@ from modules.inspection_report_storage_module import (
     normalize_batch_status,
     store_checkpoint_file,
 )
+from utils.automation_checkpoint_capability import (
+    issue_automation_checkpoint_capability,
+    verify_automation_checkpoint_capability,
+)
+from utils.request_identity import DataScope
 
 
 def _run_async(awaitable):
@@ -64,6 +71,11 @@ class InspectionReportStorageContractTest(unittest.TestCase):
         self.assertIn(
             "/automation/inspection-report-auto-download/batches/{batch_id}/interrupt",
             paths,
+        )
+        executor_paths = {route.path for route in executor_router.routes}
+        self.assertIn(
+            "/automation-executor/inspection-report-auto-download/batches/{batch_id}/checkpoint",
+            executor_paths,
         )
 
     def test_application_routes_inspection_batch_create_to_specific_endpoint(self) -> None:
@@ -731,6 +743,96 @@ class InspectionReportStorageContractTest(unittest.TestCase):
         self.assertEqual(call.args[0], "irad-restart")
         self.assertEqual(call.kwargs["run_id"], "run-001")
         self.assertTrue(call.kwargs["attempt_id"].startswith("irad-attempt-"))
+
+    @patch("api.inspection_report_storage_api.resolve_automation_checkpoint_signing_key")
+    @patch("api.inspection_report_storage_api.create_automation_batch_attempt")
+    @patch("api.inspection_report_storage_api._require_batch")
+    def test_owner_attempt_returns_bound_checkpoint_capability(
+        self,
+        require_batch,
+        create_attempt_record,
+        resolve_signing_key,
+    ) -> None:
+        signing_key = "inspection-report-checkpoint-signing-key-1234567890"
+        scope = DataScope(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            username="lupen",
+            permissions=("tos.portal.use",),
+            visibility="owner",
+        )
+        require_batch.return_value = {
+            "batch_id": "irad-owner",
+            "automation_id": AUTOMATION_ID,
+            "run_id": "run-owner",
+        }
+        create_attempt_record.return_value = {
+            "attempt_id": "attempt-owner",
+            "batch_id": "irad-owner",
+            "run_id": "run-owner",
+            "mode": "new",
+            "status": "running",
+        }
+        resolve_signing_key.return_value = signing_key
+
+        result = create_attempt(
+            "irad-owner",
+            InspectionReportAttemptPayload(runId="run-owner", mode="new"),
+            scope=scope,
+        )
+
+        attempt = result["attempt"]
+        self.assertEqual(
+            attempt["checkpointPath"],
+            "/api/automation-executor/inspection-report-auto-download/batches/irad-owner/checkpoint",
+        )
+        claims = verify_automation_checkpoint_capability(signing_key, attempt["checkpointToken"])
+        self.assertEqual(claims.automation_id, AUTOMATION_ID)
+        self.assertEqual(claims.batch_id, "irad-owner")
+        self.assertEqual(claims.attempt_id, "attempt-owner")
+        self.assertEqual(claims.run_id, "run-owner")
+        self.assertEqual(claims.tenant_id, "tenant-1")
+        self.assertEqual(claims.user_id, "user-1")
+
+    @patch("api.inspection_report_storage_api.write_checkpoint")
+    @patch("api.inspection_report_storage_api.resolve_automation_checkpoint_signing_key")
+    def test_executor_checkpoint_uses_capability_owner_scope(
+        self,
+        resolve_signing_key,
+        write_checkpoint,
+    ) -> None:
+        signing_key = "inspection-report-checkpoint-signing-key-1234567890"
+        token, _claims = issue_automation_checkpoint_capability(
+            signing_key,
+            automation_id=AUTOMATION_ID,
+            batch_id="irad-owner",
+            attempt_id="attempt-owner",
+            run_id="run-owner",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            username="lupen",
+            visibility="owner",
+        )
+        resolve_signing_key.return_value = signing_key
+        write_checkpoint.return_value = {"ok": True}
+        payload = InspectionReportCheckpointPayload(
+            runId="run-owner",
+            attemptId="attempt-owner",
+            status="success",
+        )
+
+        result = write_executor_checkpoint(
+            "irad-owner",
+            payload,
+            checkpoint_token=token,
+        )
+
+        self.assertEqual(result, {"ok": True})
+        forwarded_scope = write_checkpoint.call_args.kwargs["scope"]
+        self.assertEqual(forwarded_scope.tenant_id, "tenant-1")
+        self.assertEqual(forwarded_scope.user_id, "user-1")
+        self.assertEqual(forwarded_scope.username, "lupen")
+        self.assertEqual(forwarded_scope.visibility, "owner")
 
 
 if __name__ == "__main__":

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
+from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
 from modules.inspection_report_storage_module import (
@@ -29,6 +30,12 @@ from modules.inspection_report_storage_module import (
     store_checkpoint_file,
     stored_file_payload,
 )
+from utils.automation_checkpoint_capability import (
+    AutomationCheckpointCapabilityError,
+    issue_automation_checkpoint_capability,
+    resolve_automation_checkpoint_signing_key,
+    verify_automation_checkpoint_capability,
+)
 from utils.minio_storage import get_minio_bucket, get_object_response, put_object_bytes, sanitize_object_segment
 from utils.mysql_store import (
     create_automation_batch,
@@ -47,6 +54,10 @@ router = APIRouter(
     prefix="/automation/inspection-report-auto-download",
     tags=["Inspection Report Download Storage"],
 )
+executor_router = APIRouter(
+    prefix="/automation-executor/inspection-report-auto-download",
+    tags=["Inspection Report Download Executor Storage"],
+)
 
 
 def _scoped_call(function, *args, scope: DataScope, **kwargs):
@@ -64,6 +75,50 @@ def _require_batch(batch_id: str, scope: DataScope) -> dict:
     if not row or row.get("automation_id") != AUTOMATION_ID:
         raise HTTPException(status_code=404, detail="Inspection Report 自动化批次不存在。")
     return row
+
+
+def _attempt_payload_with_checkpoint_capability(
+    attempt: dict,
+    batch: dict,
+    scope: DataScope,
+) -> dict:
+    payload = attempt_payload(attempt)
+    if payload is None:
+        raise HTTPException(status_code=500, detail="Inspection Report attempt 创建失败。")
+
+    run_id = str(attempt.get("run_id") or batch.get("run_id") or "").strip()
+    try:
+        signing_key = resolve_automation_checkpoint_signing_key()
+        token, claims = issue_automation_checkpoint_capability(
+            signing_key,
+            automation_id=AUTOMATION_ID,
+            batch_id=str(attempt.get("batch_id") or batch.get("batch_id") or "").strip(),
+            attempt_id=str(attempt.get("attempt_id") or "").strip(),
+            run_id=run_id,
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            username=scope.username,
+            visibility=scope.visibility,
+        )
+    except AutomationCheckpointCapabilityError as exc:
+        if not scope.is_legacy_all:
+            raise HTTPException(
+                status_code=503,
+                detail="Inspection Report checkpoint 执行器认证暂不可用。",
+            ) from exc
+    else:
+        payload.update({
+            "checkpointToken": token,
+            "checkpointPath": (
+                f"/api/automation-executor/{quote(AUTOMATION_ID, safe='')}"
+                f"/batches/{quote(str(attempt.get('batch_id') or ''), safe='')}/checkpoint"
+            ),
+            "checkpointTokenExpiresAt": datetime.fromtimestamp(
+                claims.expires_at,
+                tz=timezone.utc,
+            ).isoformat().replace("+00:00", "Z"),
+        })
+    return payload
 
 
 @router.post("/batches")
@@ -461,7 +516,7 @@ def create_attempt(
         )
         return {
             "ok": True,
-            "attempt": attempt_payload(attempt),
+            "attempt": _attempt_payload_with_checkpoint_capability(attempt, restarted_batch, scope),
             "batch": batch_payload(restarted_batch),
         }
 
@@ -474,7 +529,11 @@ def create_attempt(
         "message": "Inspection Report download attempt started",
         "started_at": datetime.utcnow(),
     }, scope=scope)
-    return {"ok": True, "attempt": attempt_payload(attempt), "batch": batch_payload(row)}
+    return {
+        "ok": True,
+        "attempt": _attempt_payload_with_checkpoint_capability(attempt, row, scope),
+        "batch": batch_payload(row),
+    }
 
 
 @router.post("/batches/{batch_id}/checkpoint")
@@ -537,6 +596,56 @@ def write_checkpoint(
         "batch": batch_payload(updated or row),
         "storedFiles": [stored_file_payload(file_row) for file_row in stored_files],
     }
+
+
+@executor_router.post("/batches/{batch_id}/checkpoint")
+def write_executor_checkpoint(
+    batch_id: str,
+    payload: InspectionReportCheckpointPayload,
+    checkpoint_token: str | None = Header(
+        default=None,
+        alias="X-TOS-Automation-Checkpoint-Token",
+    ),
+) -> dict:
+    try:
+        signing_key = resolve_automation_checkpoint_signing_key()
+        claims = verify_automation_checkpoint_capability(
+            signing_key,
+            str(checkpoint_token or ""),
+        )
+    except AutomationCheckpointCapabilityError as exc:
+        status_code = 503 if "signing key" in str(exc) else 401
+        detail = (
+            "Inspection Report checkpoint 执行器认证暂不可用。"
+            if status_code == 503
+            else "Inspection Report checkpoint 执行器令牌无效或已过期。"
+        )
+        raise HTTPException(status_code=status_code, detail=detail) from exc
+
+    expected_bindings = (
+        (claims.automation_id, AUTOMATION_ID),
+        (claims.batch_id, batch_id),
+        (claims.attempt_id, payload.attemptId.strip()),
+        (claims.run_id, payload.runId.strip()),
+    )
+    if any(expected != actual for expected, actual in expected_bindings):
+        raise HTTPException(
+            status_code=403,
+            detail="Inspection Report checkpoint 执行器令牌与当前批次不匹配。",
+        )
+
+    scope = (
+        LEGACY_LOCAL_DATA_SCOPE
+        if claims.visibility == "legacy_all"
+        else DataScope(
+            tenant_id=claims.tenant_id,
+            user_id=claims.user_id,
+            username=claims.username,
+            permissions=("tos.portal.use",),
+            visibility="owner",
+        )
+    )
+    return write_checkpoint(batch_id, payload, scope=scope)
 
 
 @router.post("/batches/{batch_id}/interrupt")
