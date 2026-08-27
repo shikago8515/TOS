@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.186](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.185...v1.0.0-beta.3.186) (2026-08-27)
+
+### 新增功能
+
+* **release:** 统一代码注释与发布中文规范 ([d17d1a7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d17d1a7b6088759d9c6d2997205009da9833ff7e))
+
 ## [1.0.0-beta.3.185](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.184...v1.0.0-beta.3.185) (2026-08-27)
 
 ### Features

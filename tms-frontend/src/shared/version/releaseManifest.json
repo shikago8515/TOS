@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.185",
-  "tag": "v1.0.0-beta.3.185",
-  "gitSha": "5bf23123727b6d08796c60b7cc60b5171d22951c",
+  "version": "1.0.0-beta.3.186",
+  "tag": "v1.0.0-beta.3.186",
+  "gitSha": "d17d1a7b6088759d9c6d2997205009da9833ff7e",
   "releaseDate": "2026-08-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.185",
+    "version": "1.0.0-beta.3.186",
     "date": "2026-08-27",
-    "noticeId": "2026-08-27-v1.0.0-beta.3.185",
+    "noticeId": "2026-08-27-v1.0.0-beta.3.186",
     "showPopup": true,
     "added": [
-      "secure cross-site process archive edge"
+      "统一代码注释与发布中文规范"
     ],
     "improved": [],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.185",
-    "version": "1.0.0-beta.3.185",
+    "noticeId": "v1.0.0-beta.3.186",
+    "version": "1.0.0-beta.3.186",
     "releaseDate": "2026-08-27",
     "showPopup": true,
     "level": "feature",
@@ -29,7 +29,7 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "secure cross-site process archive edge"
+          "统一代码注释与发布中文规范"
         ]
       }
     ]
