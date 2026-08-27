@@ -3659,9 +3659,9 @@ test('uses the semantic-release manifest as the server release update source whe
     releaseNotes: {
       version: '0.9.8-beta.3.3',
       date: '2026-06-13',
-      added: ['Add version manifest'],
+      added: ['添加版本清单'],
       improved: [],
-      fixed: ['Fix release record source'],
+      fixed: ['修复发布记录来源'],
       modules: [],
     },
     announcement: {
@@ -3670,9 +3670,9 @@ test('uses the semantic-release manifest as the server release update source whe
       releaseDate: '2026-06-13',
       showPopup: true,
       level: 'feature',
-      title: 'Release v0.9.8-beta.3.3',
+      title: '本次更新内容',
       groups: [
-        { title: 'Added', icon: 'sparkles', items: ['Add version manifest'] },
+        { title: '新增', icon: 'sparkles', items: ['添加版本清单'] },
       ],
     },
     artifacts: {
@@ -3686,7 +3686,7 @@ test('uses the semantic-release manifest as the server release update source whe
   const plan = await createServerPackage({
     repoRoot: root,
     dryRun: true,
-    gitInfo: { ...gitInfo, subject: 'fix: local deploy follow-up', author: 'Deploy Bot' },
+    gitInfo: { ...gitInfo, subject: 'fix: 补充本地部署', author: 'Deploy Bot' },
     now: new Date('2026-06-12T03:04:05.000Z'),
   })
 
@@ -3694,10 +3694,10 @@ test('uses the semantic-release manifest as the server release update source whe
   assert.equal(plan.releaseUpdateRecord.recordKey, 'release-v0.9.8-beta.3.3')
   assert.equal(plan.releaseUpdateRecord.version, '0.9.8-beta.3.3')
   assert.equal(plan.releaseUpdateRecord.releaseDate, '2026-06-13')
-  assert.equal(plan.releaseUpdateRecord.pageName, 'Version Release')
-  assert.equal(plan.releaseUpdateRecord.title, 'Release v0.9.8-beta.3.3')
+  assert.equal(plan.releaseUpdateRecord.pageName, '版本发布')
+  assert.equal(plan.releaseUpdateRecord.title, '发布 v0.9.8-beta.3.3')
   assert.equal(plan.releaseUpdateRecord.createdBy, 'release:semantic-release')
-  assert.match(plan.releaseUpdateRecord.description, /Add version manifest/)
+  assert.match(plan.releaseUpdateRecord.description, /添加版本清单/)
   assert.match(plan.releaseUpdateRecord.description, /abc123semanticrelease/)
   assert.deepEqual(plan.releaseAnnouncement, {
     noticeId: 'v0.9.8-beta.3.3',
@@ -3705,9 +3705,9 @@ test('uses the semantic-release manifest as the server release update source whe
     releaseDate: '2026-06-13',
     showPopup: true,
     level: 'feature',
-    title: 'Release v0.9.8-beta.3.3',
+    title: '本次更新内容',
     groups: [
-      { title: 'Added', icon: 'sparkles', items: ['Add version manifest'] },
+      { title: '新增', icon: 'sparkles', items: ['添加版本清单'] },
     ],
   })
 })

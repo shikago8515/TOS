@@ -614,10 +614,10 @@ function buildManifestReleaseUpdateRecord({ version, releaseNotes, releaseManife
     || formatShanghaiDate(now)
   const noteSummary = summarizeReleaseNotes(releaseNotes || {})
   const detailParts = [
-    `Release ${tag}`,
-    channel ? `Channel: ${channel}` : '',
-    gitSha ? `Commit: ${gitSha}` : '',
-    noteSummary ? `Release notes: ${noteSummary}` : `Version: ${version}`,
+    `发布 ${tag}`,
+    channel ? `通道：${channel}` : '',
+    gitSha ? `提交：${gitSha}` : '',
+    noteSummary ? `发布说明：${noteSummary}` : `版本：${version}`,
   ].filter(Boolean)
 
   return {
@@ -625,10 +625,10 @@ function buildManifestReleaseUpdateRecord({ version, releaseNotes, releaseManife
     version,
     releaseDate,
     category: 'improved',
-    pageName: 'Version Release',
+    pageName: '版本发布',
     pagePath: '/release-updates',
-    title: `Release ${tag || version}`.slice(0, 255),
-    description: `${detailParts.join('. ')}.`,
+    title: `发布 ${tag || version}`.slice(0, 255),
+    description: `${detailParts.join('；')}。`,
     createdBy: 'release:semantic-release',
   }
 }
@@ -701,7 +701,7 @@ function normalizeReleaseDate(value) {
 function buildReleaseUpdateDescription({ version, releaseNotes, gitInfo, subject }) {
   const notes = summarizeReleaseNotes(releaseNotes)
   const noteText = notes ? `更新内容：${notes}` : `版本：${version}`
-  return `由服务器部署自动记录：${subject}。${noteText}。Commit: ${gitInfo.shortSha}。`
+  return `由服务器部署自动记录：${subject}。${noteText}。提交：${gitInfo.shortSha}。`
 }
 
 function summarizeReleaseNotes(releaseNotes) {

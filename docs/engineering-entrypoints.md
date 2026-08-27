@@ -153,6 +153,7 @@ PoC 的本地回退是关闭 feature flag，并删除本地试验 worktree/branc
 - `POST /api/release-updates` 与 `POST /api/release-announcements` 由服务器环境变量 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 保护；`GET /api/release-updates` 与公告读取接口必须保持公开读取，避免版本页不可用。服务器私有 `.env` 保存令牌，服务器专用 Compose 将同名变量注入 `tos-backend`；`apply-server-update.sh` 只从已启动容器读取令牌到内存并且不得输出令牌值。缺少令牌时写接口保持 fail closed，部署只记录非阻断警告。
 - `semantic-release` 只在 Gitea `main` push 后由 `.gitea/workflows/tos-check.yml` 运行；发布环境使用 Gitea Actions 内置 `GITEA_TOKEN`，并同步暴露为 `TOS_GITEA_TOKEN`。`main` 作为 `beta.3` prerelease 分支，`stable` 仅作为 semantic-release 要求的稳定 release branch；发布基线以当前最新 `v*` release tag、`app-version.json` 和 `releaseManifest.json` 为准，不在文档中固定历史 bootstrap tag。
 - 普通功能、修复和文档清理不要手工维护 `releaseNotes.json` 或运行 `version:bump`；当前版本说明和 release manifest 由 `semantic-release` 根据 Conventional Commits 写入，服务器包生成前会校验版本一致，并在 manifest 存在时优先用它生成部署记录。
+- Conventional Commit 的类型与可选 scope 保留英文，冒号后的标题和正文使用中文；`semantic-release` 的 Release/CHANGELOG 分组以及自动发布提交说明也由配置生成中文。历史发布记录不回写。
 - 功能分支版本落后 Gitea `main` 时先同步主线；只有用户明确指定产品版本并提供可核验 release 元数据时才运行 `version:set`。执行后必须检查 Electron/helper/registry/automation app 等全部随包元数据的 diff。
 - 修改版本文件或重启后端后运行 `npm run check:backend-version`；非默认端口使用 `npm run check:backend-version -- http://127.0.0.1:<port>`。
 
