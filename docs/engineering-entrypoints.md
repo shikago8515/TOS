@@ -33,7 +33,7 @@
 | `bash scripts/server/configure-graceful-upstreams.sh ...` | 无中断发布 Nginx 一次性接入 | 默认只 dry-run；仅显式 `--apply` 才备份、原子替换、运行 `nginx -t` 并 reload |
 | `TOS_GRACEFUL_DEPLOY_ENABLED=1 bash scripts/server/deploy-gitea-main.sh` | 已接入服务器的无中断发布 | backend/frontend/identity 候选 `18001/18081/18090` 验证并切流，排空正式连接后 recreate，最终切回 `18000/18080/18089`；状态异常 fail closed |
 | `npm run server:deploy:beijing` | 北京测试服务器本机一键部署 | 在本机生成标准服务器包，上传到北京服务器 `/home/tosadmin/TOS-source/release/server/`，再通过 SSH 在北京服务器应用更新 |
-| `npm run dev:backend:restart` | 本地后端重启 | 使用工程脚本重启本机 `127.0.0.1:8000` 后端进程 |
+| `npm run dev:backend:restart` | 本地后端重启 | 先校验 Docker/Identity MinIO、Python、MySQL 与 Redis，再重启本机 `127.0.0.1:8000` 后端；前置检查失败时不停止已有后端 |
 | `npm run dev:identity` | 本地身份服务 | 先校验并确保独立头像 MinIO `127.0.0.1:19010` 可用，再在 `127.0.0.1:8080` 启动 Spring Boot；敏感配置只从 ignored `.env` 注入 |
 | `npm run cleanup:local:dry-run` | 本地运行产物清理预览 | 预览可清理的本地缓存、日志或运行产物，不删除文件 |
 | `npm run cleanup:local` | 本地运行产物清理 | 按清理脚本规则删除本地运行产物；执行前先用 dry-run 核对范围 |

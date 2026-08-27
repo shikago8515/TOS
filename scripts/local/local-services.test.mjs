@@ -217,10 +217,13 @@ test('dedicated identity MinIO stays loopback-only and receives credentials from
   ])
 
   assert.match(helper, /http:\/\/127\.0\.0\.1:\$\(\$script:IdentityMinioApiPort\)/)
-  assert.match(helper, /--env-file \$resolvedEnvironmentPath/)
+  assert.match(helper, /"--env-file", \('\"\{0\}\"' -f \$resolvedEnvironmentPath\)/)
   assert.match(helper, /minio\/health\/live/)
-  assert.match(helper, /\$ErrorActionPreference = "Continue"/)
-  assert.match(helper, /\$imageInspectExitCode = \$LASTEXITCODE/)
+  assert.match(helper, /function Invoke-TosNativeCommandSilently/)
+  assert.match(helper, /Start-Process[\s\S]*-WindowStyle Hidden[\s\S]*-RedirectStandardError/)
+  assert.match(helper, /\$imageInspectExitCode = Invoke-TosNativeCommandSilently/)
+  assert.doesNotMatch(helper, /\$ErrorActionPreference = "Continue"/)
+  assert.doesNotMatch(helper, /[^\x00-\x7F]/, 'Windows PowerShell 5.1 requires this BOM-less helper to stay ASCII')
   assert.doesNotMatch(helper, /MINIO_ROOT_(?:USER|PASSWORD)\s*=/)
   assert.match(compose, /127\.0\.0\.1:19010:9000/)
   assert.match(compose, /127\.0\.0\.1:19011:9001/)
@@ -228,6 +231,22 @@ test('dedicated identity MinIO stays loopback-only and receives credentials from
   assert.match(compose, /MINIO_ROOT_PASSWORD: \$\{TOS_IDENTITY_MINIO_SECRET_KEY:/)
   assert.match(exampleEnvironment, /TOS_IDENTITY_MINIO_ENDPOINT=http:\/\/127\.0\.0\.1:19010/)
   assert.match(exampleEnvironment, /TOS_IDENTITY_MINIO_MANAGED_LOCAL=true/)
+})
+
+test('native command probe returns an exit code without leaking stderr as a PowerShell error', () => {
+  const escapePowerShell = (value) => value.replaceAll("'", "''")
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    `. '${escapePowerShell(identityMinioPath)}'`,
+    '$exitCode = Invoke-TosNativeCommandSilently -FilePath $env:ComSpec -ArgumentList @("/d", "/c", "echo private-native-error 1>&2 & exit /b 7")',
+    'if ($exitCode -ne 7) { throw "unexpected exit code" }',
+    'Write-Output "controlled-exit=$exitCode"',
+  ].join('; ')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { encoding: 'utf8' })
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /controlled-exit=7/)
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /private-native-error|NativeCommandError/)
 })
 
 test('PowerShell launcher statically locks endpoints, ownership and bounded runtime artifacts', async () => {

@@ -27,6 +27,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/start-local-se
 npm run dev
 ```
 
+单独运行 `npm run dev:backend:restart` 时，工程脚本会先确保 Identity MinIO 可用，
+并校验本机 Python、`127.0.0.1:3307` MySQL 与 `127.0.0.1:6380` Redis；只有前置检查
+全部通过后才停止并重启 `127.0.0.1:8000` 后端。前置检查失败时，已有健康后端保持运行，
+避免本机依赖故障把开发环境变成半停止状态。需要只诊断运行时依赖、不启动应用进程时可运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/start-local-services.ps1 -ValidateRuntimePrerequisitesOnly
+```
+
 若 IntelliJ 已运行本模块的健康 `TosIdentityApplication`，可显式复用它：
 
 ```powershell

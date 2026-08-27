@@ -146,6 +146,35 @@ test('backend restart delegates to the observer-aware local service launcher', (
   })
 })
 
+test('backend restart can validate runtime prerequisites before stopping the current backend', async () => {
+  assert.deepEqual(buildLocalServicesLauncherOptions({
+    repoRoot,
+    reuseIdentity: true,
+    validateRuntimePrerequisitesOnly: true,
+  }), {
+    command: 'powershell.exe',
+    args: [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      join(repoRoot, 'scripts', 'local', 'start-local-services.ps1'),
+      '-RepoRoot',
+      repoRoot,
+      '-EnableRunObserver',
+      '-UseExistingIdentity',
+      '-ValidateRuntimePrerequisitesOnly',
+    ],
+    cwd: repoRoot,
+  })
+
+  const source = await readFile(join(repoRoot, 'scripts', 'engineering', 'restart-local-backend.mjs'), 'utf8')
+  assert.ok(
+    source.indexOf('validateRuntimePrerequisitesOnly: true') < source.indexOf('await stopWindowsProcess(listener.pid)'),
+    'runtime prerequisite validation must happen before the existing backend is stopped',
+  )
+})
+
 test('wraps PowerShell snippets with explicit success exit handling', () => {
   const command = buildPowerShellCommand('Write-Output "ok"')
 

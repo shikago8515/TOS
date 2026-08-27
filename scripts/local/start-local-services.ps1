@@ -4,6 +4,7 @@ param(
     [ValidateSet("", "smtp", "identity", "observer", "backend")]
     [string]$InternalService = "",
     [switch]$ValidateConfigurationOnly,
+    [switch]$ValidateRuntimePrerequisitesOnly,
     [switch]$UseExistingIdentity,
     [switch]$EnableRunObserver,
     [switch]$DisableRunObserver
@@ -14,6 +15,9 @@ Set-StrictMode -Version Latest
 
 if ($EnableRunObserver -and $DisableRunObserver) {
     throw "-EnableRunObserver and -DisableRunObserver cannot be used together."
+}
+if ($ValidateConfigurationOnly -and $ValidateRuntimePrerequisitesOnly) {
+    throw "Configuration-only and runtime-prerequisite validation cannot be requested together."
 }
 # Run Observer is part of the normal local stack. Keep the legacy enable switch
 # for existing commands, while requiring an explicit opt-out for constrained
@@ -973,6 +977,10 @@ function Invoke-LocalServiceStart {
     [void](Get-BackendPython -Root $Root)
     Test-TcpDependency -Port 3307 -Name "Local MySQL"
     Test-TcpDependency -Port 6380 -Name "Local Redis"
+    if ($ValidateRuntimePrerequisitesOnly) {
+        Write-Output "Local runtime prerequisite validation passed; no application services were started."
+        return
+    }
     $states = Assert-ServicePortsAvailableOrOwned -Root $Root -AllowExistingIdentity:$UseExistingIdentity -UseLocalSmtpSink:$useLocalSmtpSink -IncludeRunObserver:$EnableRunObserver
     if ($EnableRunObserver) {
         if ($states.observer -eq "owned" -and -not (Test-Path -LiteralPath (Get-TosLocalRunObserverEnvironmentPath -RepoRoot $Root) -PathType Leaf)) {

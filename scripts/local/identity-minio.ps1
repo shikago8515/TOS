@@ -63,6 +63,32 @@ function Assert-TosIdentityMinioConfiguration {
     [void](Get-TosIdentityMinioConfiguration -Values $Values)
 }
 
+function Invoke-TosNativeCommandSilently {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList
+    )
+
+    $stdoutPath = [System.IO.Path]::GetTempFileName()
+    $stderrPath = [System.IO.Path]::GetTempFileName()
+    try {
+        $process = Start-Process `
+            -FilePath $FilePath `
+            -ArgumentList $ArgumentList `
+            -WindowStyle Hidden `
+            -Wait `
+            -PassThru `
+            -RedirectStandardOutput $stdoutPath `
+            -RedirectStandardError $stderrPath
+        return [int]$process.ExitCode
+    }
+    finally {
+        Remove-Item -LiteralPath $stdoutPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $stderrPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Ensure-TosLocalIdentityMinio {
     [CmdletBinding()]
     param(
@@ -79,19 +105,14 @@ function Ensure-TosLocalIdentityMinio {
     }
 
     $docker = Get-Command docker.exe -ErrorAction Stop
-    $previousErrorAction = $ErrorActionPreference
-    try {
-        # Windows PowerShell 5.1 会先把原生 stderr 转成 ErrorRecord；
-        # 镜像探测失败属于预期分支，应统一由下方脱敏错误处理。
-        $ErrorActionPreference = "Continue"
-        & $docker.Source compose version 2>$null | Out-Null
-        $composeExitCode = $LASTEXITCODE
-        & $docker.Source image inspect $script:IdentityMinioImage 2>$null | Out-Null
-        $imageInspectExitCode = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $previousErrorAction
-    }
+    # Keep native stderr out of the Windows PowerShell 5.1 ErrorRecord stream.
+    # Only the exit code reaches the fixed, sanitized diagnostics below.
+    $composeExitCode = Invoke-TosNativeCommandSilently `
+        -FilePath $docker.Source `
+        -ArgumentList @("compose", "version")
+    $imageInspectExitCode = Invoke-TosNativeCommandSilently `
+        -FilePath $docker.Source `
+        -ArgumentList @("image", "inspect", $script:IdentityMinioImage)
     if ($composeExitCode -ne 0) {
         throw "Docker Compose is required to start the local identity MinIO."
     }
@@ -100,12 +121,16 @@ function Ensure-TosLocalIdentityMinio {
     }
 
     $composePath = Join-Path $PSScriptRoot "identity-minio.compose.yml"
-    & $docker.Source compose `
-        --project-name $script:IdentityMinioProject `
-        --env-file $resolvedEnvironmentPath `
-        --file $composePath `
-        up --detach --pull never | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $composeUpExitCode = Invoke-TosNativeCommandSilently `
+        -FilePath $docker.Source `
+        -ArgumentList @(
+            "compose",
+            "--project-name", $script:IdentityMinioProject,
+            "--env-file", ('"{0}"' -f $resolvedEnvironmentPath),
+            "--file", ('"{0}"' -f $composePath),
+            "up", "--detach", "--pull", "never"
+        )
+    if ($composeUpExitCode -ne 0) {
         throw "Unable to start the dedicated local identity MinIO container."
     }
 

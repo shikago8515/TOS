@@ -67,6 +67,7 @@ export function buildBackendStartOptions({
 export function buildLocalServicesLauncherOptions({
   repoRoot = defaultRepoRoot,
   reuseIdentity = false,
+  validateRuntimePrerequisitesOnly = false,
 } = {}) {
   const args = [
     '-NoProfile',
@@ -80,6 +81,9 @@ export function buildLocalServicesLauncherOptions({
   ]
   if (reuseIdentity) {
     args.push('-UseExistingIdentity')
+  }
+  if (validateRuntimePrerequisitesOnly) {
+    args.push('-ValidateRuntimePrerequisitesOnly')
   }
   return {
     command: 'powershell.exe',
@@ -109,6 +113,15 @@ export async function restartLocalBackend({
   const expectedVersion = await readExpectedVersion(repoRoot)
   const existingBackend = await readBackendPayload(fetchImpl, backendUrl)
   const listener = await findWindowsListener(defaultHost, port)
+  const identityListener = await findWindowsListener(defaultHost, 8080)
+  const reuseIdentity = Boolean(identityListener)
+
+  const preflightOptions = buildLocalServicesLauncherOptions({
+    repoRoot,
+    reuseIdentity,
+    validateRuntimePrerequisitesOnly: true,
+  })
+  await runLocalServicesLauncher(preflightOptions)
 
   if (listener) {
     if (!existingBackend.ok) {
@@ -127,10 +140,9 @@ export async function restartLocalBackend({
     await waitForPortRelease(port)
   }
 
-  const identityListener = await findWindowsListener(defaultHost, 8080)
   const startOptions = buildLocalServicesLauncherOptions({
     repoRoot,
-    reuseIdentity: Boolean(identityListener),
+    reuseIdentity,
   })
   await runLocalServicesLauncher(startOptions)
 
