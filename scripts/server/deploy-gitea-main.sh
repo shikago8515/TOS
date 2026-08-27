@@ -7,6 +7,12 @@ BRANCH="${TOS_DEPLOY_BRANCH:-main}"
 SOURCE_DIR="${TOS_SOURCE_DIR:-$HOME/TOS-source}"
 DEPLOY_ROOT="${TOS_DEPLOY_ROOT:-$HOME/TOS}"
 DEPLOY_ID="${TOS_DEPLOY_ID:-$(date +%Y%m%d%H%M%S)}"
+GRACEFUL_DEPLOY_ENABLED="${TOS_GRACEFUL_DEPLOY_ENABLED:-0}"
+
+case "$GRACEFUL_DEPLOY_ENABLED" in
+  0|1) ;;
+  *) echo "TOS_GRACEFUL_DEPLOY_ENABLED must be exactly 0 or 1" >&2; exit 1 ;;
+esac
 
 log() {
   printf '\n[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
@@ -36,6 +42,21 @@ wait_for_command() {
     sleep "$delay"
     attempt=$((attempt + 1))
   done
+}
+
+run_server_package_tests() {
+  local -a unset_args=()
+  local variable_name
+
+  # 发布参数属于被测脚本的外部输入；测试夹具必须在干净环境中自行声明输入，
+  # 否则实际部署使用的 overlay、端口或灰度开关会污染测试结果。
+  while IFS='=' read -r variable_name _; do
+    if [[ "$variable_name" == TOS_* ]]; then
+      unset_args+=(-u "$variable_name")
+    fi
+  done < <(env)
+
+  env "${unset_args[@]}" npm run test:server-package
 }
 
 require_command git
@@ -103,7 +124,7 @@ else
 fi
 
 log "Running deployment package checks"
-npm run test:server-package
+run_server_package_tests
 npm run server:package:dry-run
 
 if [ "${TOS_RUN_DEPLOY_TESTS:-0}" = "1" ]; then
@@ -137,7 +158,11 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 tar -xzf "$TARGET_PKG" -C "$WORK"
 
-PKG="$TARGET_PKG" DEPLOY_ID="$DEPLOY_ID" TOS_ROOT="$DEPLOY_ROOT" bash "$WORK/deploy/apply-server-update.sh"
+PKG="$TARGET_PKG" \
+DEPLOY_ID="$DEPLOY_ID" \
+TOS_ROOT="$DEPLOY_ROOT" \
+TOS_GRACEFUL_DEPLOY_ENABLED="$GRACEFUL_DEPLOY_ENABLED" \
+bash "$WORK/deploy/apply-server-update.sh"
 
 log "Verifying deployed services"
 sudo docker compose -f docker-compose.tos.yml ps

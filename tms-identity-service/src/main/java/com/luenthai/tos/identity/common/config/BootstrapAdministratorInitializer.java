@@ -3,12 +3,19 @@ package com.luenthai.tos.identity.common.config;
 import com.luenthai.tos.identity.user.service.UserCommandService;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * 空库启动时从环境变量引导首个平台管理员，缺少任一凭据即 fail-fast。
  */
 @Component
+@ConditionalOnProperty(
+        prefix = "identity",
+        name = "candidate-safe-mode",
+        havingValue = "false",
+        matchIfMissing = true
+)
 public class BootstrapAdministratorInitializer implements ApplicationRunner {
 
     private final IdentityProperties properties;

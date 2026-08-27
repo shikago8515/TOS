@@ -85,18 +85,33 @@ export async function publish(pluginConfig = {}, context = {}) {
     nextRelease: context.nextRelease,
   })
 
-  const response = await fetchImpl(request.url, {
+  const requestOptions = {
     method: 'POST',
     headers: request.headers,
     body: JSON.stringify(request.body),
-  })
-  const text = await response.text()
-
-  if (!response.ok) {
-    throw new Error(`Gitea Release creation failed: HTTP ${response.status} ${sanitizeResponseText(text)}`)
   }
 
-  context.logger?.log?.(`Created Gitea Release ${request.body.tag_name}.`)
+  // Gitea 在 tag push 后异步写入 tag 记录；首次 POST 可能与该写入竞争并返回 500。
+  // 同一 tag 再次 POST 会由 Gitea 的 CreateRelease 路由把 tag 记录转换为正式 Release。
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const response = await fetchImpl(request.url, requestOptions)
+
+    if (response.ok) {
+      context.logger?.log?.(`Created Gitea Release ${request.body.tag_name}.`)
+      return
+    }
+    if (response.status === 500 && attempt === 1) {
+      context.logger?.warn?.(
+        `Gitea Release creation returned HTTP 500 for ${request.body.tag_name}; retrying once.`,
+      )
+      continue
+    }
+
+    const text = await readResponseTextSafely(response)
+    throw new Error(
+      `Gitea Release creation failed: HTTP ${response.status} ${sanitizeResponseText(text, [token])}`,
+    )
+  }
 }
 
 export function buildTosReleaseNotes({
@@ -510,8 +525,24 @@ function currentShanghaiDate() {
   return `${values.year}-${values.month}-${values.day}`
 }
 
-function sanitizeResponseText(text) {
-  return String(text || '')
+async function readResponseTextSafely(response) {
+  try {
+    return await response.text()
+  } catch {
+    return ''
+  }
+}
+
+function sanitizeResponseText(text, secrets = []) {
+  let sanitized = String(text || '')
+  for (const secret of secrets) {
+    const normalizedSecret = String(secret || '')
+    if (normalizedSecret) {
+      sanitized = sanitized.split(normalizedSecret).join('[redacted]')
+    }
+  }
+
+  return sanitized
     .replace(/[A-Za-z0-9_=-]{24,}/g, '[redacted]')
     .slice(0, 500)
 }

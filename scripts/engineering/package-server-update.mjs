@@ -27,6 +27,20 @@ const edgeConfiguratorPath = {
   source: 'scripts/server/configure-beijing-integrated-http-edge.sh',
   target: 'deploy/configure-beijing-integrated-http-edge.sh',
 }
+const gracefulDeployPaths = [
+  {
+    source: 'scripts/server/graceful-deploy-lib.sh',
+    target: 'deploy/graceful-deploy-lib.sh',
+  },
+  {
+    source: 'scripts/server/configure-graceful-upstreams.sh',
+    target: 'deploy/configure-graceful-upstreams.sh',
+  },
+  {
+    source: 'deploy/nginx/tos-active-upstreams.conf.example',
+    target: 'deploy/nginx/tos-active-upstreams.conf.example',
+  },
+]
 
 const deployablePaths = [
   'app-version.json',
@@ -166,7 +180,10 @@ export async function createServerPackage({
     }),
     archivePath: dryRun ? null : archivePath,
     stagingRoot: null,
-    includedPaths: [...deployablePaths],
+    includedPaths: [
+      ...deployablePaths,
+      ...gracefulDeployPaths.map(({ target }) => target),
+    ],
   }
 
   if (dryRun) {
@@ -246,6 +263,14 @@ async function stageDeployableFiles({ repoRoot, stagingRoot, manifest }) {
     edgeConfiguratorPath.source,
     edgeConfiguratorPath.target,
   )
+  for (const gracefulPath of gracefulDeployPaths) {
+    await copyTextFileWithLf(
+      repoRoot,
+      stagingRoot,
+      gracefulPath.source,
+      gracefulPath.target,
+    )
+  }
   const migrationTools = []
   for (const tool of migrationToolPaths) {
     await copyTextFileWithLf(repoRoot, stagingRoot, tool.source, tool.target)
@@ -375,6 +400,9 @@ async function assertDeployablePathsExist(repoRoot) {
     resolve(repoRoot, edgeConfiguratorPath.source),
     edgeConfiguratorPath.source,
   )
+  for (const gracefulPath of gracefulDeployPaths) {
+    await assertPathExists(resolve(repoRoot, gracefulPath.source), gracefulPath.source)
+  }
   for (const tool of migrationToolPaths) {
     await assertPathExists(resolve(repoRoot, tool.source), tool.source)
   }

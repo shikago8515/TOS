@@ -30,6 +30,8 @@
 | `npm run release:updates:check-local` | 本地版本记录缓存检查 | 检查前端 fallback 与后端默认 seed 是否一致 |
 | `npm run server:package:dry-run` | 服务器包计划检查 | 校验版本、更新内容和包清单，不生成正式包 |
 | `npm run server:package` | 服务器更新包生成 | 校验 clean worktree，只在发布端构建一次服务器前端，把 `dist` 文件集合与 SHA-256 写入 manifest，并生成 `release/server/tos-server-update-*.tar.gz`；同一版本跨服务器发布必须复用这一个包 |
+| `bash scripts/server/configure-graceful-upstreams.sh ...` | 无中断发布 Nginx 一次性接入 | 默认只 dry-run；仅显式 `--apply` 才备份、原子替换、运行 `nginx -t` 并 reload |
+| `TOS_GRACEFUL_DEPLOY_ENABLED=1 bash scripts/server/deploy-gitea-main.sh` | 已接入服务器的无中断发布 | backend/frontend/identity 候选 `18001/18081/18090` 验证并切流，排空正式连接后 recreate，最终切回 `18000/18080/18089`；状态异常 fail closed |
 | `npm run server:deploy:beijing` | 北京测试服务器本机一键部署 | 在本机生成标准服务器包，上传到北京服务器 `/home/tosadmin/TOS-source/release/server/`，再通过 SSH 在北京服务器应用更新 |
 | `npm run dev:backend:restart` | 本地后端重启 | 使用工程脚本重启本机 `127.0.0.1:8000` 后端进程 |
 | `npm run dev:identity` | 本地身份服务 | 先校验并确保独立头像 MinIO `127.0.0.1:19010` 可用，再在 `127.0.0.1:8080` 启动 Spring Boot；敏感配置只从 ignored `.env` 注入 |
@@ -95,6 +97,7 @@ node scripts/engineering/run-checks.mjs source-diagnostics
 - 发布、打包、更新清单和安装包校验仍按 `tms-electron-app/README.md` 与 `AGENTS.md` 的发布敏感规则单独执行。
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
 - 包内 `apply-server-update.sh` 禁止构建 `tos-frontend`；它要求已有前端镜像，使用 `up -d --no-build` 后将包内唯一 `dist` 原样同步到运行容器，并按 manifest 逐文件校验。同一版本发布东莞和北京时只生成一次包，先东莞后北京复用相同 `.tar.gz` 和 `.sha256`，第二台服务器不得重新打包。
+- 服务器应用脚本默认兼容原 recreate 路径。`TOS_GRACEFUL_DEPLOY_ENABLED=1` 只允许用于已完成 backend/frontend/identity active-upstream 一次性配置和回滚演练的服务器；identity 候选固定使用 loopback `18090`，包内会携带函数库、配置器和示例 upstream，但不携带真实 Nginx 站点。当前自己的测试服务器用于 graceful 验收，北京服务器未启用且本任务不部署。
 - 标准服务器包包含 `tms-identity-service` 源码和 `deploy/tos-identity/` 运维模板。应用脚本要求服务器私有 Compose 必须定义 `tos-identity`，并要求部署进程提供 portal、identity、独立 Cloudreve 的三个 HTTPS 公开 URL；本地 readiness 与三个公开探针全部通过后才报告成功。首次上线需先按 `deploy/tos-identity/README.md` 配置私有环境变量、Redis、SMTP、Nginx、DNS 和 HTTPS。
 - Windows 上的 `server:deploy:beijing` 包装器优先使用 PATH 中可用的 `pwsh.exe`，未安装 PowerShell 7 时回退到 `powershell.exe`。部署源码以非可执行 `.ps1.txt` 保存，由 Node 校验参数后通过 stdin 交给非交互 PowerShell，避免端点防护删除仓库源文件；脚本本身继续保持 PowerShell 5.1 兼容。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。

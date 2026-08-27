@@ -6,6 +6,8 @@ services:
     build:
       context: ./tms-identity-service
       dockerfile: Dockerfile.prebuilt
+      args:
+        TOS_IDENTITY_RUNTIME_BASE: ${TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine}
     # 全量部署的私有基础 Compose 曾把 JRE 基础镜像当成服务镜像，
     # 并通过 command + JAR 挂载启动身份服务。预构建镜像已经把受测
     # JAR 固化为 /app/app.jar，因此这里必须显式覆盖旧镜像，并清除

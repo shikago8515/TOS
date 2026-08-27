@@ -18,16 +18,66 @@ IDENTITY_LOCAL_READINESS_URL="${TOS_IDENTITY_LOCAL_READINESS_URL:-http://127.0.0
 ALLOW_SAME_ORIGIN_CLOUDREVE="${TOS_ALLOW_SAME_ORIGIN_CLOUDREVE:-0}"
 ALLOW_INSECURE_HTTP="${TOS_ALLOW_INSECURE_HTTP:-0}"
 USE_PREBUILT_IDENTITY_JAR="${TOS_USE_PREBUILT_IDENTITY_JAR:-0}"
+IDENTITY_RUNTIME_BASE="${TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine}"
 ENABLE_FASTAPI_IDENTITY="${TOS_ENABLE_FASTAPI_IDENTITY:-0}"
 ENABLE_IDENTITY_MINIO_SHARED="${TOS_ENABLE_IDENTITY_MINIO_SHARED:-0}"
+GRACEFUL_DEPLOY_ENABLED="${TOS_GRACEFUL_DEPLOY_ENABLED:-0}"
+PRESERVE_RUN_OBSERVER="${TOS_PRESERVE_RUN_OBSERVER:-0}"
+VALIDATE_CANDIDATES_BEFORE_SWITCH="${TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH:-0}"
 PUBLIC_PROBE_ORIGIN="${TOS_PUBLIC_PROBE_ORIGIN:-}"
 PORTAL_PROBE_URL=""
+BACKEND_INSTALLER_PROBE_URL=""
 IDENTITY_PROBE_BASE_URL=""
 CLOUDREVE_PROBE_BASE_URL=""
 PUBLIC_CURL_PROTOCOL="=https"
 PERSISTENCE_PREFLIGHT_ERROR="Backend data persistence preflight failed."
 PERSISTENCE_VERIFICATION_ERROR="Backend data persistence verification failed."
 FRONTEND_DIST_FILE_COUNT=""
+VALIDATION_CANDIDATE_NAMES=()
+VALIDATION_CANDIDATE_IDS=()
+VALIDATED_BACKEND_IMAGE_ID=""
+VALIDATED_FRONTEND_IMAGE_ID=""
+VALIDATED_IDENTITY_IMAGE_ID=""
+PRESERVED_RUN_OBSERVER_CONTAINER_ID=""
+PRESERVED_RUN_OBSERVER_IMAGE_ID=""
+
+case "$GRACEFUL_DEPLOY_ENABLED" in
+  0|1) ;;
+  *) echo "TOS_GRACEFUL_DEPLOY_ENABLED must be exactly 0 or 1" >&2; exit 1 ;;
+esac
+case "$PRESERVE_RUN_OBSERVER" in
+  0|1) ;;
+  *) echo "TOS_PRESERVE_RUN_OBSERVER must be exactly 0 or 1" >&2; exit 1 ;;
+esac
+case "$VALIDATE_CANDIDATES_BEFORE_SWITCH" in
+  0|1) ;;
+  *) echo "TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH must be exactly 0 or 1" >&2; exit 1 ;;
+esac
+
+initialize_public_probe_dir() {
+  PUBLIC_PROBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tos-public-probe.XXXXXX")"
+  trap cleanup_public_probe_dir EXIT
+}
+
+cleanup_public_probe_dir() {
+  cleanup_validation_candidates_best_effort || true
+  if [ -z "${PUBLIC_PROBE_DIR:-}" ] || [ ! -d "$PUBLIC_PROBE_DIR" ]; then
+    return 0
+  fi
+  rm -f -- \
+    "$PUBLIC_PROBE_DIR/tos-portal.body" \
+    "$PUBLIC_PROBE_DIR/tos-portal.headers" \
+    "$PUBLIC_PROBE_DIR/backend-installer-versions.body" \
+    "$PUBLIC_PROBE_DIR/backend-installer-versions.headers" \
+    "$PUBLIC_PROBE_DIR/identity-readiness.body" \
+    "$PUBLIC_PROBE_DIR/identity-capabilities.body" \
+    "$PUBLIC_PROBE_DIR/identity-capabilities.headers" \
+    "$PUBLIC_PROBE_DIR/identity-login-write.body" \
+    "$PUBLIC_PROBE_DIR/identity-login-write.headers" \
+    "$PUBLIC_PROBE_DIR/cloudreve-ping.body" \
+    "$PUBLIC_PROBE_DIR/cloudreve-ping.headers"
+  rmdir -- "$PUBLIC_PROBE_DIR" 2>/dev/null || true
+}
 
 fail_persistence_preflight() {
   echo "$PERSISTENCE_PREFLIGHT_ERROR" >&2
@@ -356,6 +406,20 @@ PY
     return 1
   fi
   PORTAL_PROBE_URL="${PUBLIC_PROBE_URLS[0]}"
+  BACKEND_INSTALLER_PROBE_URL="$(python3 - "$PORTAL_PROBE_URL" <<'PY'
+from urllib.parse import urlsplit, urlunsplit
+import sys
+
+parsed = urlsplit(sys.argv[1])
+print(urlunsplit((
+    parsed.scheme,
+    parsed.netloc,
+    "/tos/desktop-api/api/system/config/installer-versions",
+    "",
+    "",
+)))
+PY
+)"
   IDENTITY_PROBE_BASE_URL="${PUBLIC_PROBE_URLS[1]}"
   CLOUDREVE_PROBE_BASE_URL="${PUBLIC_PROBE_URLS[2]}"
 
@@ -452,6 +516,35 @@ has_tos_title = re.search(r"<title[^>]*>\s*TOS\s*</title>", html, flags=re.IGNOR
 if not has_app_mount or not has_tos_title:
     raise SystemExit("public portal did not return the TOS application shell")
 PY
+}
+
+verify_public_backend_installer_versions() {
+  probe_public_200_without_authelia \
+    "backend installer versions" \
+    "$BACKEND_INSTALLER_PROBE_URL" \
+    "backend-installer-versions" \
+    && python3 - \
+      "$PUBLIC_PROBE_DIR/backend-installer-versions.headers" \
+      "$PUBLIC_PROBE_DIR/backend-installer-versions.body" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+headers = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+if not re.search(r"^content-type:\s*application/(?:[a-z0-9.+-]*\+)?json(?:\s*;|\s*$)", headers, re.I | re.M):
+    raise SystemExit("backend installer versions did not return a JSON content type")
+try:
+    json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    raise SystemExit("backend installer versions did not return valid JSON") from error
+PY
+}
+
+verify_public_active_tos_routes() {
+  wait_for_command "public TOS portal" verify_public_tos_portal \
+    && wait_for_command "public backend installer versions" verify_public_backend_installer_versions \
+    && wait_for_command "public identity capabilities" verify_public_identity_capabilities
 }
 
 verify_local_identity_readiness() {
@@ -759,6 +852,10 @@ case "$RUN_OBSERVER_ENABLED" in
     exit 1
     ;;
 esac
+if [ "$PRESERVE_RUN_OBSERVER" = "1" ] && [ "$RUN_OBSERVER_ENABLED" != "1" ]; then
+  echo "TOS_PRESERVE_RUN_OBSERVER=1 requires TOS_RUN_OBSERVER_ENABLED=1" >&2
+  exit 1
+fi
 
 RUN_OBSERVER_SERVICE=""
 RUN_OBSERVER_ENV_FILE=""
@@ -871,7 +968,11 @@ PY
     echo "Refusing server update: Run Observer overlay must extend the existing tos-backend service" >&2
     exit 1
   fi
-  RUN_OBSERVER_SERVICE="run-observer"
+  if [ "$PRESERVE_RUN_OBSERVER" = "0" ]; then
+    RUN_OBSERVER_SERVICE="run-observer"
+  else
+    echo "Preserving the active Run Observer service and source during this deployment."
+  fi
 else
   : # AI monitoring will not be reported as active unless Run Observer is enabled.
 fi
@@ -946,6 +1047,21 @@ sync_prebuilt_frontend_dist() {
   echo "Frontend runtime now matches the single prebuilt dist ($FRONTEND_DIST_FILE_COUNT files)."
 }
 
+docker_compose_with_identity_runtime() {
+  # sudo 默认会清理自定义环境变量，因此需在提权后显式注入非敏感的镜像引用。
+  sudo env "TOS_IDENTITY_RUNTIME_BASE=$IDENTITY_RUNTIME_BASE" docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
+}
+
+if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ] || [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
+  test -f "$SRC/deploy/graceful-deploy-lib.sh" || {
+    echo "Missing candidate validation library in package" >&2
+    exit 1
+  }
+  TOS_GRACEFUL_DEPLOY_ID="$DEPLOY_ID"
+  # shellcheck source=scripts/server/graceful-deploy-lib.sh
+  source "$SRC/deploy/graceful-deploy-lib.sh"
+fi
+
 resolve_backend_image_reference() {
   local compose_json=""
   compose_json="$(docker_compose config --format json 2>/dev/null)" || return 1
@@ -972,13 +1088,451 @@ print(image, end="")
 '
 }
 
+verify_formal_backend_contracts() {
+  if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
+    test "$(docker_compose exec -T tos-backend printenv TOS_FASTAPI_IDENTITY_MODE)" = server
+    docker_compose exec -T tos-backend sh -lc 'test "${#TOS_FASTAPI_PROXY_SECRET}" -ge 32'
+  fi
+  if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
+    BACKEND_CONTAINER_ID=""
+    if ! read_single_nonempty_command_line \
+      BACKEND_CONTAINER_ID \
+      docker_compose ps -q tos-backend; then
+      fail_persistence_verification
+    fi
+    if ! [[ "$BACKEND_CONTAINER_ID" =~ ^[0-9a-f]{64}$ ]]; then
+      fail_persistence_verification
+    fi
+    if ! sudo docker inspect "$BACKEND_CONTAINER_ID" 2>/dev/null \
+      | python3 "$SRC/deploy/validate-backend-persistence.py" \
+        --input-kind inspect \
+        "${PERSISTENCE_VALIDATOR_ARGS[@]}" \
+        --expected-image-id "$BACKEND_EXPECTED_IMAGE_ID" >/dev/null 2>&1; then
+      if ! quarantine_backend_container "$BACKEND_CONTAINER_ID"; then
+        fail_persistence_verification
+      fi
+      fail_persistence_verification
+    fi
+  fi
+}
+
+remove_started_graceful_candidates() {
+  local backend_container_id="${1:-}"
+  local frontend_container_id="${2:-}"
+  local identity_container_id="${3:-}"
+  if graceful_is_container_id "$backend_container_id"; then
+    sudo docker rm -f "$backend_container_id" >/dev/null 2>&1 || true
+  fi
+  if graceful_is_container_id "$frontend_container_id"; then
+    sudo docker rm -f "$frontend_container_id" >/dev/null 2>&1 || true
+  fi
+  if graceful_is_container_id "$identity_container_id"; then
+    sudo docker rm -f "$identity_container_id" >/dev/null 2>&1 || true
+  fi
+}
+
+verify_formal_service_image() {
+  local service="$1"
+  local expected_image_id="$2"
+  local container_id=""
+  local actual_image_id=""
+
+  graceful_is_image_id "$expected_image_id" || {
+    echo "Invalid validated image id for $service" >&2
+    return 1
+  }
+  if [ "$service" = "tos-identity" ]; then
+    read_single_nonempty_command_line \
+      container_id \
+      docker_compose_with_identity_runtime ps -q "$service" || return 1
+  else
+    read_single_nonempty_command_line \
+      container_id \
+      docker_compose ps -q "$service" || return 1
+  fi
+  graceful_is_container_id "$container_id" || {
+    echo "Invalid formal container id for $service" >&2
+    return 1
+  }
+  read_single_nonempty_command_line \
+    actual_image_id \
+    sudo docker inspect --format '{{.Image}}' "$container_id" || return 1
+  if ! graceful_is_image_id "$actual_image_id" || [ "$actual_image_id" != "$expected_image_id" ]; then
+    echo "Formal container image does not match the validated image for $service" >&2
+    return 1
+  fi
+}
+
+verify_formal_service_images() {
+  verify_formal_service_image tos-backend "$VALIDATED_BACKEND_IMAGE_ID" || return 1
+  verify_formal_service_image tos-frontend "$VALIDATED_FRONTEND_IMAGE_ID" || return 1
+  verify_formal_service_image tos-identity "$VALIDATED_IDENTITY_IMAGE_ID" || return 1
+}
+
+cleanup_validation_candidates_best_effort() {
+  local candidate_id=""
+  local candidate_name=""
+  for candidate_id in "${VALIDATION_CANDIDATE_IDS[@]}"; do
+    if graceful_is_container_id "$candidate_id"; then
+      sudo docker rm -f "$candidate_id" >/dev/null 2>&1 || true
+    fi
+  done
+  for candidate_name in "${VALIDATION_CANDIDATE_NAMES[@]}"; do
+    if [ -n "$candidate_name" ]; then
+      sudo docker rm -f "$candidate_name" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
+cleanup_validation_candidates_strict() {
+  local candidate_id=""
+  for candidate_id in "${VALIDATION_CANDIDATE_IDS[@]}"; do
+    if ! graceful_is_container_id "$candidate_id"; then
+      continue
+    fi
+    if ! sudo docker rm -f "$candidate_id" >/dev/null; then
+      echo "Failed to remove validated candidate container: $candidate_id" >&2
+      return 1
+    fi
+    if sudo docker inspect "$candidate_id" >/dev/null 2>&1; then
+      echo "Validated candidate container still exists after removal: $candidate_id" >&2
+      return 1
+    fi
+  done
+  require_graceful_candidate_port_free backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" || return 1
+  require_graceful_candidate_port_free frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" || return 1
+  require_graceful_candidate_port_free identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" || return 1
+  VALIDATION_CANDIDATE_NAMES=()
+  VALIDATION_CANDIDATE_IDS=()
+}
+
+require_validation_candidate_name_free() {
+  local candidate_name="$1"
+  if sudo docker inspect "$candidate_name" >/dev/null 2>&1; then
+    echo "Candidate container name is already in use: $candidate_name" >&2
+    return 1
+  fi
+}
+
+require_validation_candidate_names_free() {
+  local candidate_suffix="${DEPLOY_ID:0:48}"
+  require_validation_candidate_name_free "tos-backend-candidate-$candidate_suffix" || return 1
+  require_validation_candidate_name_free "tos-frontend-candidate-$candidate_suffix" || return 1
+  require_validation_candidate_name_free "tos-identity-candidate-$candidate_suffix" || return 1
+}
+
+capture_preserved_run_observer_identity() {
+  if ! read_single_nonempty_command_line \
+    PRESERVED_RUN_OBSERVER_CONTAINER_ID \
+    docker_compose ps -q run-observer; then
+    echo "Cannot preserve Run Observer because its active container could not be resolved" >&2
+    return 1
+  fi
+  if ! [[ "$PRESERVED_RUN_OBSERVER_CONTAINER_ID" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Cannot preserve Run Observer because its container id is invalid" >&2
+    return 1
+  fi
+  if ! read_single_nonempty_command_line \
+    PRESERVED_RUN_OBSERVER_IMAGE_ID \
+    sudo docker inspect --format '{{.Image}}' "$PRESERVED_RUN_OBSERVER_CONTAINER_ID"; then
+    echo "Cannot preserve Run Observer because its image id could not be resolved" >&2
+    return 1
+  fi
+  if ! [[ "$PRESERVED_RUN_OBSERVER_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "Cannot preserve Run Observer because its image id is invalid" >&2
+    return 1
+  fi
+}
+
+verify_preserved_run_observer_identity() {
+  local current_container_id=""
+  local current_image_id=""
+  if ! read_single_nonempty_command_line \
+    current_container_id \
+    docker_compose ps -q run-observer; then
+    echo "Run Observer container disappeared during the preserved deployment" >&2
+    return 1
+  fi
+  if [ "$current_container_id" != "$PRESERVED_RUN_OBSERVER_CONTAINER_ID" ]; then
+    echo "Run Observer container changed during the preserved deployment" >&2
+    return 1
+  fi
+  if ! read_single_nonempty_command_line \
+    current_image_id \
+    sudo docker inspect --format '{{.Image}}' "$current_container_id"; then
+    echo "Run Observer image could not be verified after deployment" >&2
+    return 1
+  fi
+  if [ "$current_image_id" != "$PRESERVED_RUN_OBSERVER_IMAGE_ID" ]; then
+    echo "Run Observer image changed during the preserved deployment" >&2
+    return 1
+  fi
+}
+
+require_graceful_candidate_port_free() {
+  local label="$1"
+  local port="$2"
+  local listeners
+  if ! listeners="$(ss -Hln "( sport = :$port )")"; then
+    echo "Failed to inspect candidate port for $label" >&2
+    return 1
+  fi
+  if [ -n "$listeners" ]; then
+    echo "Candidate port is already in use for $label" >&2
+    return 1
+  fi
+}
+
+validate_server_update_candidates() {
+  local backend_image_id=""
+  local frontend_image_id=""
+  local identity_image_id=""
+  local backend_candidate_id=""
+  local frontend_candidate_id=""
+  local identity_candidate_id=""
+  local rechecked_backend_image_id=""
+  local rechecked_frontend_image_id=""
+  local rechecked_identity_image_id=""
+  local candidate_suffix="${DEPLOY_ID:0:48}"
+  local backend_candidate_name="tos-backend-candidate-$candidate_suffix"
+  local frontend_candidate_name="tos-frontend-candidate-$candidate_suffix"
+  local identity_candidate_name="tos-identity-candidate-$candidate_suffix"
+
+  VALIDATION_CANDIDATE_NAMES=()
+  VALIDATION_CANDIDATE_IDS=()
+  require_validation_candidate_name_free "$backend_candidate_name" || return 1
+  require_validation_candidate_name_free "$frontend_candidate_name" || return 1
+  require_validation_candidate_name_free "$identity_candidate_name" || return 1
+
+  graceful_resolve_service_image_id tos-backend backend_image_id || return 1
+  graceful_resolve_service_image_id tos-frontend frontend_image_id || return 1
+  graceful_resolve_service_image_id tos-identity identity_image_id || return 1
+
+  VALIDATION_CANDIDATE_NAMES=("$backend_candidate_name")
+  if ! graceful_start_candidate \
+    tos-backend "$backend_candidate_name" \
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" 8000 \
+    "$backend_image_id" backend_candidate_id validation-only; then
+    return 1
+  fi
+  VALIDATION_CANDIDATE_NAMES=()
+  VALIDATION_CANDIDATE_IDS+=("$backend_candidate_id")
+
+  VALIDATION_CANDIDATE_NAMES=("$frontend_candidate_name")
+  if ! graceful_start_candidate \
+    tos-frontend "$frontend_candidate_name" \
+    "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" 80 \
+    "$frontend_image_id" frontend_candidate_id validation-only; then
+    return 1
+  fi
+  VALIDATION_CANDIDATE_NAMES=()
+  VALIDATION_CANDIDATE_IDS+=("$frontend_candidate_id")
+
+  VALIDATION_CANDIDATE_NAMES=("$identity_candidate_name")
+  if ! graceful_start_candidate \
+    tos-identity "$identity_candidate_name" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" 8080 \
+    "$identity_image_id" identity_candidate_id validation-only; then
+    return 1
+  fi
+  VALIDATION_CANDIDATE_NAMES=()
+  VALIDATION_CANDIDATE_IDS+=("$identity_candidate_id")
+
+  if ! graceful_verify_backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$VERSION" ||
+    ! graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" ||
+    ! graceful_verify_identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+    return 1
+  fi
+
+  cleanup_validation_candidates_strict || return 1
+
+  graceful_resolve_service_image_id tos-backend rechecked_backend_image_id || return 1
+  graceful_resolve_service_image_id tos-frontend rechecked_frontend_image_id || return 1
+  graceful_resolve_service_image_id tos-identity rechecked_identity_image_id || return 1
+  if [ "$rechecked_backend_image_id" != "$backend_image_id" ] ||
+    [ "$rechecked_frontend_image_id" != "$frontend_image_id" ] ||
+    [ "$rechecked_identity_image_id" != "$identity_image_id" ]; then
+    echo "Validated service image changed before the formal deployment" >&2
+    return 1
+  fi
+  VALIDATED_BACKEND_IMAGE_ID="$backend_image_id"
+  VALIDATED_FRONTEND_IMAGE_ID="$frontend_image_id"
+  VALIDATED_IDENTITY_IMAGE_ID="$identity_image_id"
+}
+
+apply_graceful_server_update() {
+  local backend_image_id=""
+  local frontend_image_id=""
+  local identity_image_id=""
+  local backend_candidate_id=""
+  local frontend_candidate_id=""
+  local identity_candidate_id=""
+  local candidate_suffix="${DEPLOY_ID:0:48}"
+  local backend_candidate_name="tos-backend-candidate-$candidate_suffix"
+  local frontend_candidate_name="tos-frontend-candidate-$candidate_suffix"
+  local identity_candidate_name="tos-identity-candidate-$candidate_suffix"
+
+  graceful_resolve_service_image_id tos-backend backend_image_id || return 1
+  graceful_resolve_service_image_id tos-frontend frontend_image_id || return 1
+  graceful_resolve_service_image_id tos-identity identity_image_id || return 1
+
+  if ! graceful_start_candidate \
+    tos-backend "$backend_candidate_name" \
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" 8000 \
+    "$backend_image_id" backend_candidate_id; then
+    return 1
+  fi
+  if ! graceful_start_candidate \
+    tos-frontend "$frontend_candidate_name" \
+    "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" 80 \
+    "$frontend_image_id" frontend_candidate_id; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
+    return 1
+  fi
+  if ! graceful_start_candidate \
+    tos-identity "$identity_candidate_name" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" 8080 \
+    "$identity_image_id" identity_candidate_id; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
+    return 1
+  fi
+
+  if ! graceful_write_state \
+    candidates-ready \
+    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id"; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
+    return 1
+  fi
+
+  if ! graceful_verify_backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$VERSION" ||
+    ! graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" ||
+    ! graceful_verify_identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
+    rm -f -- "$TOS_GRACEFUL_STATE_FILE"
+    return 1
+  fi
+
+  if ! graceful_switch_upstreams \
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+    remove_started_graceful_candidates "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id"
+    rm -f -- "$TOS_GRACEFUL_STATE_FILE"
+    return 1
+  fi
+  if ! graceful_write_state \
+    candidate-active \
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id"; then
+    graceful_switch_upstreams \
+      "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+      "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" || true
+    return 1
+  fi
+
+  if ! verify_public_active_tos_routes; then
+    if graceful_verify_backend "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$VERSION" &&
+      graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" &&
+      graceful_verify_identity "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" &&
+      graceful_switch_upstreams \
+        "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+        "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT"; then
+      graceful_write_state \
+        formal-active \
+        "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+        "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" \
+        "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+        "$backend_image_id" "$frontend_image_id" "$identity_image_id" || true
+      if graceful_wait_for_drain candidate-backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" &&
+        graceful_wait_for_drain candidate-frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" &&
+        graceful_wait_for_drain candidate-identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+        graceful_remove_candidates \
+          "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" || true
+        rm -f -- "$TOS_GRACEFUL_STATE_FILE"
+      fi
+    fi
+    return 1
+  fi
+
+  graceful_wait_for_drain formal-backend "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" || return 1
+  graceful_wait_for_drain formal-frontend "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" || return 1
+  graceful_wait_for_drain formal-identity "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" || return 1
+  graceful_write_state \
+    formal-replacing \
+    "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id" || return 1
+
+  if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
+    docker_compose_with_identity_runtime up -d --no-deps tos-backend tos-frontend tos-identity || return 1
+  else
+    docker_compose_with_identity_runtime up -d tos-backend tos-frontend tos-identity || return 1
+  fi
+  verify_formal_service_image tos-backend "$backend_image_id" || return 1
+  verify_formal_service_image tos-frontend "$frontend_image_id" || return 1
+  verify_formal_service_image tos-identity "$identity_image_id" || return 1
+  graceful_verify_backend "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$VERSION" || return 1
+  graceful_verify_frontend "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" || return 1
+  graceful_verify_identity "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" || return 1
+  verify_formal_backend_contracts || return 1
+
+  if [ -n "$RUN_OBSERVER_SERVICE" ]; then
+    docker_compose up -d "$RUN_OBSERVER_SERVICE" || return 1
+    wait_for_command "Run Observer readiness" verify_local_run_observer_readiness || return 1
+  fi
+
+  if ! graceful_switch_upstreams \
+    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT"; then
+    graceful_write_state \
+      rollback-required \
+      "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+      "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+      "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+      "$backend_image_id" "$frontend_image_id" "$identity_image_id" || true
+    return 1
+  fi
+  graceful_write_state \
+    formal-active \
+    "$TOS_GRACEFUL_BACKEND_FORMAL_PORT" "$TOS_GRACEFUL_FRONTEND_FORMAL_PORT" \
+    "$TOS_GRACEFUL_IDENTITY_FORMAL_PORT" \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+    "$backend_image_id" "$frontend_image_id" "$identity_image_id" || return 1
+
+  if ! verify_public_active_tos_routes; then
+    if graceful_switch_upstreams \
+      "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+      "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"; then
+      graceful_write_state \
+        candidate-active \
+        "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" \
+        "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" \
+        "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" \
+        "$backend_image_id" "$frontend_image_id" "$identity_image_id" || true
+    fi
+    return 1
+  fi
+
+  graceful_wait_for_drain candidate-backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" || return 1
+  graceful_wait_for_drain candidate-frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" || return 1
+  graceful_wait_for_drain candidate-identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" || return 1
+  graceful_remove_candidates \
+    "$backend_candidate_id" "$frontend_candidate_id" "$identity_candidate_id" || return 1
+  rm -f -- "$TOS_GRACEFUL_STATE_FILE"
+}
+
 validate_public_url_contract
 validate_local_identity_readiness_url
 
 FRONTEND_IMAGE_ID=""
 if ! read_single_nonempty_command_line \
   FRONTEND_IMAGE_ID \
-  docker_compose images -q tos-frontend; then
+  sudo docker compose -f docker-compose.tos.yml images -q tos-frontend; then
   echo "Refusing server update: tos-frontend has no pre-existing image; server-side frontend builds are forbidden" >&2
   exit 1
 fi
@@ -1012,6 +1566,24 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
     fail_persistence_preflight
   fi
 fi
+if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ]; then
+  graceful_validate_configuration
+  graceful_acquire_lock
+  require_graceful_candidate_port_free backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT"
+  require_graceful_candidate_port_free frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"
+  require_graceful_candidate_port_free identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"
+elif [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
+  graceful_validate_candidate_configuration
+  graceful_acquire_lock
+  require_graceful_candidate_port_free backend "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT"
+  require_graceful_candidate_port_free frontend "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT"
+  require_graceful_candidate_port_free identity "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT"
+  require_validation_candidate_names_free
+fi
+initialize_public_probe_dir
+if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
+  capture_preserved_run_observer_identity
+fi
 mkdir -p backups .deploy_uploads/applied
 
 cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"
@@ -1019,7 +1591,7 @@ cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"
 if [ -d tms-identity-service ]; then
   cp -a tms-identity-service "backups/tms-identity-service.$DEPLOY_ID"
 fi
-if [ -d run-observer ]; then
+if [ "$PRESERVE_RUN_OBSERVER" = "0" ] && [ -d run-observer ]; then
   cp -a run-observer "backups/run-observer.$DEPLOY_ID"
 fi
 if [ -f app-version.json ]; then
@@ -1056,11 +1628,13 @@ if [ "$USE_PREBUILT_IDENTITY_JAR" = "1" ]; then
   cp -a "$SRC/tms-identity-service/target/tms-identity-service-0.1.0-SNAPSHOT.jar" tms-identity-service/target/
 fi
 
-rm -rf run-observer
-cp -a "$SRC/run-observer" run-observer
-mkdir -p deploy
-cp -a "$SRC/deploy/run-observer.compose.yml" deploy/run-observer.compose.yml
-cp -a "$SRC/deploy/run-observer.env.example" deploy/run-observer.env.example
+if [ "$PRESERVE_RUN_OBSERVER" = "0" ]; then
+  rm -rf run-observer
+  cp -a "$SRC/run-observer" run-observer
+  mkdir -p deploy
+  cp -a "$SRC/deploy/run-observer.compose.yml" deploy/run-observer.compose.yml
+  cp -a "$SRC/deploy/run-observer.env.example" deploy/run-observer.env.example
+fi
 
 rm -rf tms-frontend/src tms-frontend/dist
 rm -f \
@@ -1111,57 +1685,41 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
     fail_persistence_verification
   fi
 fi
-if [ -n "$RUN_OBSERVER_SERVICE" ]; then
-  docker_compose up -d "$RUN_OBSERVER_SERVICE" tos-backend
+if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ] || [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
+  docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
+fi
+if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ]; then
+  apply_graceful_server_update
 else
-  docker_compose up -d tos-backend
-fi
-if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
-  test "$(docker_compose exec -T tos-backend printenv TOS_FASTAPI_IDENTITY_MODE)" = server
-  docker_compose exec -T tos-backend sh -lc 'test "${#TOS_FASTAPI_PROXY_SECRET}" -ge 32'
-fi
-if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
-  BACKEND_CONTAINER_ID=""
-  if ! read_single_nonempty_command_line \
-    BACKEND_CONTAINER_ID \
-    docker_compose ps -q tos-backend; then
-    fail_persistence_verification
+  if [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
+    validate_server_update_candidates
   fi
-  if ! [[ "$BACKEND_CONTAINER_ID" =~ ^[0-9a-f]{64}$ ]]; then
-    fail_persistence_verification
+  if [ -n "$RUN_OBSERVER_SERVICE" ]; then
+    docker_compose up -d "$RUN_OBSERVER_SERVICE" tos-backend tos-frontend
+  elif [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
+    docker_compose up -d --no-deps tos-backend tos-frontend
+  else
+    docker_compose up -d tos-backend tos-frontend
   fi
-  if ! sudo docker inspect "$BACKEND_CONTAINER_ID" 2>/dev/null \
-    | python3 "$SRC/deploy/validate-backend-persistence.py" \
-      --input-kind inspect \
-      "${PERSISTENCE_VALIDATOR_ARGS[@]}" \
-      --expected-image-id "$BACKEND_EXPECTED_IMAGE_ID" >/dev/null 2>&1; then
-    if ! quarantine_backend_container "$BACKEND_CONTAINER_ID"; then
-      fail_persistence_verification
-    fi
-    fail_persistence_verification
+  verify_formal_backend_contracts
+  if [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "0" ]; then
+    docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
+  fi
+  if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
+    docker_compose_with_identity_runtime up -d --no-deps tos-identity
+  else
+    docker_compose_with_identity_runtime up -d tos-identity
+  fi
+  if [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
+    verify_formal_service_images
+  fi
+  if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
+    verify_preserved_run_observer_identity
   fi
 fi
 docker_compose up -d --no-build tos-frontend
 sync_prebuilt_frontend_dist
-docker_compose build "${BUILD_ARGS[@]}" tos-identity
-docker_compose up -d tos-identity
 docker_compose ps
-
-PUBLIC_PROBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tos-public-probe.XXXXXX")"
-cleanup_public_probe_dir() {
-  rm -f -- \
-    "$PUBLIC_PROBE_DIR/tos-portal.body" \
-    "$PUBLIC_PROBE_DIR/tos-portal.headers" \
-    "$PUBLIC_PROBE_DIR/identity-readiness.body" \
-    "$PUBLIC_PROBE_DIR/identity-capabilities.body" \
-    "$PUBLIC_PROBE_DIR/identity-capabilities.headers" \
-    "$PUBLIC_PROBE_DIR/identity-login-write.body" \
-    "$PUBLIC_PROBE_DIR/identity-login-write.headers" \
-    "$PUBLIC_PROBE_DIR/cloudreve-ping.body" \
-    "$PUBLIC_PROBE_DIR/cloudreve-ping.headers"
-  rmdir -- "$PUBLIC_PROBE_DIR" 2>/dev/null || true
-}
-trap cleanup_public_probe_dir EXIT
 
 wait_for_command "backend API" curl -fsS http://127.0.0.1:18000/
 wait_for_command "frontend static site" curl -fsSI http://127.0.0.1:18080/
@@ -1170,6 +1728,7 @@ if [ -n "$RUN_OBSERVER_SERVICE" ]; then
   wait_for_command "Run Observer readiness" verify_local_run_observer_readiness
 fi
 wait_for_command "public TOS portal" verify_public_tos_portal
+wait_for_command "public backend installer versions" verify_public_backend_installer_versions
 wait_for_command "public identity capabilities" verify_public_identity_capabilities
 wait_for_command "public identity login write route" verify_public_identity_write_routing
 wait_for_command "public Cloudreve ping" verify_public_cloudreve_ping
@@ -1274,6 +1833,10 @@ PY
 }
 
 sync_release_announcement
+
+if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
+  verify_preserved_run_observer_identity
+fi
 
 if [ -n "${PKG:-}" ] && [ -f "$PKG" ]; then
   mv "$PKG" ".deploy_uploads/applied/"

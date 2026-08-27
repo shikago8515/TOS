@@ -1,25 +1,15 @@
 {
-  "version": "1.0.0-beta.3.174",
+  "version": "1.0.0-beta.3.178",
   "date": "2026-08-27",
-  "noticeId": "2026-08-27-v1.0.0-beta.3.174-yuentai-scheduled-history",
+  "noticeId": "2026-08-27-v1.0.0-beta.3.178",
   "showPopup": false,
   "added": [],
-  "improved": [
-    "收口 Eric 模块门面",
-    "提取 Eric 核对逻辑",
-    "提取 Eric YTIC 解析",
-    "提取 Eric 源文件处理",
-    "提取 Eric 工作簿工具"
-  ],
+  "improved": [],
   "fixed": [
-    "修复 YUEN TAI+XO 定时任务使用无头浏览器、未检测 Web Extension 和 Desktop Utility、失败后缺少服务器历史与产物的问题；定时执行改用可视 Chrome，并把批次、断点、结果 Excel、截图和日志归档到运行历史。",
-    "修复 Ticket 归属定时任务的工作区权限；Jane 工作区成员与管理员现在可共享查看、创建和管理计划，查看 91 条既有历史并下载原始数据与 Excel。",
-    "修复 YUEN TAI+XO 本机定时任务缺少原产地开关的问题；新建计划现在可独立选择自动填写或不填写，并将选择传给本机执行器。",
-    "修复共享云盘上传成功后未产生站内通知和邮件的问题；首次文件登记、通知 Inbox 与邮件 Outbox 现在同事务提交，重复登记不会重复发送。",
-    "修复北京身份网关上线后，验货报告、Packing List、Dispatch 和 Ticket Statistics 的本机执行器断点写入被 401 拦截的问题。",
-    "恢复 Eric 文件处理实例分派",
-    "保留 Eric 核对实例分派",
-    "加固跨项目质量门禁"
+    "validate Beijing deployment candidates safely",
+    "补齐 YUEN TAI 定时执行归档",
+    "harden selective Beijing deployment",
+    "share Ticket scheduler within Jane workspace"
   ],
   "modules": [],
   "sections": []
