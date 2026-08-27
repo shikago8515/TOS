@@ -200,10 +200,11 @@ Compose 只把该值作为 `Dockerfile.prebuilt` 的 `FROM` build arg，不在�
    `/api/run-observer/v1/source-investigations/`，保持 `client_max_body_size 256k`，并让
    `proxy_read_timeout` 大于最长 25 秒轮询时间。不得给 `/api/admin/run-observer/` 或其他
    `/tos/desktop-api/` 路径增加 `auth_request off`。唯一额外例外是所有本机自动化助手共用的
-   `GET /api/system/config/automation-modules` 和严格匹配
-   `GET /api/system/config/automation-modules/{module_id}/download`；这两个只读入口不携带浏览器
-   Cookie，必须跳过 Java 会话鉴权，但 Nginx 必须用 `limit_except GET` 拒绝写方法，且不得
-   放宽到其他 `/api/system/config/**` 路径。
+   `GET /api/system/config/automation-modules`、严格匹配的模块包下载，以及客户端启动前必需的
+   `installer-versions`、`automation-helper`、`tos-desktop` 与 `tos-desktop-full` 精确安装包/热更新
+   payload 读取路径。这些只读入口不携带浏览器 Cookie，必须跳过 Java 会话鉴权，但 Nginx 必须
+   清空 Authorization、Cookie 与全部可信身份头，并用 `limit_except GET` 拒绝写方法；不得放宽到
+   其他 `/api/system/config/**` 路径。
 5. 将模板中的 `__TOS_IDENTITY_GATEWAY_SECRET__` 替换为服务器私有值；替换后的文件
    不回传仓库。
 6. 确认 `/tos/desktop-api/` 中没有 Authelia `auth_request`，再运行 `nginx -t` 和 reload。

@@ -51,8 +51,8 @@ test('identity proxy locations explicitly disable inherited outer authentication
   const source = await readDeploymentFile('nginx-identity.locations.conf')
   const rateLimitSource = await readDeploymentFile('nginx-identity-rate-limit.http.conf')
 
-  assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
-  assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
+  assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
+  assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
   assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
   assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
@@ -181,6 +181,24 @@ test('automation helpers can anonymously read only the global manifest and exact
     activeConfiguration(source),
     /location\s+\^~\s+\/tos\/desktop-api\/api\/system\/config\/automation-modules\//,
   )
+
+  const installerRoutes = source.split('# BEGIN PUBLIC INSTALLER READ ROUTES')[1]
+    ?.split('# END PUBLIC INSTALLER READ ROUTES')[0] ?? ''
+  assert.match(
+    installerRoutes,
+    /location\s+~\s+"\^\/tos\/desktop-api\/api\/system\/config\/\(\?:installer-versions\|automation-helper\//,
+  )
+  assert.match(installerRoutes, /tos-desktop-full\/download\)\$"\s*\{/)
+  assert.match(installerRoutes, /payload\(\?:\/\[A-Fa-f0-9\]\{64\}\)\?/)
+  assert.deepEqual(directiveValues(installerRoutes, 'auth_request'), ['off'])
+  assert.deepEqual(directiveValues(installerRoutes, 'auth_basic'), ['off'])
+  assert.deepEqual(directiveValues(installerRoutes, 'proxy_pass'), ['http://127.0.0.1:18000'])
+  assert.deepEqual(directiveValues(installerRoutes, 'proxy_set_header Authorization'), ['""'])
+  assert.deepEqual(directiveValues(installerRoutes, 'proxy_set_header Cookie'), ['""'])
+  assert.deepEqual(directiveValues(installerRoutes, 'proxy_set_header X-TOS-User-Id'), ['""'])
+  assert.deepEqual(directiveValues(installerRoutes, 'proxy_set_header X-TOS-Workspace-Codes'), ['""'])
+  assert.match(installerRoutes, /limit_except\s+GET\s*\{\s*deny\s+all;/)
+  assert.doesNotMatch(installerRoutes, /location\s+\^~\s+\/tos\/desktop-api\/api\/system\/config\//)
 })
 
 test('Shipping executor checkpoint writes use only a scoped capability boundary', async () => {
