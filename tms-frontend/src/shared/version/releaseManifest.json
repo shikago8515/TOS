@@ -1,35 +1,33 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.179",
-  "tag": "v1.0.0-beta.3.179",
-  "gitSha": "db505744879ad74c90eab31914469788ab6f0ea6",
+  "version": "1.0.0-beta.3.181",
+  "tag": "v1.0.0-beta.3.181",
+  "gitSha": "c33ee457ad8bb8a1b6209b5472948b0f758a327d",
   "releaseDate": "2026-08-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.179",
+    "version": "1.0.0-beta.3.181",
     "date": "2026-08-27",
-    "noticeId": "2026-08-27-v1.0.0-beta.3.179",
+    "noticeId": "2026-08-27-v1.0.0-beta.3.181",
     "showPopup": true,
     "added": [
-      "mirror process artifacts to test storage",
-      "统一工作台设置与服务器发布产物"
+      "mirror process artifacts to test storage"
     ],
     "improved": [],
     "fixed": [
+      "restore beta channel continuity",
+      "修复验货报告断点归档鉴权",
       "更新可直接修复的依赖安全版本",
       "稳定 Windows 迁移隔离目录清理",
       "稳定 Windows 本地服务重启",
       "修复后端迁移所有权门禁",
-      "send Ticket email when AI is unavailable",
-      "secure Ticket scheduler result downloads",
-      "expose exact installer routes at Beijing edge",
-      "完善本地环境和结果下载链路"
+      "send Ticket email when AI is unavailable"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.179",
-    "version": "1.0.0-beta.3.179",
+    "noticeId": "v1.0.0-beta.3.181",
+    "version": "1.0.0-beta.3.181",
     "releaseDate": "2026-08-27",
     "showPopup": true,
     "level": "feature",
@@ -39,22 +37,20 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "mirror process artifacts to test storage",
-          "统一工作台设置与服务器发布产物"
+          "mirror process artifacts to test storage"
         ]
       },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
+          "restore beta channel continuity",
+          "修复验货报告断点归档鉴权",
           "更新可直接修复的依赖安全版本",
           "稳定 Windows 迁移隔离目录清理",
           "稳定 Windows 本地服务重启",
           "修复后端迁移所有权门禁",
-          "send Ticket email when AI is unavailable",
-          "secure Ticket scheduler result downloads",
-          "expose exact installer routes at Beijing edge",
-          "完善本地环境和结果下载链路"
+          "send Ticket email when AI is unavailable"
         ]
       }
     ]
