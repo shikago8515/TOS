@@ -1,3 +1,12 @@
+## [1.0.0-beta.3.178](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.177...v1.0.0-beta.3.178) (2026-08-27)
+
+### Bug Fixes
+
+* 补齐 YUEN TAI 定时执行归档 ([7f7bf10](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7f7bf10127d8b169c3f139431fe9ceea8b9711e1))
+* harden selective Beijing deployment ([c391fc5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c391fc5c032b7cde4ebe40e4b88b615c0d3f81b9))
+* share Ticket scheduler within Jane workspace ([a8984d2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a8984d272e85c59a0ed87e4798b44625bb91fcd9))
+* validate Beijing deployment candidates safely ([a12745f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a12745fd6bbc0c5dc7b38f17c6cb0da39e5ed5f1))
+
 ## [1.0.0-beta.3.177](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.176...v1.0.0-beta.3.177) (2026-08-26)
 
 ### Bug Fixes

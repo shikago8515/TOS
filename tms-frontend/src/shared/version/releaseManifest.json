@@ -1,26 +1,29 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.177",
-  "tag": "v1.0.0-beta.3.177",
-  "gitSha": "036ff12f29d4ff08483045003b2287ffffc3e5f5",
-  "releaseDate": "2026-08-26",
+  "version": "1.0.0-beta.3.178",
+  "tag": "v1.0.0-beta.3.178",
+  "gitSha": "a5585f02adf4b569bb25c4deb16cbd9980828580",
+  "releaseDate": "2026-08-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.177",
-    "date": "2026-08-26",
-    "noticeId": "2026-08-26-v1.0.0-beta.3.177",
+    "version": "1.0.0-beta.3.178",
+    "date": "2026-08-27",
+    "noticeId": "2026-08-27-v1.0.0-beta.3.178",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
+      "validate Beijing deployment candidates safely",
+      "补齐 YUEN TAI 定时执行归档",
+      "harden selective Beijing deployment",
       "share Ticket scheduler within Jane workspace"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.177",
-    "version": "1.0.0-beta.3.177",
-    "releaseDate": "2026-08-26",
+    "noticeId": "v1.0.0-beta.3.178",
+    "version": "1.0.0-beta.3.178",
+    "releaseDate": "2026-08-27",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
@@ -29,6 +32,9 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
+          "validate Beijing deployment candidates safely",
+          "补齐 YUEN TAI 定时执行归档",
+          "harden selective Beijing deployment",
           "share Ticket scheduler within Jane workspace"
         ]
       }
