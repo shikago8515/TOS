@@ -447,6 +447,7 @@ import {
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
+import { buildPersistedAutomationRunFileUrlMap } from '../../web-automation/persistedAutomationArtifacts'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
@@ -1069,7 +1070,20 @@ async function resolveRunCredentialsPayload(): Promise<Record<string, string>> {
 
 function readErrorMessage(e: unknown, fb: string): string { return e instanceof Error && e.message ? e.message : fb }
 async function createBackendRunRecord(f: File | null, backendBaseUrl = ''): Promise<AutomationRunRecord | null> { if (!entry) return null; return createAutomationRunRecord(entry.id, f, entry.title, { backendBaseUrl }) }
-async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null, backendBaseUrl = ''): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)), { backendBaseUrl }) }
+async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null, backendBaseUrl = ''): Promise<void> {
+  if (!r?.runId) return
+  const completedRun = await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)), { backendBaseUrl })
+  const persistedFileUrls = await buildPersistedAutomationRunFileUrlMap(completedRun.files, { backendBaseUrl })
+  if (!shippingArtifactLinks.value) return
+  shippingArtifactLinks.value = {
+    ...shippingArtifactLinks.value,
+    resultExcelUrl: persistedFileUrls.result_excel || shippingArtifactLinks.value.resultExcelUrl,
+    resultJsonUrl: persistedFileUrls.result_json || shippingArtifactLinks.value.resultJsonUrl,
+    failedPoExcelUrl: persistedFileUrls.failed_rows_excel || shippingArtifactLinks.value.failedPoExcelUrl,
+    failedPoJsonUrl: persistedFileUrls.failed_rows_json || shippingArtifactLinks.value.failedPoJsonUrl,
+    cartonRangeCheckExcelUrl: persistedFileUrls.carton_range_check_excel || shippingArtifactLinks.value.cartonRangeCheckExcelUrl,
+  }
+}
 function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
   const u = getExecutorArtifactDownloadUrls(p); if (!u) return []
   return [

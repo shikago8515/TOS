@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from io import BytesIO
 from unittest.mock import patch
@@ -55,43 +56,52 @@ class JaneFinishedGoodsMergeApiTests(unittest.TestCase):
             self.assertIn(key, process_schema["properties"])
 
     def test_process_success_keeps_response_shape(self) -> None:
-        success_result = {
-            "success": True,
-            "message": "Jane 成品表合并完成",
-            "logs": [],
-            "output_path": os.path.join(jane_finished_goods_merge_api.UPLOAD_DIR, "merged.xlsx"),
-            "merged_sheet_count": 1,
-            "appended_row_count": 2,
-            "new_sheet_count": 1,
-            "duplicate_po_count": 1,
-            "error_count": 1,
-        }
+        with tempfile.TemporaryDirectory() as upload_dir:
+            output_path = os.path.join(upload_dir, "merged.xlsx")
+            with open(output_path, "wb") as output_file:
+                output_file.write(b"placeholder merged workbook")
 
-        with patch.object(
-            jane_finished_goods_merge_api.jane_finished_goods_merge_module,
-            "process_reports",
-            return_value=success_result,
-        ), patch.object(
-            jane_finished_goods_merge_api,
-            "_archive_result_history",
-            return_value={"request_id": "req-1", "history_warnings": []},
-        ):
-            response = self.client.post(
-                "/api/jane-finished-goods-merge/process",
-                data={"order_date": "2026-06-29"},
-                files={
-                    "original_file": (
-                        "original.xlsx",
-                        BytesIO(b"placeholder original workbook"),
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    ),
-                    "new_order_file": (
-                        "new-order.xlsx",
-                        BytesIO(b"placeholder new workbook"),
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    ),
-                },
-            )
+            success_result = {
+                "success": True,
+                "message": "Jane 成品表合并完成",
+                "logs": [],
+                "output_path": output_path,
+                "merged_sheet_count": 1,
+                "appended_row_count": 2,
+                "new_sheet_count": 1,
+                "duplicate_po_count": 1,
+                "error_count": 1,
+            }
+
+            with patch.object(
+                jane_finished_goods_merge_api,
+                "UPLOAD_DIR",
+                upload_dir,
+            ), patch.object(
+                jane_finished_goods_merge_api.jane_finished_goods_merge_module,
+                "process_reports",
+                return_value=success_result,
+            ), patch.object(
+                jane_finished_goods_merge_api,
+                "_archive_result_history",
+                return_value={"request_id": "req-1", "history_warnings": []},
+            ):
+                response = self.client.post(
+                    "/api/jane-finished-goods-merge/process",
+                    data={"order_date": "2026-06-29"},
+                    files={
+                        "original_file": (
+                            "original.xlsx",
+                            BytesIO(b"placeholder original workbook"),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                        "new_order_file": (
+                            "new-order.xlsx",
+                            BytesIO(b"placeholder new workbook"),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                    },
+                )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(

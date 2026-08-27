@@ -416,7 +416,7 @@ import {
 } from '../../inspectionReportAutoDownloadApi'
 import type { InspectionReportFactoryOption, InspectionReportFilterField, InspectionReportFilterOptions } from '../../inspectionReportAutoDownloadApi'
 import type { AutomationAppInfo } from '../../../../types/electronApi'
-import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchAttempt, PackingListBatchRecord } from '../../../web-automation/webAutomationApi'
+import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, LocalExecutorHealth, PackingListBatchAttempt, PackingListBatchRecord } from '../../../web-automation/webAutomationApi'
 import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../../download-center/downloadCenterApi'
 import {
   createAutomationRunRecord,
@@ -437,6 +437,7 @@ import {
   recordWebAutomationEvent,
   stopAutomationConsole,
 } from '../../../web-automation/webAutomationApi'
+import { buildPersistedAutomationRunFileUrlMap } from '../../../web-automation/persistedAutomationArtifacts'
 import { useAutomationStartupProgress } from '../../../web-automation/composables/useAutomationStartupProgress'
 import {
   extractExecutorRunProgress,
@@ -529,6 +530,7 @@ const statusLabel = ref('待命')
 const statusText = ref('')
 const lastResult = ref<PackingListExecutorPayload | null>(null)
 const runProgress = ref<PackingListProgress | null>(null)
+const persistedResultExcelDownload = ref<{ url: string; fileName: string } | null>(null)
 const historyRefreshSignal = ref(0)
 const latestBatch = ref<PackingListBatchRecord | null>(null)
 const batchHistory = ref<PackingListBatchRecord[]>([])
@@ -675,6 +677,7 @@ const downloadedPdfCommonDirectory = computed(() => {
   return directories.size === 1 ? Array.from(directories)[0] : ''
 })
 const resultExcelDownload = computed(() => {
+  if (persistedResultExcelDownload.value) return persistedResultExcelDownload.value
   const candidates: Array<PackingListExecutorPayload | LocalExecutorRun | null> = [lastResult.value]
   if (!sending.value) candidates.push(toLocalExecutorRun(executorHealth.value?.lastRun))
   for (const candidate of candidates) {
@@ -1032,6 +1035,7 @@ function syncActiveRunViewFromHealth(): void {
     restoredActiveRun.value = true
     sending.value = true
     lastResult.value = null
+    persistedResultExcelDownload.value = null
     statusLabel.value = '执行中'
     const progress = extractRunProgress(activeRun)
     if (progress) {
@@ -1522,6 +1526,7 @@ function setSelectedFile(file: File): void {
   statusLabel.value = '待命'
   statusText.value = text('Excel 已选择，等待下载。')
   lastResult.value = null
+  persistedResultExcelDownload.value = null
   runProgress.value = null
 }
 
@@ -1663,6 +1668,7 @@ async function runPackingListAutoDownload(
     ? text(`正在筛选 Report Date 大于 ${currentReportDateFrom} 的全部报告...`)
     : text('正在整理 PO 清单并发起验货报告请求下载...')
   lastResult.value = null
+  persistedResultExcelDownload.value = null
   runProgress.value = null
   startProgressPolling()
 
@@ -2031,7 +2037,7 @@ async function finishBackendRunRecord(
 ): Promise<void> {
   if (!record?.runId) return
   const finalStatus = resolvePackingListRunStatus(ok, payload)
-  await finishAutomationRunRecord(
+  const completedRun = await finishAutomationRunRecord(
     record.runId,
     finalStatus,
     messageText || defaultPackingListRunMessage(finalStatus),
@@ -2039,6 +2045,7 @@ async function finishBackendRunRecord(
     collectResultFiles(payload),
     { backendBaseUrl },
   )
+  await applyPersistedResultFileLinks(completedRun.files, backendBaseUrl)
   clearPendingRunRecord(record.runId)
   bumpRunHistoryRefresh()
 }
@@ -2181,7 +2188,7 @@ async function finishRunRecordFromExecutor(runId: string, executorRun: LocalExec
   const ok = Boolean(executorRun.ok)
   const finalStatus = resolvePackingListRunStatus(ok, executorRun)
   const messageText = String(executorRun.message || defaultPackingListRunMessage(finalStatus))
-  await finishAutomationRunRecord(
+  const completedRun = await finishAutomationRunRecord(
     runId,
     finalStatus,
     messageText,
@@ -2189,8 +2196,23 @@ async function finishRunRecordFromExecutor(runId: string, executorRun: LocalExec
     collectResultFiles(executorRun),
     { backendBaseUrl },
   )
+  await applyPersistedResultFileLinks(completedRun.files, backendBaseUrl)
   clearPendingRunRecord(runId)
   bumpRunHistoryRefresh()
+}
+
+async function applyPersistedResultFileLinks(
+  files: readonly AutomationRunFileRecord[],
+  backendBaseUrl = '',
+): Promise<void> {
+  const persistedFileUrls = await buildPersistedAutomationRunFileUrlMap(files, { backendBaseUrl })
+  const resultExcelUrl = persistedFileUrls.result_excel
+  if (!resultExcelUrl) return
+  const resultExcelFile = files.find((file) => file.fileRole === 'result_excel')
+  persistedResultExcelDownload.value = {
+    url: resultExcelUrl,
+    fileName: resultExcelFile?.originalFilename || 'inspection-report-auto-download-result.xlsx',
+  }
 }
 
 function collectResultFiles(payload: PackingListExecutorPayload | LocalExecutorRun | null): AutomationRunFileInput[] {

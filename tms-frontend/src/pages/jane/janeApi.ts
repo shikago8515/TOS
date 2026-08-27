@@ -2,6 +2,7 @@ import {
   buildBackendDownloadUrl,
   postFormData,
 } from '../../shared/api/backendClient'
+import type { ProcessHistoryResultFile } from '../../shared/process/processHistory'
 
 export interface JaneProcessRequest {
   tmsFile: File
@@ -13,7 +14,7 @@ export interface JaneProcessResponse {
   success: boolean
   message: string
   error?: string
-  result_file?: string
+  result_file?: ProcessHistoryResultFile | null
   output_file?: string
   working_count?: number
   logs?: string[]

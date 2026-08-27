@@ -137,6 +137,8 @@ modules/
 
 模块内部可以继续按技术角色拆文件，但第一层目录必须是业务模块。
 
+运行产物完成后，前端必须使用 `finishAutomationRunRecord()` 返回的持久化文件记录重建“当前结果”下载链接；共享转换入口是 `tms-frontend/src/pages/web-automation/persistedAutomationArtifacts.ts`。执行器返回的本机 URL 只能作为归档失败时的当次运行兜底，不能作为跨执行器重启的长期下载地址。
+
 ## `server.mjs` 边界
 
 `server.mjs` 只能做这些事情：

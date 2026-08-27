@@ -261,7 +261,7 @@ test('Compose keeps Java private, secure, and aligned with its readiness probe',
   assert.match(environmentExample, /^TOS_IDENTITY_REDIS_URL=redis:\/\/127\.0\.0\.1:6380\/5$/m)
   assert.match(environmentExample, /^TOS_IDENTITY_SMTP_HOST=127\.0\.0\.1$/m)
   assert.match(environmentExample, /^TOS_IDENTITY_PORTAL_URL=http:\/\/127\.0\.0\.1:5174\/$/m)
-  assert.match(environmentExample, /^TOS_IDENTITY_CLOUD_DRIVE_URL=http:\/\/localhost:5174\/#\/cloud-drive$/m)
+  assert.match(environmentExample, /^TOS_IDENTITY_CLOUD_DRIVE_URL=http:\/\/localhost:15212\/tos\/cloudreve\/$/m)
   assert.match(environmentExample, /^TOS_IDENTITY_SESSION_COOKIE_NAME=TOS_SESSION_DEV$/m)
   assert.doesNotMatch(compose, /TOS_IDENTITY_(?:DB_PASSWORD|SMTP_PASSWORD|GATEWAY_SECRET)=/)
 })

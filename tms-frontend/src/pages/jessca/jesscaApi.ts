@@ -2,6 +2,7 @@ import {
   buildBackendDownloadUrl,
   postFormData,
 } from '../../shared/api/backendClient'
+import type { ProcessHistoryResultFile } from '../../shared/process/processHistory'
 
 export interface JesscaProcessRequest {
   invoiceFiles: File[]
@@ -13,7 +14,7 @@ export interface JesscaProcessResponse {
   success: boolean
   message: string
   error?: string
-  result_file?: string
+  result_file?: ProcessHistoryResultFile | null
   output_file?: string
   invoice_count?: number
   total_items?: number

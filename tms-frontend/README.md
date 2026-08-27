@@ -56,6 +56,7 @@ npm run preview
 - 路由定义来自 `src/app/routeCatalog.ts` 和 `src/app/router.ts`。
 - 文件上传、进度、结果展示和处理历史优先复用 `src/shared/ui` 与 `src/shared/process`。
 - Excel 处理型页面优先复用 `src/shared/ui/excel-process`、`FilePrecheckPanel`、`ProcessHistoryPanel`、`ResultSummary` 和 `src/shared/styles/jane-page.scss`；已有侧边栏和路由表达子流程时，不在内容区重复实现大卡片式流程切换。
+- Excel 当前结果统一通过 `src/shared/process/processHistory.ts` 兼容文件名和归档对象；本地下载失败而归档地址存在时使用服务器归档兜底。浏览器自动化运行完成后使用 `src/pages/web-automation/persistedAutomationArtifacts.ts` 把后端持久化文件转为当前结果链接，避免执行器重启后继续展示失效的本机 URL。
 - 页面组件使用 Vue 3 Composition API 和 `<script setup>`。
 - 组件样式默认 scoped；全局 CSS 仅用于 reset、design tokens 和项目级基础样式。
 

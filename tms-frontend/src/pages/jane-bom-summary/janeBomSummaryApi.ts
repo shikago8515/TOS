@@ -2,6 +2,7 @@ import {
   buildBackendDownloadUrl,
   postFormData,
 } from '../../shared/api/backendClient'
+import type { ProcessHistoryResultFile } from '../../shared/process/processHistory'
 
 export interface JaneBomSummaryProcessRequest {
   bomFiles: File[]
@@ -12,7 +13,7 @@ export interface JaneBomSummaryProcessResponse {
   success: boolean
   message: string
   error?: string
-  result_file?: string
+  result_file?: ProcessHistoryResultFile | null
   output_file?: string
   bom_count?: number
   row_count?: number

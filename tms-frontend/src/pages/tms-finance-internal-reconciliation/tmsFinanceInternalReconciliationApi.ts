@@ -2,6 +2,7 @@ import {
   buildBackendDownloadUrl,
   postFormData,
 } from '../../shared/api/backendClient'
+import type { ProcessHistoryResultFile } from '../../shared/process/processHistory'
 
 export interface TmsFinanceInternalReconciliationRequest {
   sourceFiles: File[]
@@ -27,7 +28,7 @@ export interface TmsFinanceInternalReconciliationResponse {
   message: string
   error?: string
   output_file?: string
-  result_file?: string
+  result_file?: ProcessHistoryResultFile | null
   updated_count?: number
   source_row_count?: number
   target_row_count?: number

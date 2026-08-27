@@ -27,6 +27,10 @@ test('electron gate uses recursive discovery and rejects an empty test set', asy
 
   assert.match(runChecks, /discoverElectronTests/)
   assert.match(runChecks, /if \(electronTests\.length === 0\)/)
+  assert.match(runChecks, /const electronSerialTests = electronTests\.filter\(isSerialElectronTest\)/)
+  assert.match(runChecks, /const electronParallelTests = electronTests\.filter/)
+  assert.match(runChecks, /electron:local-scheduler-test/)
+  assert.match(runChecks, /scripts\/local-automation-schedule\.test\.js/)
 })
 
 test('full and quick checks include Run Observer and local script gates', async () => {

@@ -72,6 +72,15 @@ the frontend-specific implementation standard.
 - Excel-processing toolbar actions and process-history download behavior belong
   in `src/shared/ui/excel-process`; pages should only supply module ids,
   business labels, request parameters, and legacy download fallbacks.
+- Process responses may expose `result_file` or `output_file` as either a legacy
+  filename or a structured archived-file object. Pages must use
+  `src/shared/process/processHistory.ts` to resolve the filename and download;
+  if a current local download fails and an archived path exists, the shared
+  helper must fall back to that archived path.
+- Automation pages must rebuild current-result links from the persisted files
+  returned by `finishAutomationRunRecord()`. Keep that mapping in
+  `src/pages/web-automation/persistedAutomationArtifacts.ts` so executor-local
+  URLs are not presented after the executor restarts.
 - Do not create a page-local duplicate of an existing shared component unless
   the business behavior is materially different and the reason is documented in
   the change summary.

@@ -79,12 +79,23 @@ function Ensure-TosLocalIdentityMinio {
     }
 
     $docker = Get-Command docker.exe -ErrorAction Stop
-    & $docker.Source compose version 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $previousErrorAction = $ErrorActionPreference
+    try {
+        # Windows PowerShell 5.1 会先把原生 stderr 转成 ErrorRecord；
+        # 镜像探测失败属于预期分支，应统一由下方脱敏错误处理。
+        $ErrorActionPreference = "Continue"
+        & $docker.Source compose version 2>$null | Out-Null
+        $composeExitCode = $LASTEXITCODE
+        & $docker.Source image inspect $script:IdentityMinioImage 2>$null | Out-Null
+        $imageInspectExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
+    if ($composeExitCode -ne 0) {
         throw "Docker Compose is required to start the local identity MinIO."
     }
-    & $docker.Source image inspect $script:IdentityMinioImage 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    if ($imageInspectExitCode -ne 0) {
         throw "The local MinIO image is not installed. Pull minio/minio:latest once, then retry."
     }
 

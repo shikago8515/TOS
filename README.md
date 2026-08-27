@@ -16,6 +16,7 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由四部分组成
 - 前端开发服务器由 `tms-frontend/package.json` 定义，当前是 `http://127.0.0.1:5174`；默认 `dev:frontend` 使用 hybrid 模式（服务器共享数据接口 + 本地执行接口），纯本地联调必须显式使用 `dev:frontend:local`，全量服务器联调必须显式使用 `dev:frontend:server`，入口细节见 `docs/engineering-entrypoints.md` 和 `docs/development-hybrid-backend.md`。
 - Electron 打包默认使用 `tms-frontend/dist`；`TOS_FRONTEND_SOURCE=recovered` 仅用于紧急回退。
 - 仓库根目录 `package.json` 提供工程入口 scripts，用于编排前端、后端、身份服务、Electron、Run Observer、本地脚本和集成插件的现有检查命令。
+- 新电脑首次运行本地 Identity 前，执行 `node scripts/local/initialize-identity-env.mjs` 生成不会提交且不会输出密钥的 `tms-identity-service/.env`，再执行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/setup-tos-databases.ps1` 初始化本地数据服务；完整顺序见 `scripts/local/README.md`。
 - `run-observer/` 提供运行观测服务和 Node SDK；`integrations/luenthai-source-diagnostics/` 提供 LuenThai Desktop 的源码诊断插件。两者均纳入根目录完整与快速检查门禁。
 - TOS Agent 的 canonical 入口是 `/#/agent`，Vite、Electron 和服务器网页客户端统一使用服务器 Agent 后端；后端 runtime 仍由显式 feature flag 管理，旧 `/#/jessca/agent` 只保留兼容重定向，当前执行能力仅接入受人工确认保护的 Jessca 发票核对。
 - Delay Report 的 canonical 入口是 `/#/database/delay-report`，使用独立 MySQL 台账和动态 Excel 映射，不与 OC 主数据共用业务表。

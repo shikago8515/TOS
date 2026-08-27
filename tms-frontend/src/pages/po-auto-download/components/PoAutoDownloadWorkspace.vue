@@ -359,6 +359,7 @@ import { buildBackendDownloadUrl } from '../../../shared/api/backendClient'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
+import { buildPersistedAutomationRunFileUrlMap } from '../../web-automation/persistedAutomationArtifacts'
 import {
   extractExecutorRunProgress,
   getExecutorArtifactDownloadUrls,
@@ -1209,13 +1210,21 @@ async function finishBackendRunRecord(
   payload: ExecutorResponsePayload | null,
 ): Promise<void> {
   if (!record?.runId) return
-  await finishAutomationRunRecord(
+  const completedRun = await finishAutomationRunRecord(
     record.runId,
     ok ? 'success' : 'failed',
     messageText || (ok ? 'completed' : 'failed'),
     payload,
     await attachAutomationRunFileContents(collectResultFiles(payload)),
   )
+  const persistedFileUrls = await buildPersistedAutomationRunFileUrlMap(completedRun.files)
+  resultFileLinks.value = {
+    ...resultFileLinks.value,
+    ...(persistedFileUrls.result_excel ? { resultExcelUrl: persistedFileUrls.result_excel } : {}),
+    ...(persistedFileUrls.result_json ? { resultJsonUrl: persistedFileUrls.result_json } : {}),
+    ...(persistedFileUrls.failed_rows_excel ? { failedExcelUrl: persistedFileUrls.failed_rows_excel } : {}),
+    ...(persistedFileUrls.failed_rows_json ? { failedJsonUrl: persistedFileUrls.failed_rows_json } : {}),
+  }
 }
 
 function collectResultFiles(payload: ExecutorResponsePayload | null): AutomationRunFileInput[] {

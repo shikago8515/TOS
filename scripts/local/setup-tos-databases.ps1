@@ -624,8 +624,20 @@ function Invoke-IdentityFlyway {
             if ($jarFiles.Count -ne 1) {
                 throw "Unable to identify the packaged identity application jar."
             }
-            $java = Get-Command java.exe, java -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $java) {
+            $javaExecutable = $null
+            if (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
+                $javaHomeExecutable = Join-Path $env:JAVA_HOME "bin\java.exe"
+                if (Test-Path -LiteralPath $javaHomeExecutable -PathType Leaf) {
+                    $javaExecutable = $javaHomeExecutable
+                }
+            }
+            if (-not $javaExecutable) {
+                $java = Get-Command java.exe, java -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($java) {
+                    $javaExecutable = $java.Source
+                }
+            }
+            if (-not $javaExecutable) {
                 throw "Java 21 is required to run identity Flyway."
             }
             $healthPort = Get-FreeLoopbackPort
@@ -639,7 +651,7 @@ function Invoke-IdentityFlyway {
             )
             $identityProcess = $null
             try {
-                $identityProcess = Start-Process -FilePath $java.Source -ArgumentList $javaArguments -WindowStyle Hidden -PassThru
+                $identityProcess = Start-Process -FilePath $javaExecutable -ArgumentList $javaArguments -WindowStyle Hidden -PassThru
                 $deadline = [DateTime]::UtcNow.AddSeconds(60)
                 $ready = $false
                 while ([DateTime]::UtcNow -lt $deadline) {
@@ -708,7 +720,7 @@ function Test-IdentitySchemaCurrent {
 
 function Ensure-LocalFactoryTestTenants {
     # 这些固定组织只存在于本地开发库；不进入 Flyway，避免测试资料混入生产环境。
-    Invoke-MySqlRootSql -Sql @"
+    $factoryTenantSql = @"
 INSERT INTO $identitySchema.iam_tenant
     (tenant_id, tenant_code, tenant_name, tenant_type, enabled)
 VALUES
@@ -723,7 +735,8 @@ ON DUPLICATE KEY UPDATE
     tenant_type = 'FACTORY',
     enabled = 1,
     updated_at = CURRENT_TIMESTAMP(6);
-"@ | Out-Null
+"@
+    Invoke-MySqlRootSql -Sql $factoryTenantSql | Out-Null
 }
 
 function Assert-MinimumPrivileges {
@@ -787,11 +800,12 @@ $identityPassword = Get-UsablePassword -User $identityUser -Schema $identitySche
 $tosPassword = Get-UsablePassword -User $tosUser -Schema $tosSchema -StoredPassword $storedTosPassword -AccountExists $tosAccountExists
 
 Write-Step "Creating two local schemas and isolated app accounts idempotently"
-Invoke-MySqlRootSql -Sql @"
+$schemaSql = @"
 CREATE DATABASE IF NOT EXISTS $tosSchema DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS $identitySchema DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-"@ | Out-Null
-Invoke-MySqlRootSql -ContainsSecret -Sql @"
+"@
+Invoke-MySqlRootSql -Sql $schemaSql | Out-Null
+$accountSql = @"
 CREATE USER IF NOT EXISTS '$tosUser'@'$accountHost' IDENTIFIED BY '$tosPassword';
 ALTER USER '$tosUser'@'$accountHost' IDENTIFIED BY '$tosPassword';
 CREATE USER IF NOT EXISTS '$identityUser'@'$accountHost' IDENTIFIED BY '$identityPassword';
@@ -800,7 +814,8 @@ REVOKE ALL PRIVILEGES, GRANT OPTION FROM '$tosUser'@'$accountHost';
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM '$identityUser'@'$accountHost';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON $tosSchema.* TO '$tosUser'@'$accountHost';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON $identitySchema.* TO '$identityUser'@'$accountHost';
-"@ | Out-Null
+"@
+Invoke-MySqlRootSql -ContainsSecret -Sql $accountSql | Out-Null
 
 Write-Step "Writing Git-ignored local configuration without printing passwords"
 Write-LocalBackendSettings -Password $tosPassword
@@ -810,6 +825,7 @@ Update-DotEnvValues -Path $identityEnvPath -Updates @{
     TOS_IDENTITY_DB_USERNAME = $identityUser
     TOS_IDENTITY_DB_PASSWORD = $identityPassword
     TOS_IDENTITY_REDIS_URL = "redis://127.0.0.1:6380/5"
+    TOS_IDENTITY_CLOUD_DRIVE_URL = "http://localhost:15212/tos/cloudreve/"
     TOS_INSIGHT_DATASOURCE_URL = "jdbc:mysql://127.0.0.1:3307/tos?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true"
     TOS_INSIGHT_DATASOURCE_USERNAME = $tosUser
     TOS_INSIGHT_DATASOURCE_PASSWORD = $tosPassword
@@ -824,7 +840,7 @@ if ($identityEnvironment["TOS_IDENTITY_DB_URL"] -notmatch '^jdbc:mysql://127\.0\
     throw "identity .env failed the loopback boundary check."
 }
 
-Write-Step "Running Python 19-table DDL and local seed"
+Write-Step "Running Python application DDL and local seed"
 Invoke-PythonSchemaSetup
 $migrationFileCount = @(Get-ChildItem -LiteralPath (Join-Path $identityRoot "src\main\resources\db\migration") -Filter "V*.sql" -File).Count
 if (Test-IdentitySchemaCurrent -ExpectedMigrationCount $migrationFileCount) {
@@ -839,19 +855,28 @@ Ensure-LocalFactoryTestTenants
 
 $expectedTosTables = @(
     "release_announcements",
+    "tos_activity_deletion_tombstones",
     "tos_activity_files",
     "tos_activity_records",
     "tos_automation_batch_attempts",
     "tos_automation_batches",
+    "tos_delay_report_import_batches",
+    "tos_delay_report_mapping_profiles",
+    "tos_delay_reports",
+    "tos_download_retention_runs",
+    "tos_download_retention_settings",
     "tos_login_accounts",
     "tos_module_templates",
     "tos_modules",
     "tos_oc_all_styles",
+    "tos_oc_data_revision",
+    "tos_oc_factories",
     "tos_oc_factory_capacity",
     "tos_oc_factory_directory",
     "tos_oc_import_batches",
     "tos_oc_order_status_overrides",
     "tos_oc_release_orders",
+    "tos_object_cleanup_jobs",
     "tos_people",
     "tos_release_records",
     "tos_schema_migrations",
@@ -861,13 +886,25 @@ $expectedTosTables = @(
 $expectedIdentityTables = @(
     "flyway_schema_history",
     "iam_audit_log",
+    "iam_cloud_drive_group",
+    "iam_cloud_drive_group_file",
+    "iam_cloud_drive_group_folder",
+    "iam_cloud_drive_group_member",
+    "iam_external_identity_link",
+    "iam_factory_notification_subscription",
+    "iam_notification_email_outbox",
+    "iam_notification_event_inbox",
+    "iam_notification_preference",
     "iam_permission",
+    "iam_personal_notification",
     "iam_role",
     "iam_role_permission",
     "iam_session",
     "iam_tenant",
     "iam_user",
-    "iam_user_role"
+    "iam_user_role",
+    "iam_user_workspace",
+    "iam_workspace"
 )
 
 Write-Step "Verifying tables, columns, indexes, Flyway, seed, and minimum privileges"
