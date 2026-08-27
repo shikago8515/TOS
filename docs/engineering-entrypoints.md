@@ -47,6 +47,7 @@
 - 前端 UI、文案或局部路由小改：运行 `cd tms-frontend && npm run lint`、`npm run typecheck` 和相关 `vitest`；需要确认构建产物时再运行 `npm run build`。
 - 后端单模块小改：运行对应 `python -m unittest tests.test_xxx -v`、class 或 method；涉及导入边界时再补 `python -m compileall .`。
 - Run Observer、本地服务脚本或 Source Diagnostics 改动：先运行 `npm run check:changed:dry-run`，规划器分别映射到专项目录门禁，不应仅依赖通用工程脚本测试。
+- 新电脑首次准备本地 Identity 时，先运行 `node scripts/local/initialize-identity-env.mjs` 生成被 Git 忽略且不输出密钥的 `.env`，再运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/setup-tos-databases.ps1` 初始化本地 Docker 数据服务。
 - Java 身份服务改动：运行 `npm run check:identity`；涉及登录、会话、验证码、权限或数据库迁移时，不得只用 `-DskipTests compile` 代替测试。
 - 文档、规则、说明或低风险清理改动：先运行 `npm run check:changed:dry-run`，确认后运行 `npm run check:changed`；docs-only 改动应只规划 committed、staged 和 working tree 的 whitespace 检查。
 - 全量文档审计：先用当前源码、`package.json` scripts、`run-checks.mjs`、`run-changed-checks.mjs`、`.gitea/workflows/tos-check.yml`、`moduleCatalog.ts`、后端 API/modules 和 Electron `automation-apps/registry.json` 核对事实；当前有效文档直接修正，历史/恢复/parity/审计类文档只加状态提示和当前权威入口。

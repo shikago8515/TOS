@@ -14,10 +14,16 @@ const npmCommand = createNpmCommand()
 const pythonBin = process.env.PYTHON ?? 'python'
 const mavenBin = process.env.MAVEN ?? (process.platform === 'win32' ? 'mvn.cmd' : 'mvn')
 const electronTests = discoverElectronTests(resolve(repoRoot, 'tms-electron-app'))
+const electronSerialTests = electronTests.filter(isSerialElectronTest)
+const electronParallelTests = electronTests.filter((testPath) => !isSerialElectronTest(testPath))
 const localScriptTests = discoverLocalScriptTests(repoRoot)
 discoverRunObserverTests(repoRoot)
 if (electronTests.length === 0) {
   console.error('No Electron tests found under scripts or automation-apps.')
+  process.exit(1)
+}
+if (electronSerialTests.length !== 1) {
+  console.error('The Electron gate requires exactly one local scheduler DPAPI test file.')
   process.exit(1)
 }
 if (localScriptTests.length === 0) {
@@ -180,7 +186,13 @@ const commandGroups = {
   electron: [
     command('electron:scripts-test', 'tms-electron-app', process.execPath, [
       '--test',
-      ...electronTests,
+      ...electronParallelTests,
+    ]),
+    // Windows DPAPI launches PowerShell. Keeping this integration test outside the
+    // large file-level worker pool avoids native-process exhaustion without skipping it.
+    command('electron:local-scheduler-test', 'tms-electron-app', process.execPath, [
+      '--test',
+      ...electronSerialTests,
     ]),
   ],
 }
@@ -233,6 +245,10 @@ function command(label, cwd, executable, args, shell = false) {
     args,
     shell,
   }
+}
+
+function isSerialElectronTest(testPath) {
+  return testPath.replaceAll('\\', '/') === 'scripts/local-automation-schedule.test.js'
 }
 
 function createNpmCommand() {

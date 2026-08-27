@@ -10,6 +10,7 @@ const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..', '..')
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const npmShell = process.platform === 'win32'
+const npmExecPath = process.env.npm_execpath
 const pythonBin = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
 const optionalOcrRuntimePackageNames = new Set(['rapidocr', 'onnxruntime'])
 
@@ -20,15 +21,13 @@ async function main() {
   const backendRequirementsPath = await createBackendRequirementsPath({ temporaryPaths })
   const automationAppDirs = await loadAutomationAppInstallDirs(repoRoot)
   const installSteps = [
-    command('root:npm-ci', '.', npmBin, ['ci'], npmShell),
-    command('frontend:npm-ci', 'tms-frontend', npmBin, ['ci'], npmShell),
-    command('electron:npm-ci', 'tms-electron-app', npmBin, ['ci'], npmShell),
-    ...automationAppDirs.map((appDir) => command(
+    npmCommand('root:npm-ci', '.', ['ci']),
+    npmCommand('frontend:npm-ci', 'tms-frontend', ['ci']),
+    npmCommand('electron:npm-ci', 'tms-electron-app', ['ci']),
+    ...automationAppDirs.map((appDir) => npmCommand(
       `automation:${appDir}:npm-ci`,
       appDir,
-      npmBin,
       ['ci'],
-      npmShell,
     )),
     command('backend:pip-install', 'tms-backend', pythonBin, [
       '-m',
@@ -52,6 +51,17 @@ async function main() {
   } finally {
     await Promise.all(temporaryPaths.map((targetPath) => rm(targetPath, { recursive: true, force: true })))
   }
+}
+
+function npmCommand(label, cwd, args) {
+  if (npmExecPath) {
+    // npm scripts prepend the current project's node_modules/.bin to PATH.
+    // Reusing a bare npm.cmd there can select a temporary shim that npm ci
+    // deletes while it is running, so keep using the absolute active npm CLI.
+    return command(label, cwd, process.execPath, [npmExecPath, ...args])
+  }
+
+  return command(label, cwd, npmBin, args, npmShell)
 }
 
 async function createBackendRequirementsPath({ temporaryPaths }) {

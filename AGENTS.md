@@ -30,6 +30,7 @@
 - 前端开发服务器端口以 `tms-frontend/package.json` 为准，当前是 `127.0.0.1:5174`。
 - Electron 打包默认使用 `tms-frontend/dist`；`TOS_FRONTEND_SOURCE=recovered` 只用于紧急回退。
 - 仓库根目录 `package.json` 提供工程入口 scripts，用于编排前端、后端和 Electron 子项目的现有检查命令。
+- 新电脑首次准备本地 Identity 时，先运行 `node scripts/local/initialize-identity-env.mjs` 生成被 Git 忽略的随机本机密钥，再运行 `scripts/local/setup-tos-databases.ps1`；初始化器不得覆盖已有 `.env` 或输出生成的密钥。
 - Gitea `main` 是当前服务器部署主线；本地改完后优先推送并合并到 Gitea `main`。
 - Gitea 是当前唯一主线远端；服务器部署、远端检查和自动版本发布都以 Gitea `main` 为准。历史旧远端不作为当前检查或发布路径，旧 CI workflow 不再保留。
 - 完整 TOS-AI 工作流位于 `docs/tos-ai-workflow.md`，覆盖 Gitea 同步、分支开发、自动版本、更新内容、CI、服务器发布和回滚。
@@ -80,13 +81,15 @@
 7. 文件上传、进度、结果展示、处理历史优先复用 `shared/ui` 和 `shared/process` 中已有组件。
 8. Excel 处理型页面优先复用 `shared/ui/excel-process`、`FilePrecheckPanel`、`ProcessHistoryPanel`、`ResultSummary`、`shared/process` 与 `shared/styles/jane-page.scss`；页面内只保留业务字段、按钮文案、API 参数映射、结果摘要转换和历史 module id 等差异。
 9. Excel 处理型页面的历史结果下载入口统一放在顶部工具栏“下载历史结果”；右侧 `ProcessHistoryPanel` 只展示历史记录、输入文件和结果文件名，不在历史行内放下载按钮。
-10. 当左侧导航和路由已经表达子流程时，不在页面内容区重复做大卡片式流程切换入口，除非产品明确要求。
-11. 当前前端已配置低侵入 ESLint 静态门禁，命令以 `tms-frontend/package.json` 为准，当前有 `npm run lint`、`npm run typecheck`、`npm run test` 和 `npm run build`；尚未配置 Prettier，不要在规则或报告中声称已经运行不存在的格式化命令。
-12. 本地开发默认前端入口 `npm run dev:frontend` 使用“服务器共享数据接口 + 本地执行接口”的 hybrid 模式；不得让默认 `dev` 脚本加载 `--mode server` 或 `tms-frontend/.env.server`。
-13. 纯本地后端联调必须显式运行 `npm run dev:frontend:local`；全量服务器联调必须显式运行 `npm run dev:frontend:server`，该模式才允许读取 `tms-frontend/.env.server` 中的公开 `VITE_BACKEND_URL`。
-14. `npm run dev:frontend` 与 `npm run dev:frontend:hybrid` 等价；切换 local/server/hybrid 模式前必须停止旧的 `5174` Vite 进程，分流规则以 `docs/development-hybrid-backend.md` 为准。
-15. 前端页面出现“无法连接后端服务”时，先检查 Vite 实际注入的 `import.meta.env`、当前 `5174` 前端启动模式和 `npm run check:backend-version`，不得直接判断为业务模块处理失败。
-16. 运行 `npm run version:bump`、切换分支、拉取同事更新或修改 `tms-backend/app_version.py` 后，先运行 `npm run dev:backend:restart` 和 `npm run check:backend-version`，再刷新本地 `5174` 前端页面，避免旧 `8000` 后端进程继续返回上一版本。
+10. Excel 处理响应中的 `result_file` / `output_file` 可能是文件名或带 `downloadPath` 的对象；页面必须通过 `shared/process/processHistory.ts` 的共享解析与下载能力读取，当前本地下载失败且存在归档地址时应回退到服务器归档，不得在页面重复实现字段分支。
+11. 浏览器自动化完成运行记录后，当前结果链接必须优先使用 `finishAutomationRunRecord()` 返回的持久化文件 `downloadPath`，通过 `persistedAutomationArtifacts.ts` 转成服务器下载 URL；不得只保留会随执行器重启失效的本机 URL。
+12. 当左侧导航和路由已经表达子流程时，不在页面内容区重复做大卡片式流程切换入口，除非产品明确要求。
+13. 当前前端已配置低侵入 ESLint 静态门禁，命令以 `tms-frontend/package.json` 为准，当前有 `npm run lint`、`npm run typecheck`、`npm run test` 和 `npm run build`；尚未配置 Prettier，不要在规则或报告中声称已经运行不存在的格式化命令。
+14. 本地开发默认前端入口 `npm run dev:frontend` 使用“服务器共享数据接口 + 本地执行接口”的 hybrid 模式；不得让默认 `dev` 脚本加载 `--mode server` 或 `tms-frontend/.env.server`。
+15. 纯本地后端联调必须显式运行 `npm run dev:frontend:local`；全量服务器联调必须显式运行 `npm run dev:frontend:server`，该模式才允许读取 `tms-frontend/.env.server` 中的公开 `VITE_BACKEND_URL`。
+16. `npm run dev:frontend` 与 `npm run dev:frontend:hybrid` 等价；切换 local/server/hybrid 模式前必须停止旧的 `5174` Vite 进程，分流规则以 `docs/development-hybrid-backend.md` 为准。
+17. 前端页面出现“无法连接后端服务”时，先检查 Vite 实际注入的 `import.meta.env`、当前 `5174` 前端启动模式和 `npm run check:backend-version`，不得直接判断为业务模块处理失败。
+18. 运行 `npm run version:bump`、切换分支、拉取同事更新或修改 `tms-backend/app_version.py` 后，先运行 `npm run dev:backend:restart` 和 `npm run check:backend-version`，再刷新本地 `5174` 前端页面，避免旧 `8000` 后端进程继续返回上一版本。
 
 ## TOS Agent 模块边界
 

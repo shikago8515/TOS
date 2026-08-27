@@ -45,6 +45,35 @@ describe('downloadCurrentProcessResult', () => {
     )
   })
 
+  it('uses the archived result filename when a backend result-file object is passed as the current output', async () => {
+    vi.mocked(buildBackendDownloadUrl).mockResolvedValue(
+      'http://127.0.0.1:8000/api/jessca/download/archived-result.xlsx',
+    )
+
+    const archivedResultFile = {
+      id: 42,
+      filename: 'archived-result.xlsx',
+      downloadPath: '/api/process-history/files/42/download',
+    }
+
+    await downloadCurrentProcessResult({
+      outputFile: archivedResultFile,
+      resultDownloadPath: archivedResultFile.downloadPath,
+      resultDownloadBackendTarget: 'remote',
+      resultFile: archivedResultFile,
+      legacyDownloadPath: (filename) => `/api/jessca/download/${encodeURIComponent(filename)}`,
+    })
+
+    expect(buildBackendDownloadUrl).toHaveBeenCalledOnce()
+    expect(buildBackendDownloadUrl).toHaveBeenCalledWith(
+      '/api/jessca/download/archived-result.xlsx',
+    )
+    expect(downloadUrlAsFile).toHaveBeenCalledWith(
+      'http://127.0.0.1:8000/api/jessca/download/archived-result.xlsx',
+      'archived-result.xlsx',
+    )
+  })
+
   it('uses the archived result when no current output file is available', async () => {
     vi.mocked(buildBackendDownloadUrl).mockResolvedValue(
       'https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/files/42/download',
@@ -66,6 +95,44 @@ describe('downloadCurrentProcessResult', () => {
       'remote',
     )
     expect(downloadUrlAsFile).toHaveBeenCalledWith(
+      'https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/files/42/download',
+      'archived-result.xlsx',
+    )
+  })
+
+  it('falls back to the archived result when the current module file no longer exists', async () => {
+    vi.mocked(buildBackendDownloadUrl)
+      .mockResolvedValueOnce('http://127.0.0.1:8000/api/jane/download/local-result.xlsx')
+      .mockResolvedValueOnce(
+        'https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/files/42/download',
+      )
+    vi.mocked(downloadUrlAsFile)
+      .mockRejectedValueOnce(new Error('文件不存在'))
+      .mockResolvedValueOnce()
+
+    await downloadCurrentProcessResult({
+      outputFile: 'local-result.xlsx',
+      resultDownloadPath: '/api/process-history/files/42/download',
+      resultDownloadBackendTarget: 'remote',
+      resultFile: {
+        id: 42,
+        filename: 'archived-result.xlsx',
+        downloadPath: '/api/process-history/files/42/download',
+      },
+      legacyDownloadPath: (filename) => `/api/jane/download/${encodeURIComponent(filename)}`,
+    })
+
+    expect(buildBackendDownloadUrl).toHaveBeenNthCalledWith(
+      1,
+      '/api/jane/download/local-result.xlsx',
+    )
+    expect(buildBackendDownloadUrl).toHaveBeenNthCalledWith(
+      2,
+      '/api/process-history/files/42/download',
+      'remote',
+    )
+    expect(downloadUrlAsFile).toHaveBeenNthCalledWith(
+      2,
       'https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/files/42/download',
       'archived-result.xlsx',
     )

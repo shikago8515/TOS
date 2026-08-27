@@ -23,6 +23,9 @@ const runObserverLocalPath = join(localDirectory, 'run-observer-local.ps1')
 const runObserverExamplePath = join(localDirectory, 'run-observer.env.example')
 const stopOwnedServicePath = join(localDirectory, 'stop-owned-local-service.ps1')
 const rootPackagePath = join(repoRoot, 'package.json')
+const mysqlStorePath = join(repoRoot, 'tms-backend', 'utils', 'mysql_store.py')
+const ticketOwnerScheduleStorePath = join(repoRoot, 'tms-backend', 'utils', 'ticket_owner_schedule_store.py')
+const identityMigrationDirectory = join(repoRoot, 'tms-identity-service', 'src', 'main', 'resources', 'db', 'migration')
 
 test('SMTP sink refuses non-loopback bind addresses and storage outside its controlled root', () => {
   assert.throws(() => assertLoopbackHost('0.0.0.0'), /exactly 127\.0\.0\.1/)
@@ -44,7 +47,12 @@ test('SMTP sink accepts JavaMail-style SMTP and stores dot-unstuffed content wit
   })
   context.after(async () => {
     await sink.close()
-    await rm(controlledRoot, { recursive: true, force: true })
+    await rm(controlledRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    })
   })
 
   const client = await connectSmtp(sink.address.port)
@@ -93,7 +101,12 @@ test('SMTP sink enforces per-message/count limits and never deletes unmanaged fi
   })
   context.after(async () => {
     await sink.close()
-    await rm(controlledRoot, { recursive: true, force: true })
+    await rm(controlledRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    })
   })
   await writeFile(join(storageDir, 'keep.eml'), 'unmanaged mail')
   await writeFile(join(storageDir, 'keep.partial'), 'unmanaged partial')
@@ -206,6 +219,8 @@ test('dedicated identity MinIO stays loopback-only and receives credentials from
   assert.match(helper, /http:\/\/127\.0\.0\.1:\$\(\$script:IdentityMinioApiPort\)/)
   assert.match(helper, /--env-file \$resolvedEnvironmentPath/)
   assert.match(helper, /minio\/health\/live/)
+  assert.match(helper, /\$ErrorActionPreference = "Continue"/)
+  assert.match(helper, /\$imageInspectExitCode = \$LASTEXITCODE/)
   assert.doesNotMatch(helper, /MINIO_ROOT_(?:USER|PASSWORD)\s*=/)
   assert.match(compose, /127\.0\.0\.1:19010:9000/)
   assert.match(compose, /127\.0\.0\.1:19011:9001/)
@@ -329,6 +344,52 @@ test('local database setup seeds five idempotent factory options without adding 
   assert.match(source, /tenant_type = 'FACTORY'/)
   assert.match(source, /tenant_code LIKE 'TEST-%-FACTORY'/)
   assert.equal((source.match(/CONVERT\(0x[A-F0-9]+ USING utf8mb4\)/g) ?? []).length, 5)
+  assert.doesNotMatch(source, /^"@\s*\|/m)
+  assert.match(source, /TOS_IDENTITY_CLOUD_DRIVE_URL = "http:\/\/localhost:15212\/tos\/cloudreve\/"/)
+  assert.match(source, /Join-Path \$env:JAVA_HOME "bin\\java\.exe"/)
+  assert.match(source, /Start-Process -FilePath \$javaExecutable/)
+})
+
+test('local database setup table allowlist matches the current Python application DDL', async () => {
+  const [setupSource, mysqlStoreSource, scheduleStoreSource] = await Promise.all([
+    readFile(databaseSetupPath, 'utf8'),
+    readFile(mysqlStorePath, 'utf8'),
+    readFile(ticketOwnerScheduleStorePath, 'utf8'),
+  ])
+  const expectedBlock = setupSource.match(/\$expectedTosTables = @\(([\s\S]*?)\n\)/)
+  assert.ok(expectedBlock, 'local setup expected table list must remain explicit')
+  const expectedTables = [...expectedBlock[1].matchAll(/"([a-z0-9_]+)"/g)]
+    .map((match) => match[1])
+    .sort()
+  const ddlTables = [...`${mysqlStoreSource}\n${scheduleStoreSource}`.matchAll(
+    /CREATE TABLE IF NOT EXISTS ([a-z0-9_]+)/g,
+  )]
+    .map((match) => match[1])
+    .sort()
+
+  assert.deepEqual(expectedTables, ddlTables)
+})
+
+test('local database setup identity table allowlist matches the current Flyway DDL', async () => {
+  const setupSource = await readFile(databaseSetupPath, 'utf8')
+  const migrationNames = (await readdir(identityMigrationDirectory))
+    .filter((name) => /^V\d+__.*\.sql$/.test(name))
+    .sort()
+  const migrationSources = await Promise.all(migrationNames.map((name) => (
+    readFile(join(identityMigrationDirectory, name), 'utf8')
+  )))
+  const expectedBlock = setupSource.match(/\$expectedIdentityTables = @\(([\s\S]*?)\n\)/)
+  assert.ok(expectedBlock, 'local setup identity table list must remain explicit')
+  const expectedTables = [...expectedBlock[1].matchAll(/"([a-z0-9_]+)"/g)]
+    .map((match) => match[1])
+    .sort()
+  const ddlTables = [
+    'flyway_schema_history',
+    ...[...migrationSources.join('\n').matchAll(/CREATE TABLE(?: IF NOT EXISTS)? ([a-z0-9_]+)/g)]
+      .map((match) => match[1]),
+  ].sort()
+
+  assert.deepEqual(expectedTables, ddlTables)
 })
 
 test('Run Observer local wiring is enabled by default with an explicit opt-out', async () => {

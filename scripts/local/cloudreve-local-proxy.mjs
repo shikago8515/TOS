@@ -182,6 +182,7 @@ export function isCloudreveEntryTokenValid(token, secret, nowSeconds = Math.floo
   } catch (_) {
     return false
   }
+  if (supplied.toString('base64url') !== parts[2]) return false
   return supplied.length === expected.length && timingSafeEqual(expected, supplied)
 }
 

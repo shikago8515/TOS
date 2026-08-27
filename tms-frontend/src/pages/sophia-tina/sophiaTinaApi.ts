@@ -2,6 +2,7 @@ import {
   buildBackendDownloadUrl,
   postFormData,
 } from '../../shared/api/backendClient'
+import type { ProcessHistoryResultFile } from '../../shared/process/processHistory'
 
 export interface SophiaTinaProcessRequest {
   tmsFiles: File[]
@@ -15,7 +16,7 @@ export interface SophiaTinaProcessResponse {
   success: boolean
   message: string
   error?: string
-  result_file?: string
+  result_file?: ProcessHistoryResultFile | null
   output_file?: string
   working_count?: number
   result_count?: number

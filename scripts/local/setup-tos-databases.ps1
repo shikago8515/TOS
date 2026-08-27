@@ -624,8 +624,20 @@ function Invoke-IdentityFlyway {
             if ($jarFiles.Count -ne 1) {
                 throw "Unable to identify the packaged identity application jar."
             }
-            $java = Get-Command java.exe, java -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $java) {
+            $javaExecutable = $null
+            if (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
+                $javaHomeExecutable = Join-Path $env:JAVA_HOME "bin\java.exe"
+                if (Test-Path -LiteralPath $javaHomeExecutable -PathType Leaf) {
+                    $javaExecutable = $javaHomeExecutable
+                }
+            }
+            if (-not $javaExecutable) {
+                $java = Get-Command java.exe, java -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($java) {
+                    $javaExecutable = $java.Source
+                }
+            }
+            if (-not $javaExecutable) {
                 throw "Java 21 is required to run identity Flyway."
             }
             $healthPort = Get-FreeLoopbackPort
@@ -639,7 +651,7 @@ function Invoke-IdentityFlyway {
             )
             $identityProcess = $null
             try {
-                $identityProcess = Start-Process -FilePath $java.Source -ArgumentList $javaArguments -WindowStyle Hidden -PassThru
+                $identityProcess = Start-Process -FilePath $javaExecutable -ArgumentList $javaArguments -WindowStyle Hidden -PassThru
                 $deadline = [DateTime]::UtcNow.AddSeconds(60)
                 $ready = $false
                 while ([DateTime]::UtcNow -lt $deadline) {
@@ -707,7 +719,7 @@ function Test-IdentitySchemaCurrent {
 }
 
 function Ensure-LocalFactoryTestTenants {
-    # These fixed tenants exist only in the local database and never enter Flyway.
+    # 这些固定组织只存在于本地开发库；不进入 Flyway，避免测试资料混入生产环境。
     # Use a string array so Windows PowerShell 5.1 and PowerShell 7 parse this file identically.
     $seedFactoryTenantsSql = @(
         "INSERT INTO $identitySchema.iam_tenant"
@@ -789,11 +801,12 @@ $identityPassword = Get-UsablePassword -User $identityUser -Schema $identitySche
 $tosPassword = Get-UsablePassword -User $tosUser -Schema $tosSchema -StoredPassword $storedTosPassword -AccountExists $tosAccountExists
 
 Write-Step "Creating two local schemas and isolated app accounts idempotently"
-Invoke-MySqlRootSql -Sql @"
+$schemaSql = @"
 CREATE DATABASE IF NOT EXISTS $tosSchema DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS $identitySchema DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-"@ | Out-Null
-Invoke-MySqlRootSql -ContainsSecret -Sql @"
+"@
+Invoke-MySqlRootSql -Sql $schemaSql | Out-Null
+$accountSql = @"
 CREATE USER IF NOT EXISTS '$tosUser'@'$accountHost' IDENTIFIED BY '$tosPassword';
 ALTER USER '$tosUser'@'$accountHost' IDENTIFIED BY '$tosPassword';
 CREATE USER IF NOT EXISTS '$identityUser'@'$accountHost' IDENTIFIED BY '$identityPassword';
@@ -802,7 +815,8 @@ REVOKE ALL PRIVILEGES, GRANT OPTION FROM '$tosUser'@'$accountHost';
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM '$identityUser'@'$accountHost';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON $tosSchema.* TO '$tosUser'@'$accountHost';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON $identitySchema.* TO '$identityUser'@'$accountHost';
-"@ | Out-Null
+"@
+Invoke-MySqlRootSql -ContainsSecret -Sql $accountSql | Out-Null
 
 Write-Step "Writing Git-ignored local configuration without printing passwords"
 Write-LocalBackendSettings -Password $tosPassword
@@ -812,6 +826,7 @@ Update-DotEnvValues -Path $identityEnvPath -Updates @{
     TOS_IDENTITY_DB_USERNAME = $identityUser
     TOS_IDENTITY_DB_PASSWORD = $identityPassword
     TOS_IDENTITY_REDIS_URL = "redis://127.0.0.1:6380/5"
+    TOS_IDENTITY_CLOUD_DRIVE_URL = "http://localhost:15212/tos/cloudreve/"
     TOS_INSIGHT_DATASOURCE_URL = "jdbc:mysql://127.0.0.1:3307/tos?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true"
     TOS_INSIGHT_DATASOURCE_USERNAME = $tosUser
     TOS_INSIGHT_DATASOURCE_PASSWORD = $tosPassword
@@ -826,7 +841,7 @@ if ($identityEnvironment["TOS_IDENTITY_DB_URL"] -notmatch '^jdbc:mysql://127\.0\
     throw "identity .env failed the loopback boundary check."
 }
 
-Write-Step "Running Python 19-table DDL and local seed"
+Write-Step "Running Python application DDL and local seed"
 Invoke-PythonSchemaSetup
 $migrationFileCount = @(Get-ChildItem -LiteralPath (Join-Path $identityRoot "src\main\resources\db\migration") -Filter "V*.sql" -File).Count
 if (Test-IdentitySchemaCurrent -ExpectedMigrationCount $migrationFileCount) {
@@ -841,8 +856,8 @@ Ensure-LocalFactoryTestTenants
 
 $expectedTosTables = @(
     "release_announcements",
-    "tos_activity_files",
     "tos_activity_deletion_tombstones",
+    "tos_activity_files",
     "tos_activity_records",
     "tos_automation_batch_attempts",
     "tos_automation_batches",

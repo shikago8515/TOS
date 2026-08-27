@@ -73,7 +73,7 @@ export interface ProcessHistoryPageResult {
 }
 
 export interface CurrentProcessResultDownloadOptions {
-  outputFile?: string
+  outputFile?: unknown
   resultDownloadPath?: string
   resultDownloadBackendTarget?: BackendTarget
   resultFile?: ProcessHistoryResultFile
@@ -136,6 +136,19 @@ export function readProcessHistoryMetadata(
   }
 
   return metadata
+}
+
+export function readProcessOutputFilename(payload: BackendProcessHistoryMetadata): string {
+  const source = isObjectRecord(payload) ? payload : {}
+  return readProcessResultFilename(source.output_file)
+    || readProcessResultFilename(source.result_file)
+}
+
+function readProcessResultFilename(value: unknown): string {
+  if (typeof value === 'string') {
+    return value.trim()
+  }
+  return isObjectRecord(value) ? readString(value.filename) : ''
 }
 
 function readBackendTarget(value: unknown): BackendTarget | undefined {
@@ -463,14 +476,19 @@ export function findLatestDownloadableHistoryRecord(
 export async function downloadCurrentProcessResult(
   options: CurrentProcessResultDownloadOptions,
 ): Promise<void> {
-  const outputFile = String(options.outputFile || '').trim()
-  if (outputFile) {
-    const downloadUrl = await buildBackendDownloadUrl(options.legacyDownloadPath(outputFile))
-    await downloadUrlAsFile(downloadUrl, outputFile)
-    return
-  }
-
+  const outputFile = readProcessOutputFilename({ output_file: options.outputFile })
   const archivedDownloadPath = options.resultFile?.downloadPath || options.resultDownloadPath
+
+  if (outputFile) {
+    try {
+      const downloadUrl = await buildBackendDownloadUrl(options.legacyDownloadPath(outputFile))
+      await downloadUrlAsFile(downloadUrl, outputFile)
+      return
+    } catch (error) {
+      // 当前结果是后端本地临时文件，重启或多实例切换后可能消失；有归档副本时继续回退。
+      if (!archivedDownloadPath) throw error
+    }
+  }
 
   if (archivedDownloadPath) {
     const downloadUrl = await buildBackendDownloadUrl(

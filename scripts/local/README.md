@@ -1,6 +1,14 @@
 # 本地服务入口
 
-先运行数据库初始化脚本，确认本机 `127.0.0.1:3307` 的 `tos` / `tos_identity` schema、`127.0.0.1:6380` Redis、ignored `.tos-local/config/backend-settings.yaml` 与 `tms-identity-service/.env` 已就绪，再执行：
+新电脑首次初始化时，先生成被 Git 忽略的 Identity 本地配置。脚本只在
+`tms-identity-service/.env` 不存在时写入不同的随机本机密钥，不打印 bootstrap 密码，
+也不会覆盖已有配置：
+
+```powershell
+node scripts/local/initialize-identity-env.mjs
+```
+
+然后运行数据库初始化脚本，确认本机 `127.0.0.1:3307` 的 `tos` / `tos_identity` schema、`127.0.0.1:6380` Redis、ignored `.tos-local/config/backend-settings.yaml` 与 `tms-identity-service/.env` 已就绪：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/setup-tos-databases.ps1

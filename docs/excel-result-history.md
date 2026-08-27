@@ -95,6 +95,7 @@ TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true
 ## 前端规则
 
 - 顶部“下载结果”下载当前刚生成的本地结果文件。
+- `result_file` / `output_file` 同时兼容历史文件名和带 `downloadPath` 的归档对象，页面统一通过 `shared/process/processHistory.ts` 解析；当前本地下载失败且归档地址可用时，自动回退到服务器归档文件。
 - 顶部“下载历史结果”下载当前模块最新一条带 `resultDownloadPath` 的历史结果文件。
 - 没有可下载历史结果时，“下载历史结果”禁用，并通过 title 提示历史结果未归档。
 - 右侧 `ProcessHistoryPanel` 只展示处理记录、输入文件和结果文件名，不显示行内下载按钮。

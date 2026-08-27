@@ -2,6 +2,7 @@ import {
   buildBackendDownloadUrl,
   postFormData,
 } from '../../shared/api/backendClient'
+import type { ProcessHistoryResultFile } from '../../shared/process/processHistory'
 
 export interface TmsFinanceWorkSalesRequest {
   bulkSalesFile: File
@@ -34,7 +35,7 @@ export interface TmsFinanceWorkSalesResponse {
   message: string
   error?: string
   output_file?: string
-  result_file?: string
+  result_file?: ProcessHistoryResultFile | null
   source_row_count?: number
   extracted_count?: number
   sales_written_count?: number

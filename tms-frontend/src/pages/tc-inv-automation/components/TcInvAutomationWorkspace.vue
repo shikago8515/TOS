@@ -272,6 +272,7 @@ import DownloadCenterModuleHistoryPanel from '../../download-center/components/D
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
+import { buildPersistedAutomationRunFileUrlMap } from '../../web-automation/persistedAutomationArtifacts'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
@@ -636,7 +637,17 @@ async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean
   if (!r?.runId) return
   try {
     const status = !ok ? 'failed' : hasInvoiceFailures(p) ? 'partial' : 'success'
-    await finishAutomationRunRecord(r.runId, status, msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)))
+    const completedRun = await finishAutomationRunRecord(r.runId, status, msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)))
+    const persistedFileUrls = await buildPersistedAutomationRunFileUrlMap(completedRun.files)
+    if (shippingArtifactLinks.value) {
+      shippingArtifactLinks.value = {
+        ...shippingArtifactLinks.value,
+        resultExcelUrl: persistedFileUrls.result_excel || shippingArtifactLinks.value.resultExcelUrl,
+        resultJsonUrl: persistedFileUrls.result_json || shippingArtifactLinks.value.resultJsonUrl,
+        failedPoExcelUrl: persistedFileUrls.failed_rows_excel || shippingArtifactLinks.value.failedPoExcelUrl,
+        failedPoJsonUrl: persistedFileUrls.failed_rows_json || shippingArtifactLinks.value.failedPoJsonUrl,
+      }
+    }
   } catch (error) {
     console.warn('[tc-inv-automation] backend run record finish failed', error)
   }

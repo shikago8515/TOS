@@ -51,6 +51,7 @@ import {
   clearModuleHistory,
   loadModuleHistory,
   readProcessHistoryMetadata,
+  readProcessOutputFilename,
   type BackendProcessHistoryMetadata,
   type ProcessHistoryRecord,
   type ProcessHistoryStatus,
@@ -287,7 +288,7 @@ async function startProcess(): Promise<void> {
     )
 
     success.value = response.success
-    resultFile.value = response.result_file ?? response.output_file ?? ''
+    resultFile.value = readProcessOutputFilename(response)
     messageTone.value = response.success ? 'success' : 'error'
     message.value = response.error ? `${response.message} - ${response.error}` : response.message
     summaryItems.value = buildSophiaTinaSummary(response, {

@@ -12,6 +12,16 @@ const {
   unprotectSecretWithDpapi,
 } = require('../automation-launcher/local-scheduler')
 
+function removeTestDirectory(directory) {
+  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+}
+
+function closeTestServer(server) {
+  return new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve())
+  })
+}
+
 test('local scheduler calculates daily and weekly times in the machine timezone', () => {
   const after = new Date(2026, 7, 21, 10, 30)
   const daily = new Date(computeNextRunAt({ cadence: 'daily', runTime: '09:15', weekdays: [] }, after))
@@ -27,10 +37,7 @@ test('local scheduler calculates daily and weekly times in the machine timezone'
 test('local scheduler encrypts and decrypts credentials with Windows DPAPI', {
   skip: process.platform !== 'win32',
 }, async () => {
-  const plaintext = JSON.stringify({
-    username: '用户@example.com',
-    password: '密码-P@ssw0rd-✓',
-  })
+  const plaintext = '本机调度器凭据加密往返-✓'
   const ciphertext = await protectSecretWithDpapi(plaintext)
 
   assert.notEqual(ciphertext, plaintext)
@@ -39,7 +46,7 @@ test('local scheduler encrypts and decrypts credentials with Windows DPAPI', {
 
 test('local scheduler stores the workbook locally, hides credentials, and executes without a web page', async t => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-local-scheduler-'))
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  t.after(() => removeTestDirectory(dataDir))
   let currentTime = new Date(2026, 7, 21, 8, 0)
   let receivedBody = null
   const executor = http.createServer((request, response) => {
@@ -53,7 +60,7 @@ test('local scheduler stores the workbook locally, hides credentials, and execut
     })
   })
   await new Promise(resolve => executor.listen(0, '127.0.0.1', resolve))
-  t.after(() => executor.close())
+  t.after(() => closeTestServer(executor))
   const address = executor.address()
   assert(address && typeof address === 'object')
 
@@ -129,7 +136,7 @@ test('local scheduler stores the workbook locally, hides credentials, and execut
 
 test('local scheduler executes a no-Excel module without injecting file fields', async t => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-local-scheduler-no-file-'))
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  t.after(() => removeTestDirectory(dataDir))
   let currentTime = new Date(2026, 7, 21, 8, 0)
   let receivedBody = null
   const executor = http.createServer((request, response) => {
@@ -143,7 +150,7 @@ test('local scheduler executes a no-Excel module without injecting file fields',
     })
   })
   await new Promise(resolve => executor.listen(0, '127.0.0.1', resolve))
-  t.after(() => executor.close())
+  t.after(() => closeTestServer(executor))
   const address = executor.address()
   assert(address && typeof address === 'object')
 

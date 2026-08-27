@@ -112,7 +112,7 @@ Java 只向主动订阅该工厂的已启用总部业务账号写入个人通知
 ## 本地运行
 
 1. 创建独立 MySQL schema：`CREATE DATABASE tos_identity CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`。
-2. 复制 `.env.example` 为模块目录下的 `.env`，并替换所有秘密占位符。示例中的数据库、Redis、SMTP、Portal 与 Cookie 均是受控本地开发值；服务器必须通过私有环境文件显式覆盖为生产地址和安全 Cookie 配置。`.env` 使用 UTF-8 的 Java Properties 语法（`KEY=value`），不要加 `export`，也不要提交该文件。
+2. 新电脑优先在仓库根目录运行 `node scripts/local/initialize-identity-env.mjs`：它从 `.env.example` 创建模块目录下被 Git 忽略的 `.env`，为数据库、bootstrap、网关、Cloud SSO、通知入口、MinIO 和验证码生成互不相同的本机密钥，不打印密钥，也不覆盖已有 `.env`。需要手工配置时才复制 `.env.example` 并替换所有已启用能力所需的秘密占位符。示例中的数据库、Redis、SMTP、Portal 与 Cookie 均是受控本地开发值；服务器必须通过私有环境文件显式覆盖为生产地址和安全 Cookie 配置。`.env` 使用 UTF-8 的 Java Properties 语法（`KEY=value`），不要加 `export`，也不要提交该文件。
 3. 空库第一次启动必须提供 bootstrap 用户名、邮箱、一次性强密码和显示名；示例使用 `USERNAME=admin` 与 `EMAIL=admin@dg.luenthai.com`，密码必须由部署方随机生成，不能使用示例弱密码。缺少任一项会 fail-fast。创建出的首个平台管理员也标记为首登强制改密；创建成功后应从长期环境同时移除四个 `TOS_IDENTITY_BOOTSTRAP_*` 变量。服务不会把引导凭据写入日志。
 4. 启动 Redis（验证码与登录入口频控）、SMTP（注册/找回密码邮件）和 MinIO（个人头像私有存储），再运行：
 

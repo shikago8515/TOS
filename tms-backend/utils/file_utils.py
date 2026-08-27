@@ -112,6 +112,10 @@ def copy_output_to_directory(output_path: str, target_dir: str) -> str:
     output_filename = os.path.basename(output_path)
     if not output_filename:
         raise ValueError("输出文件名无效")
+    if not os.path.isfile(output_path):
+        # 输出已经位于下载目录时不会触发 shutil.copy2，因此必须在分支前统一校验，
+        # 避免处理器未真正生成文件却向前端返回可下载文件名。
+        raise ValueError("输出文件不存在")
 
     target_path = os.path.abspath(os.path.join(target_dir, output_filename))
     if os.path.abspath(os.path.dirname(output_path)) != os.path.abspath(target_dir):

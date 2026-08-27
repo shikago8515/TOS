@@ -20,9 +20,9 @@ test('CI installs every registered automation app with its own lockfile', async 
 test('CI install script consumes the registry plan in the expected install order', async () => {
   const installScript = await readFile(resolve(repoRoot, 'scripts', 'engineering', 'install-ci-deps.mjs'), 'utf8')
   const orderedMarkers = [
-    "command('root:npm-ci'",
-    "command('frontend:npm-ci'",
-    "command('electron:npm-ci'",
+    "npmCommand('root:npm-ci'",
+    "npmCommand('frontend:npm-ci'",
+    "npmCommand('electron:npm-ci'",
     '...automationAppDirs.map(',
     "command('backend:pip-install'",
     "'source-diagnostics:pip-install-test-deps'",
@@ -32,6 +32,8 @@ test('CI install script consumes the registry plan in the expected install order
   assert.ok(markerPositions.every((position) => position >= 0), 'install script must contain every install stage')
   assert.deepEqual(markerPositions, [...markerPositions].sort((left, right) => left - right))
   assert.match(installScript, /const automationAppDirs = await loadAutomationAppInstallDirs\(repoRoot\)/)
+  assert.match(installScript, /const npmExecPath = process\.env\.npm_execpath/)
+  assert.match(installScript, /process\.execPath, \[npmExecPath, \.\.\.args\]/)
   assert.match(
     installScript,
     /'source-diagnostics:pip-install-test-deps',[\s\S]*?'integrations\/luenthai-source-diagnostics',[\s\S]*?\['-m', 'pip', 'install', '-r', 'requirements-ci\.txt'\]/,

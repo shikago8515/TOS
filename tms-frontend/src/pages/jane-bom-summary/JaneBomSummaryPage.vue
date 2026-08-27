@@ -50,7 +50,10 @@ import {
   EXCEL_ACCEPT_ALL_FORMATS_LABEL,
 } from '../../shared/files/excelFormats'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
-import { type ProcessSummaryItem } from '../../shared/process/processHistory'
+import {
+  readProcessOutputFilename,
+  type ProcessSummaryItem,
+} from '../../shared/process/processHistory'
 import {
   buildExcelFileGroups,
   ExcelProcessPageShell,
@@ -226,7 +229,7 @@ async function startProcess(): Promise<void> {
     )
 
     success.value = response.success
-    resultFile.value = response.result_file ?? response.output_file ?? ''
+    resultFile.value = readProcessOutputFilename(response)
     message.value = response.error
       ? `${response.message} - ${response.error}`
       : response.message
