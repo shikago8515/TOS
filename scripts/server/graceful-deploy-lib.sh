@@ -155,6 +155,80 @@ graceful_assert_active_ports() {
   rm -f -- "$expected_file"
 }
 
+graceful_validate_candidate_configuration() {
+  [ -n "${TOS_ROOT:-}" ] || {
+    graceful_error "TOS_ROOT is required"
+    return 1
+  }
+  [ -d "$TOS_ROOT" ] || {
+    graceful_error "TOS_ROOT must be an existing directory"
+    return 1
+  }
+
+  graceful_is_decimal_in_range "$TOS_VERIFY_RETRIES" 1 300 ||
+    { graceful_error "TOS_VERIFY_RETRIES must be 1 through 300"; return 1; }
+  graceful_is_decimal_in_range "$TOS_VERIFY_DELAY" 0 60 ||
+    { graceful_error "TOS_VERIFY_DELAY must be 0 through 60"; return 1; }
+  [ "$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT" = "18001" ] ||
+    { graceful_error "backend candidate port must be 18001"; return 1; }
+  [ "$TOS_GRACEFUL_FRONTEND_CANDIDATE_PORT" = "18081" ] ||
+    { graceful_error "frontend candidate port must be 18081"; return 1; }
+  [ "$TOS_GRACEFUL_IDENTITY_CANDIDATE_PORT" = "18090" ] ||
+    { graceful_error "identity candidate port must be 18090"; return 1; }
+  [[ "$TOS_GRACEFUL_DEPLOY_ID" =~ ^[A-Za-z0-9._-]{1,96}$ ]] ||
+    { graceful_error "invalid graceful deploy id"; return 1; }
+  [ ! -L "$TOS_GRACEFUL_LOCK_FILE" ] || {
+    graceful_error "graceful lock file must not be a symlink"
+    return 1
+  }
+
+  python3 - "$TOS_ROOT" "$TOS_GRACEFUL_LOCK_FILE" <<'PY' || return 1
+import os
+from pathlib import Path
+import stat
+import sys
+
+root = Path(sys.argv[1])
+lock_file = Path(sys.argv[2])
+if not root.is_absolute() or not lock_file.is_absolute():
+    raise SystemExit("candidate validation paths must be absolute")
+
+
+def reject_symlink_components(path: Path) -> None:
+    cursor = path
+    while True:
+        try:
+            mode = os.lstat(cursor).st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISLNK(mode):
+                raise SystemExit("candidate validation paths must not contain symlinks")
+        if cursor.parent == cursor:
+            return
+        cursor = cursor.parent
+
+
+reject_symlink_components(root)
+reject_symlink_components(lock_file)
+resolved_root = root.resolve(strict=True)
+resolved_parent = lock_file.parent.resolve(strict=True)
+if resolved_parent != resolved_root and resolved_root not in resolved_parent.parents:
+    raise SystemExit("candidate validation lock file must stay under TOS_ROOT")
+PY
+
+  declare -F docker_compose >/dev/null || {
+    graceful_error "docker_compose function is required"
+    return 1
+  }
+  for command in curl docker flock python3 ss sudo; do
+    command -v "$command" >/dev/null 2>&1 || {
+      graceful_error "required command is missing: $command"
+      return 1
+    }
+  done
+}
+
 graceful_validate_configuration() {
   [ "$TOS_GRACEFUL_DEPLOY_ENABLED" = "1" ] || {
     graceful_error "TOS_GRACEFUL_DEPLOY_ENABLED must be 1"
@@ -313,6 +387,7 @@ graceful_start_candidate() {
   local container_port="$4"
   local expected_image_id="$5"
   local output_variable="$6"
+  local candidate_mode="${7:-full}"
 
   case "$service:$host_port:$container_port" in
     "tos-backend:$TOS_GRACEFUL_BACKEND_CANDIDATE_PORT:8000"|\
@@ -330,11 +405,36 @@ graceful_start_candidate() {
   }
   graceful_validate_output_variable "$output_variable" || return 1
 
+  case "$candidate_mode" in
+    full|validation-only) ;;
+    *) graceful_error "unsupported graceful candidate mode"; return 1 ;;
+  esac
+
   local container_id
-  container_id="$(docker_compose run -d --no-deps \
-    --name "$container_name" \
-    -p "127.0.0.1:${host_port}:${container_port}" \
-    "$service")" || return 1
+  local -a run_args=(
+    run -d --no-deps
+    --name "$container_name"
+    -p "127.0.0.1:${host_port}:${container_port}"
+  )
+  if [ "$candidate_mode" = "validation-only" ] && [ "$service" = "tos-backend" ]; then
+    run_args+=(
+      --entrypoint python
+      -e TOS_AGENT_ENABLED=false
+      -e RUN_OBSERVER_URL=
+      "$service"
+      -m uvicorn main:app
+      --host 0.0.0.0 --port 8000 --lifespan off
+    )
+  elif [ "$candidate_mode" = "validation-only" ] && [ "$service" = "tos-identity" ]; then
+    run_args+=(
+      -e SPRING_FLYWAY_ENABLED=false
+      -e TOS_IDENTITY_CANDIDATE_SAFE_MODE=true
+      "$service"
+    )
+  else
+    run_args+=("$service")
+  fi
+  container_id="$(docker_compose "${run_args[@]}")" || return 1
   if ! graceful_is_container_id "$container_id"; then
     graceful_error "candidate container id is empty, multiline, or invalid"
     return 1

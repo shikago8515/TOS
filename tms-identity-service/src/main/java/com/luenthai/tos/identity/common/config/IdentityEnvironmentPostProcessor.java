@@ -93,6 +93,7 @@ public final class IdentityEnvironmentPostProcessor implements EnvironmentPostPr
         mappings.put("TOS_IDENTITY_SMTP_SSL_PROTOCOLS", "spring.mail.properties.mail.smtp.ssl.protocols");
         mappings.put("TOS_IDENTITY_SESSION_COOKIE_NAME", "identity.session.cookie-name");
         mappings.put("TOS_IDENTITY_SECURE_COOKIE", "identity.session.secure-cookie");
+        mappings.put("TOS_IDENTITY_CANDIDATE_SAFE_MODE", "identity.candidate-safe-mode");
         mappings.put("TOS_IDENTITY_OIDC_ENABLED", "identity.oidc.enabled");
         mappings.put("TOS_IDENTITY_OIDC_REGISTRATION_ID", "identity.oidc.registration-id");
         mappings.put("TOS_IDENTITY_OIDC_PROVIDER_LABEL", "identity.oidc.provider-label");
