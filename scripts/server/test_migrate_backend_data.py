@@ -36,8 +36,37 @@ assert_safe_empty_target = MIGRATION_MODULE.assert_safe_empty_target
 build_tree_digest = MIGRATION_MODULE.build_tree_digest
 copy_backend_data = MIGRATION_MODULE.copy_backend_data
 inventory_backend_data = MIGRATION_MODULE.inventory_backend_data
-verify_and_publish_backend_data = MIGRATION_MODULE.verify_and_publish_backend_data
 main = MIGRATION_MODULE.main
+
+
+def _run_with_local_write_probe(implementation: object, *args: object) -> object:
+    if not callable(implementation):
+        raise AssertionError("migration implementation is not callable")
+    if os.name == "nt":
+        return implementation(*args)
+
+    def local_write_probe(directory: Path, *_args: object) -> None:
+        MIGRATION_MODULE._write_probe_as_current_user(directory)
+
+    with mock.patch.object(
+        MIGRATION_MODULE,
+        "_run_write_probe",
+        side_effect=local_write_probe,
+    ):
+        return implementation(*args)
+
+
+def verify_and_publish_backend_data(
+    root: Path,
+    migration_id: str,
+    run_command: object,
+) -> object:
+    return _run_with_local_write_probe(
+        MIGRATION_MODULE.verify_and_publish_backend_data,
+        root,
+        migration_id,
+        run_command,
+    )
 
 
 def merge_staged_uploads(backend_root: Path, uploads_root: Path) -> object:
@@ -55,7 +84,7 @@ def publish_staged_directories(
     implementation = getattr(MIGRATION_MODULE, "publish_staged_directories", None)
     if not callable(implementation):
         raise AssertionError("publish_staged_directories is not implemented")
-    implementation(root, migration_id, rename_path)
+    _run_with_local_write_probe(implementation, root, migration_id, rename_path)
 
 
 class BackendDataMigrationTests(unittest.TestCase):
@@ -2114,7 +2143,11 @@ class BackendDataMigrationTests(unittest.TestCase):
             side_effect=rmdir_with_transient_windows_delay,
         ):
             with mock.patch.object(MIGRATION_MODULE.time, "sleep") as sleep:
-                with mock.patch.object(MIGRATION_MODULE.os, "name", "nt"):
+                with mock.patch.object(
+                    MIGRATION_MODULE,
+                    "_uses_windows_directory_removal_semantics",
+                    return_value=True,
+                ):
                     digest = merge_staged_uploads(backend_root, uploads_root)
 
         self.assertTrue(failed_once)
@@ -2153,7 +2186,11 @@ class BackendDataMigrationTests(unittest.TestCase):
             side_effect=rmdir_after_concurrent_entry,
         ):
             with mock.patch.object(MIGRATION_MODULE.time, "sleep") as sleep:
-                with mock.patch.object(MIGRATION_MODULE.os, "name", "nt"):
+                with mock.patch.object(
+                    MIGRATION_MODULE,
+                    "_uses_windows_directory_removal_semantics",
+                    return_value=True,
+                ):
                     with self.assertRaisesRegex(
                         MigrationStateError,
                         "^Migration action failed safely\\.$",

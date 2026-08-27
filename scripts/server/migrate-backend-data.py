@@ -457,6 +457,12 @@ def _posix_mode_matches(metadata: os.stat_result, expected_mode: int) -> bool:
     return os.name == "nt" or stat.S_IMODE(metadata.st_mode) == expected_mode
 
 
+def _uses_windows_directory_removal_semantics() -> bool:
+    """隔离目录删除重试的 Windows 语义，避免测试修改全局平台状态。"""
+
+    return os.name == "nt"
+
+
 def _capacity_state_directory(
     resolved_root: Path, migration_id: str, *, required: bool
 ) -> Path | None:
@@ -1962,7 +1968,7 @@ def _remove_empty_merge_quarantine(
 ) -> None:
     if quarantine_manifest.entries:
         raise MigrationStateError(CLI_FAILURE_MESSAGE)
-    if os.name == "nt":
+    if _uses_windows_directory_removal_semantics():
         for attempt in range(WINDOWS_DIRECTORY_REMOVAL_ATTEMPTS):
             if not _windows_quarantine_is_verified_empty(
                 quarantine_path, quarantine_manifest
@@ -2195,7 +2201,7 @@ def merge_staged_uploads(backend_root: Path, uploads_root: Path) -> TreeDigest:
         if nested_manifest.entries:
             raise MigrationStateError(CLI_FAILURE_MESSAGE)
         remove_quarantine_if_empty()
-        if os.name == "nt":
+        if _uses_windows_directory_removal_semantics():
             nested_root.rmdir()
         else:
             backend_descriptor = os.open(
