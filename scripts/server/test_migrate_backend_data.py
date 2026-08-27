@@ -2087,6 +2087,85 @@ class BackendDataMigrationTests(unittest.TestCase):
         self.assertEqual((uploads_root / "shared" / "same.xlsx").read_bytes(), b"same")
         self.assertEqual((digest.file_count, digest.total_bytes), (1, 4))
 
+    def test_merge_retries_transient_windows_quarantine_rmdir_after_reverification(self) -> None:
+        backend_root = self.root / "staging" / "backend"
+        uploads_root = self.root / "staging" / "uploads"
+        nested_root = backend_root / "uploads"
+        nested_root.mkdir(parents=True)
+        uploads_root.mkdir(parents=True)
+        (nested_root / "same.txt").write_bytes(b"same")
+        (uploads_root / "same.txt").write_bytes(b"same")
+        real_rmdir = Path.rmdir
+        failed_once = False
+
+        def rmdir_with_transient_windows_delay(path: Path) -> None:
+            nonlocal failed_once
+            if path.name.startswith(".uploads-quarantine-") and not failed_once:
+                failed_once = True
+                error = OSError("directory deletion is still pending")
+                error.winerror = 145
+                raise error
+            real_rmdir(path)
+
+        with mock.patch.object(
+            Path,
+            "rmdir",
+            autospec=True,
+            side_effect=rmdir_with_transient_windows_delay,
+        ):
+            with mock.patch.object(MIGRATION_MODULE.time, "sleep") as sleep:
+                with mock.patch.object(MIGRATION_MODULE.os, "name", "nt"):
+                    digest = merge_staged_uploads(backend_root, uploads_root)
+
+        self.assertTrue(failed_once)
+        sleep.assert_called_once_with(
+            MIGRATION_MODULE.WINDOWS_DIRECTORY_REMOVAL_DELAY_SECONDS
+        )
+        self.assertFalse(nested_root.exists())
+        self.assertEqual((digest.file_count, digest.total_bytes), (1, 4))
+        self.assertEqual(list(self.root.glob(".uploads-quarantine-*")), [])
+
+    def test_merge_windows_quarantine_retry_rejects_a_new_entry(self) -> None:
+        backend_root = self.root / "staging" / "backend"
+        uploads_root = self.root / "staging" / "uploads"
+        nested_root = backend_root / "uploads"
+        nested_root.mkdir(parents=True)
+        uploads_root.mkdir(parents=True)
+        (nested_root / "same.txt").write_bytes(b"same")
+        (uploads_root / "same.txt").write_bytes(b"same")
+        real_rmdir = Path.rmdir
+        injected_path: Path | None = None
+
+        def rmdir_after_concurrent_entry(path: Path) -> None:
+            nonlocal injected_path
+            if path.name.startswith(".uploads-quarantine-") and injected_path is None:
+                injected_path = path / "unverified.txt"
+                injected_path.write_bytes(b"unverified")
+                error = OSError("directory is no longer empty")
+                error.winerror = 145
+                raise error
+            real_rmdir(path)
+
+        with mock.patch.object(
+            Path,
+            "rmdir",
+            autospec=True,
+            side_effect=rmdir_after_concurrent_entry,
+        ):
+            with mock.patch.object(MIGRATION_MODULE.time, "sleep") as sleep:
+                with mock.patch.object(MIGRATION_MODULE.os, "name", "nt"):
+                    with self.assertRaisesRegex(
+                        MigrationStateError,
+                        "^Migration action failed safely\\.$",
+                    ):
+                        merge_staged_uploads(backend_root, uploads_root)
+
+        self.assertIsNotNone(injected_path)
+        self.assertEqual(injected_path.read_bytes(), b"unverified")
+        self.assertEqual((uploads_root / "same.txt").read_bytes(), b"same")
+        self.assertGreaterEqual(sleep.call_count, 2)
+        sleep.assert_called_with(MIGRATION_MODULE.WINDOWS_DIRECTORY_REMOVAL_DELAY_SECONDS)
+
     def test_merge_late_content_conflict_preserves_both_trees_without_earlier_moves(self) -> None:
         backend_root = self.root / "staging" / "backend"
         uploads_root = self.root / "staging" / "uploads"

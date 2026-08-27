@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,6 +54,8 @@ ATTEMPT_RECORD_KEYS = {
 }
 ATTEMPT_ID_PATTERN = re.compile(r"[a-f0-9]{32}\Z")
 WRITE_PROBE_NAME = ".tos-backend-migration-write-probe"
+WINDOWS_DIRECTORY_REMOVAL_ATTEMPTS = 3
+WINDOWS_DIRECTORY_REMOVAL_DELAY_SECONDS = 0.02
 WRITE_PROBE_SCRIPT = """import os
 
 directory_descriptor = None
@@ -1927,6 +1930,31 @@ def _create_merge_quarantine(migration_directory: Path) -> tuple[Path, TreeManif
         raise MigrationStateError(CLI_FAILURE_MESSAGE) from error
 
 
+def _windows_quarantine_is_verified_empty(
+    quarantine_path: Path,
+    quarantine_manifest: TreeManifest,
+) -> bool:
+    if quarantine_manifest.root is None or quarantine_manifest.entries:
+        raise MigrationStateError(CLI_FAILURE_MESSAGE)
+    try:
+        metadata = quarantine_path.lstat()
+        actual_root = TreeEntryManifest(
+            kind="directory",
+            device=metadata.st_dev,
+            inode=metadata.st_ino,
+            size=0,
+            sha256=None,
+        )
+        if stat.S_ISLNK(metadata.st_mode) or actual_root != quarantine_manifest.root:
+            raise MigrationStateError(CLI_FAILURE_MESSAGE)
+        with os.scandir(quarantine_path) as iterator:
+            return next(iterator, None) is None
+    except MigrationStateError:
+        raise
+    except OSError as error:
+        raise MigrationStateError(CLI_FAILURE_MESSAGE) from error
+
+
 def _remove_empty_merge_quarantine(
     migration_directory: Path,
     quarantine_path: Path,
@@ -1934,10 +1962,30 @@ def _remove_empty_merge_quarantine(
 ) -> None:
     if quarantine_manifest.entries:
         raise MigrationStateError(CLI_FAILURE_MESSAGE)
-    _assert_anchored_tree_manifest(quarantine_path, quarantine_manifest)
     if os.name == "nt":
-        quarantine_path.rmdir()
-        return
+        for attempt in range(WINDOWS_DIRECTORY_REMOVAL_ATTEMPTS):
+            if not _windows_quarantine_is_verified_empty(
+                quarantine_path, quarantine_manifest
+            ):
+                if attempt == WINDOWS_DIRECTORY_REMOVAL_ATTEMPTS - 1:
+                    raise MigrationStateError(CLI_FAILURE_MESSAGE)
+                time.sleep(WINDOWS_DIRECTORY_REMOVAL_DELAY_SECONDS)
+                continue
+            try:
+                quarantine_path.rmdir()
+                return
+            except OSError as error:
+                # Windows may briefly report ERROR_DIR_NOT_EMPTY after the last
+                # quarantined file was unlinked. Re-check the directory identity
+                # and emptiness on every attempt; persistent new entries fail closed.
+                if (
+                    error.winerror != 145
+                    or attempt == WINDOWS_DIRECTORY_REMOVAL_ATTEMPTS - 1
+                ):
+                    raise MigrationStateError(CLI_FAILURE_MESSAGE) from error
+                time.sleep(WINDOWS_DIRECTORY_REMOVAL_DELAY_SECONDS)
+        raise MigrationStateError(CLI_FAILURE_MESSAGE)
+    _assert_anchored_tree_manifest(quarantine_path, quarantine_manifest)
     parent_metadata = migration_directory.lstat()
     parent_manifest = TreeEntryManifest(
         kind="directory",
