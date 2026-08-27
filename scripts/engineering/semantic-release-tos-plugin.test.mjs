@@ -244,6 +244,112 @@ test('publish posts a Gitea release when token and repository are configured', a
   assert.equal(JSON.parse(requests[0].options.body).tag_name, nextRelease.gitTag)
 })
 
+test('publish retries once when Gitea tag synchronization races with release creation', async () => {
+  const requests = []
+  const responses = [
+    {
+      ok: false,
+      status: 500,
+      text: async () => {
+        throw new Error('the transient response body should not be read before retrying')
+      },
+    },
+    {
+      ok: true,
+      status: 201,
+      text: async () => '{"id":193}',
+    },
+  ]
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, options })
+    return responses.shift()
+  }
+
+  await publish(
+    {
+      giteaToken: 'secret-token',
+      repository: 'luenthai-ai/TOS',
+      fetchImpl,
+    },
+    { nextRelease, logger: silentLogger },
+  )
+
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1], requests[0])
+  assert.equal(requests[0].url, 'http://172.16.48.208:3001/api/v1/repos/luenthai-ai/TOS/releases')
+  assert.deepEqual(requests[0].options.headers, {
+    Authorization: 'token secret-token',
+    'Content-Type': 'application/json',
+  })
+  assert.deepEqual(JSON.parse(requests[0].options.body), {
+    tag_name: nextRelease.gitTag,
+    name: nextRelease.gitTag,
+    body: nextRelease.notes,
+  })
+})
+
+test('publish does not retry non-500 responses and redacts the configured token', async () => {
+  const requests = []
+  const reflectedToken = 'short-secret'
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, options })
+    return {
+      ok: false,
+      status: 409,
+      text: async () => `release conflict for ${reflectedToken}`,
+    }
+  }
+
+  await assert.rejects(
+    publish(
+      {
+        giteaToken: reflectedToken,
+        repository: 'luenthai-ai/TOS',
+        fetchImpl,
+      },
+      { nextRelease, logger: silentLogger },
+    ),
+    (error) => {
+      assert.match(error.message, /HTTP 409/)
+      assert.equal(error.message.includes(reflectedToken), false)
+      return true
+    },
+  )
+
+  assert.equal(requests.length, 1)
+})
+
+test('publish stops after two HTTP 500 responses and redacts the configured token', async () => {
+  const requests = []
+  const reflectedToken = 'short-secret'
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, options })
+    return {
+      ok: false,
+      status: 500,
+      text: async () => `internal failure echoed ${reflectedToken}`,
+    }
+  }
+
+  await assert.rejects(
+    publish(
+      {
+        giteaToken: reflectedToken,
+        repository: 'luenthai-ai/TOS',
+        fetchImpl,
+      },
+      { nextRelease, logger: silentLogger },
+    ),
+    (error) => {
+      assert.match(error.message, /HTTP 500/)
+      assert.equal(error.message.includes(reflectedToken), false)
+      return true
+    },
+  )
+
+  assert.equal(requests.length, 2)
+})
+
 async function createFixture() {
   const root = await mkdtempPath()
 

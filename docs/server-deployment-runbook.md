@@ -75,6 +75,174 @@ npm run server:package
 
 服务器更新包覆盖 `tms-backend`、`tms-frontend`、`tms-identity-service`、`run-observer` 和 `app-version.json` 等源码/构建内容，不包含 `tms-electron-app/automation-apps`、`automation-launcher`、`browser-plugins` 或 `external-apps`。服务器私有 Compose 必须预先定义 `tos-backend` 和 `tos-identity`；缺少任一服务时应用脚本会在备份和复制前退出。更新包始终不包含也不覆盖服务器私有 `docker-compose.tos.yml` 或真实 Observer 环境文件。桌面自动化、automation helper 或 Electron 外部应用修复需要走对应桌面发布链路。
 
+## 可选启用 backend/frontend/identity 无中断更新
+
+默认 `TOS_GRACEFUL_DEPLOY_ENABLED=0`，继续使用现有 Compose recreate 路径。无中断模式把
+`tos-backend`、`tos-frontend` 和 `tos-identity` 纳入同一个候选、切流、排空和正式替换事务。
+标准服务器包携带 `deploy/graceful-deploy-lib.sh`、`deploy/configure-graceful-upstreams.sh` 和
+`deploy/nginx/tos-active-upstreams.conf.example`，但不会携带或覆盖服务器真实 Nginx 站点文件。
+
+### 一次性 Nginx 接入
+
+必须先在目标服务器源码目录 dry-run，`--site-file` 替换为该服务器实际 TOS 站点文件。脚本只允许把
+backend `127.0.0.1:18000`、frontend `127.0.0.1:18080` 和 identity `127.0.0.1:18089`
+改为三个命名 upstream，不修改 Cloudreve `15212` 或其他站点：
+
+```bash
+cd "$HOME/TOS-source"
+bash scripts/server/configure-graceful-upstreams.sh \
+  --site-file /etc/nginx/sites-enabled/example.conf \
+  --upstream-file /etc/nginx/conf.d/tos-active-upstreams.conf
+```
+
+核对 dry-run 后显式应用：
+
+```bash
+sudo bash scripts/server/configure-graceful-upstreams.sh --apply \
+  --site-file /etc/nginx/sites-enabled/example.conf \
+  --upstream-file /etc/nginx/conf.d/tos-active-upstreams.conf
+
+sudo nginx -t
+sudo stat -c '%U:%G %a %n' /etc/nginx/conf.d/tos-active-upstreams.conf
+```
+
+目标 upstream 文件必须是 `root:root`、mode `0644` 的普通文件且不是 symlink。配置器会保留 mode
+`0600` 的时间戳备份；`nginx -t` 或 reload 失败会恢复原站点和原 upstream。零匹配、相对路径、
+路径中的 symlink 或遗留旧 origin 都会在 reload 前失败。
+
+### 启用与验收
+
+仅在一次性接入、配置回滚和候选端口空闲均已验证后启用。分支命令只用于自己的测试服务器验收；正式
+流程仍应先合并到 Gitea `main`：
+
+```bash
+TOS_DEPLOY_BRANCH=codex/graceful-server-deploy \
+TOS_GRACEFUL_DEPLOY_ENABLED=1 \
+bash "$HOME/server-scripts/deploy-tos.sh"
+```
+
+正式端口保持 backend `18000`、frontend `18080`、identity `18089`，临时候选端口固定为 loopback
+backend `18001`、frontend `18081`、identity `18090`。脚本先构建并验证候选 Image ID、版本、页面和
+identity readiness，再原子切流；只有正式端口实际
+`ESTABLISHED` 连接归零后才 recreate 正式服务，最后切回正式端口并排空、删除候选。排空超时默认
+`3600` 秒，只接受 `60..7200` 的十进制整数；超时不会强杀请求。切流后的公共 backend 探针固定为只读
+`GET /tos/desktop-api/api/system/config/installer-versions`，identity 探针固定为只读 capabilities 接口，
+不重试业务 POST。
+
+identity 的正式端口为 `18089`，候选端口为 `18090`；两者都只绑定 loopback。
+
+### 状态文件与恢复方向
+
+未完成发布会保留 `~/TOS/.deploy_uploads/graceful-state.json`，mode 必须为 `0600`。当前状态使用
+`"schema": 2`，只记录 deploy ID、phase、三组 active 端口、三个候选容器 ID 和 Image ID，不记录 URL、
+凭据或业务数据。成功清理后该文件不存在。
+
+| `phase` | 预期 active upstream | 允许的恢复方向 |
+| --- | --- | --- |
+| `candidates-ready` | `18000/18080/18089` | 校验三个候选 ID/Image ID 后删除候选，或重新验证候选后继续；不得直接切流 |
+| `candidate-active` | `18001/18081/18090` | 保持候选承载；只有三项正式实例版本和健康均确认后才可切回正式 |
+| `formal-replacing` | `18001/18081/18090` | 保持候选，按下方受控恢复块重新创建并验证三项正式服务，再切回 |
+| `formal-active` | `18000/18080/18089` | 保持正式，等待 `18001/18081/18090` 连接归零后删除候选 |
+| `rollback-required` | 通常为 `18001/18081/18090` | 停止自动操作，核对实际 Nginx、候选与正式实例；任何不一致均人工升级处理 |
+
+任何 phase、端口、文件权限、容器 ID、实际 Image ID、running 状态或健康结果与状态文件不一致时，
+立即停止；不得按容器名猜测、不得删除候选、不得强制切流。状态文件存在时不要启动第二次部署。
+
+以下块只适用于已确认 `phase=formal-replacing` 的恢复。`ACTIVE_COMPOSE_ARGS` 必须补齐本次部署实际使用的
+私有 overlay；不确定时停止，不要用基础 Compose 猜测：
+
+```bash
+cd "$HOME/TOS"
+STATE="$PWD/.deploy_uploads/graceful-state.json"
+test -f "$STATE" && test ! -L "$STATE"
+test "$(stat -c '%a' "$STATE")" = 600
+test "$(stat -c '%u' "$STATE")" = "$(id -u)"
+
+mapfile -t FIELDS < <(python3 - "$STATE" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+required = {
+    "schema", "deploy_id", "phase", "backend_port", "frontend_port", "identity_port",
+    "backend_container_id", "frontend_container_id", "identity_container_id",
+    "backend_image_id", "frontend_image_id", "identity_image_id",
+}
+if set(payload) != required or payload["schema"] != 2 or payload["phase"] != "formal-replacing":
+    raise SystemExit("state schema or phase is not eligible for this recovery")
+if (payload["backend_port"], payload["frontend_port"], payload["identity_port"]) != (18001, 18081, 18090):
+    raise SystemExit("candidate ports do not match the recovery contract")
+for key in ("backend_container_id", "frontend_container_id", "identity_container_id"):
+    if not re.fullmatch(r"[0-9a-f]{64}", payload[key]):
+        raise SystemExit(f"invalid {key}")
+for key in ("backend_image_id", "frontend_image_id", "identity_image_id"):
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", payload[key]):
+        raise SystemExit(f"invalid {key}")
+for key in (
+    "phase", "deploy_id", "backend_container_id", "frontend_container_id", "identity_container_id",
+    "backend_image_id", "frontend_image_id", "identity_image_id",
+):
+    print(payload[key])
+PY
+)
+test "${#FIELDS[@]}" = 8
+PHASE="${FIELDS[0]}"
+DEPLOY_ID="${FIELDS[1]}"
+BACKEND_ID="${FIELDS[2]}"
+FRONTEND_ID="${FIELDS[3]}"
+IDENTITY_ID="${FIELDS[4]}"
+BACKEND_IMAGE_ID="${FIELDS[5]}"
+FRONTEND_IMAGE_ID="${FIELDS[6]}"
+IDENTITY_IMAGE_ID="${FIELDS[7]}"
+
+LIB="$PWD/.deploy_uploads/work/$DEPLOY_ID/deploy/graceful-deploy-lib.sh"
+MANIFEST="$PWD/.deploy_uploads/work/$DEPLOY_ID/deploy/manifest.json"
+test -f "$LIB" && test ! -L "$LIB" && test -f "$MANIFEST"
+EXPECTED_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$MANIFEST")"
+
+ACTIVE_COMPOSE_ARGS=(-f docker-compose.tos.yml) # 按原部署补齐已核实的私有 overlay
+docker_compose() { sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"; }
+docker_compose_with_identity_runtime() {
+  sudo env "TOS_IDENTITY_RUNTIME_BASE=${TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine}" \
+    docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
+}
+docker_compose config >/dev/null
+
+TOS_ROOT="$PWD"
+TOS_GRACEFUL_DEPLOY_ENABLED=1
+TOS_GRACEFUL_DEPLOY_ID="$DEPLOY_ID"
+source "$LIB"
+graceful_validate_active_upstream_file
+graceful_assert_active_ports 18001 18081 18090
+
+test "$(sudo docker inspect --format '{{.Id}} {{.Image}} {{.State.Running}}' "$BACKEND_ID")" = "$BACKEND_ID $BACKEND_IMAGE_ID true"
+test "$(sudo docker inspect --format '{{.Id}} {{.Image}} {{.State.Running}}' "$FRONTEND_ID")" = "$FRONTEND_ID $FRONTEND_IMAGE_ID true"
+test "$(sudo docker inspect --format '{{.Id}} {{.Image}} {{.State.Running}}' "$IDENTITY_ID")" = "$IDENTITY_ID $IDENTITY_IMAGE_ID true"
+graceful_verify_backend 18001 "$EXPECTED_VERSION"
+graceful_verify_frontend 18081
+graceful_verify_identity 18090
+
+docker_compose_with_identity_runtime up -d tos-backend tos-frontend tos-identity
+graceful_verify_backend 18000 "$EXPECTED_VERSION"
+graceful_verify_frontend 18080
+graceful_verify_identity 18089
+graceful_switch_upstreams 18000 18080 18089
+graceful_write_state formal-active 18000 18080 18089 \
+  "$BACKEND_ID" "$FRONTEND_ID" "$IDENTITY_ID" \
+  "$BACKEND_IMAGE_ID" "$FRONTEND_IMAGE_ID" "$IDENTITY_IMAGE_ID"
+graceful_wait_for_drain candidate-backend 18001
+graceful_wait_for_drain candidate-frontend 18081
+graceful_wait_for_drain candidate-identity 18090
+graceful_remove_candidates "$BACKEND_ID" "$FRONTEND_ID" "$IDENTITY_ID"
+rm -f -- "$STATE"
+```
+
+该恢复块恢复 backend/frontend/identity。Run Observer、FastAPI identity overlay、持久化挂载或公开入口有任何特殊
+配置时，必须先把原 Compose 参数和对应验证补回，再执行切流。北京服务器当前未完成 active-upstream
+接入，`TOS_GRACEFUL_DEPLOY_ENABLED` 必须保持 `0`；本次只部署自己的测试服务器，不操作北京服务器。
+
 ### 可选启用 Run Observer
 
 默认 `TOS_RUN_OBSERVER_ENABLED=0`：更新包会同步 Observer 源码和接入模板，但脚本会明确输出
@@ -153,8 +321,8 @@ PKG="$PKG" DEPLOY_ID="$DEPLOY_ID" bash "$WORK/deploy/apply-server-update.sh"
 - 保留服务器已有 `tms-backend/Dockerfile`、`tms-frontend/Dockerfile`、`tms-frontend/nginx.conf`、`docker-compose.tos.yml` 和 `authelia/`。
 - 在任何备份/复制前确认私有 Compose 包含 `tos-identity`，并校验三个公开 URL 环境变量均为
   HTTPS，且 Cloudreve 使用独立 hostname。
-- 重建并启动 `tos-backend`、`tos-frontend` 和 `tos-identity`；仅当显式设置 Observer 开关和私有环境文件时，才以可选 overlay 同时重建 `run-observer`。
-- 必检后端、前端、Java 本地 readiness，以及公开 portal、identity capabilities 和 Cloudreve
+- 默认 recreate `tos-backend`、`tos-frontend`；显式开启并通过 graceful preflight 时改走候选切流与连接排空。`tos-identity` 仍独立重建；仅当显式设置 Observer 开关和私有环境文件时，才以可选 overlay 更新 `run-observer`。
+- 必检后端、前端、Java 本地 readiness，以及公开 portal、只读 backend installer versions、identity capabilities 和 Cloudreve
   ping；任何 302、Authelia、非 200 或 capabilities 契约错误都使部署失败。
 - 成功后将上传包移动到 `.deploy_uploads/applied/`。
 
@@ -2864,6 +3032,8 @@ done
 ## 北京测试服务器手动包部署
 
 北京测试服务器不能访问 LT 内网 Gitea，也不能从公司测试服务器稳定接收 SSH 推送。北京部署不使用一键 SSH 上传脚本，不在北京服务器 `~/TOS` 里执行 `git pull`，也不要把整仓源码覆盖到 `~/TOS`。
+
+北京服务器当前未完成 graceful active-upstream 接入，必须保持 `TOS_GRACEFUL_DEPLOY_ENABLED=0`。本次无中断发布改造只在自己的测试服务器验证，不运行 `server:deploy:beijing`，也不修改北京服务器的 Nginx、Compose 或容器。
 
 固定流程是：本机 PowerShell 从最新 Gitea `main` 生成标准服务器包，通过本机 `scp` 上传到北京服务器 `~/TOS-source/release/server/`，再自动 SSH 到北京服务器执行包内 `deploy/apply-server-update.sh`。脚本只上传标准 `.tar.gz` 包，不把整仓源码覆盖到 `~/TOS`。
 

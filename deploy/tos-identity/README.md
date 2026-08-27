@@ -160,6 +160,10 @@ HTML 405 都会让发布失败并回滚。
 `TOS_USE_PREBUILT_IDENTITY_JAR=1` 才启用预构建 JAR；标准北京同源发布入口会显式传入该值，
 通用更新脚本为了兼容旧包保持默认值 `0`。
 
+默认 JRE 基础镜像仍是 `eclipse-temurin:21-jre-alpine`。离线或受限网络服务器必须先预载
+可信的 Java 21 JRE 镜像，再通过 `TOS_IDENTITY_RUNTIME_BASE=<本地镜像引用>` 显式选择；
+Compose 只把该值作为 `Dockerfile.prebuilt` 的 `FROM` build arg，不在仓库中固化私有仓库地址。
+
 服务启动后，包内脚本依次执行以下 fail-closed 探针：
 
 1. 本机 `http://127.0.0.1:18088/actuator/health/readiness` 必须返回 HTTP 200，且 JSON

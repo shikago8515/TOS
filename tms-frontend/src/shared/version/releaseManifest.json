@@ -1,56 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.174",
-  "tag": "v1.0.0-beta.3.174",
-  "gitSha": "d9e22477025649235d1e956023a2281d6ea865ab",
-  "releaseDate": "2026-08-24",
+  "version": "1.0.0-beta.3.177",
+  "tag": "v1.0.0-beta.3.177",
+  "gitSha": "036ff12f29d4ff08483045003b2287ffffc3e5f5",
+  "releaseDate": "2026-08-26",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.174",
-    "date": "2026-08-24",
-    "noticeId": "2026-08-24-v1.0.0-beta.3.174",
+    "version": "1.0.0-beta.3.177",
+    "date": "2026-08-26",
+    "noticeId": "2026-08-26-v1.0.0-beta.3.177",
     "showPopup": false,
     "added": [],
-    "improved": [
-      "收口 Eric 模块门面",
-      "提取 Eric 核对逻辑",
-      "提取 Eric YTIC 解析",
-      "提取 Eric 源文件处理",
-      "提取 Eric 工作簿工具"
-    ],
+    "improved": [],
     "fixed": [
-      "恢复 Eric 文件处理实例分派",
-      "保留 Eric 核对实例分派",
-      "加固跨项目质量门禁"
+      "share Ticket scheduler within Jane workspace"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.174",
-    "version": "1.0.0-beta.3.174",
-    "releaseDate": "2026-08-24",
+    "noticeId": "v1.0.0-beta.3.177",
+    "version": "1.0.0-beta.3.177",
+    "releaseDate": "2026-08-26",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "优化",
-        "icon": "activity",
-        "items": [
-          "收口 Eric 模块门面",
-          "提取 Eric 核对逻辑",
-          "提取 Eric YTIC 解析",
-          "提取 Eric 源文件处理",
-          "提取 Eric 工作簿工具"
-        ]
-      },
-      {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "恢复 Eric 文件处理实例分派",
-          "保留 Eric 核对实例分派",
-          "加固跨项目质量门禁"
+          "share Ticket scheduler within Jane workspace"
         ]
       }
     ]

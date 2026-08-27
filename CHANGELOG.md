@@ -1,3 +1,42 @@
+## [1.0.0-beta.3.177](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.176...v1.0.0-beta.3.177) (2026-08-26)
+
+### Bug Fixes
+
+* share Ticket scheduler within Jane workspace ([036ff12](http://172.16.48.208:3001/luenthai-ai/TOS/commit/036ff12f29d4ff08483045003b2287ffffc3e5f5))
+
+## [1.0.0-beta.3.176](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.175...v1.0.0-beta.3.176) (2026-08-26)
+
+### Bug Fixes
+
+* 重试 Gitea Release 同步竞态 ([84da59b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/84da59b173ef6b81802db21a7fe401234add1d5c))
+
+## [1.0.0-beta.3.175](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.174...v1.0.0-beta.3.175) (2026-08-26)
+
+### Features
+
+* **cloud-drive:** initialize default user quota at 20GB ([9af35c9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9af35c95a91667b75858d6c78feed61c0db2ed2b))
+* 打包服务器无中断发布工具 ([bb2640b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bb2640bc108eb763df67311c630c6d3291b300fa))
+* 接入服务器无中断发布状态机 ([92925b1](http://172.16.48.208:3001/luenthai-ai/TOS/commit/92925b1461b7fb02ca63bbb32fca579aa296da7e))
+* 添加无中断发布 Nginx 接入 ([0b150a6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0b150a6cbda4ba16c5d49ef797b7d3f1f061ceb5))
+* 添加无中断发布安全原语 ([8a7c948](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8a7c9485227cf96e34403501557f8724a29661ee))
+
+### Bug Fixes
+
+* 保留 Identity 运行镜像参数 ([0362367](http://172.16.48.208:3001/luenthai-ai/TOS/commit/036236773dda3a191fc6f23c7be71ee7194816a2))
+* 修复 iPlex 公式单价读取 ([ae4859f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ae4859f8abdd95618c186e78de79db19e6156175))
+* 修复 TC INV 日期字段映射 ([f5dc690](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f5dc6908b5902bca4552acbe79d1ea00aeb2c4ad))
+* 修复云盘通知与自动化断点鉴权 ([6d44280](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6d4428055ddf9dd320426da779eaad7f4daa10fc))
+* 修复处理结果下载失败 ([e264364](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e264364fed1bccdfc28b0188ef2af5cc5ded5eb3))
+* 实现身份服务无中断切换 ([2b53234](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2b532341ad763eaa36febf37f2c688f4e1091b70))
+* 扩展身份服务无中断上游 ([c44cceb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c44cceb67fd56a8443cb4a7c524cc46a205c6f4d))
+* 按构建引用解析灰度镜像 ([1413d76](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1413d760d98dacc48bca7de5ec6cdc3285363cbf))
+* 支持旧无中断配置升级 ([6fe2ff5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6fe2ff596f73203b2cb584271d4c478370ccac7f))
+* 支持离线 Identity 运行镜像 ([2f20ea0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2f20ea0eec313794760621643ce066350f86c646))
+* 补齐北京身份服务部署覆盖层 ([f6a93e1](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f6a93e1bd1cec041951147a0b6286723e7062080))
+* 补齐本地定时任务原产地开关 ([5ed4aa0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5ed4aa065d9a462039af85dc1d2ef900780f2195))
+* 避免身份上游非法 Host ([5f9ff6b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5f9ff6b6bfecc3c9f5bb0aa378ea7b1ff69cdaee))
+* 隔离发布测试环境变量 ([bef7250](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bef72505f75ebd92ce33071c6da3f9372a274f03))
+
 ## [1.0.0-beta.3.174](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.173...v1.0.0-beta.3.174) (2026-08-24)
 
 ### Bug Fixes
