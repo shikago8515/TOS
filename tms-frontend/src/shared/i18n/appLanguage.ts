@@ -630,8 +630,15 @@ const staticTextTranslations: Record<string, string> = {
   '未识别或未进 A/B/C/D 队列': 'Unrecognized or not queued as A/B/C/D',
   '按 Working Number 匹配 Merch，不上传则留空':
     'Match Merch by Working Number; leave blank if not uploaded.',
+  '按 Working Number 匹配 Merch': 'Match Merch by Working Number',
+  '按 Working Number 补全 Merch，不上传则留空':
+    'Complete Merch by Working Number; leave blank if not uploaded.',
   '按 PO Number 匹配 Factory，不上传则留空':
     'Match Factory by PO Number; leave blank if not uploaded.',
+  '按 PO Number 匹配 Factory': 'Match Factory by PO Number',
+  '按 PO Number 补全 Factory，不上传则留空':
+    'Complete Factory by PO Number; leave blank if not uploaded.',
+  点击或拖拽文件到此处: 'Click or drag files here',
   '辅助 Excel（可选）': 'Auxiliary Excel (optional)',
   'Factory Price 表': 'Factory Price Sheet',
   'Release / Unrelease 表': 'Release / Unrelease Sheet',
@@ -979,6 +986,8 @@ const staticTextTranslations: Record<string, string> = {
   全部模块: 'All Modules',
   人物: 'Person',
   全部人物: 'All People',
+  工作区: 'Workspace',
+  全部工作区: 'All Workspaces',
   模块: 'Modules',
   '远端读取失败，当前显示本机缓存': 'Remote loading failed. Showing local cache.',
   正在读取历史结果: 'Loading history results',

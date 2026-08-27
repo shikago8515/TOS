@@ -1,12 +1,12 @@
 <template>
-  <article>
+  <article class="auxiliary-slot">
     <div class="auxiliary-heading">
-      <div>
+      <div class="slot-title-group">
         <b>{{ title }}</b>
         <small>{{ subtitle }}</small>
       </div>
-      <button type="button" @click="fileInput?.click()">
-        {{ pendingFiles.length || savedFiles.length ? '选择更新' : '选择文件' }}
+      <button class="select-btn" type="button" @click="fileInput?.click()">
+        {{ pendingFiles.length || savedFiles.length ? '更换' : '+ 选择文件' }}
       </button>
       <input
         ref="fileInput"
@@ -18,28 +18,42 @@
     </div>
 
     <div v-if="pendingFiles.length" class="file-state file-state--pending">
-      <div>
-        <span v-for="file in pendingFiles" :key="`${file.name}-${file.size}-${file.lastModified}`" :title="file.name">
+      <div class="file-tags">
+        <span
+          v-for="file in pendingFiles"
+          :key="`${file.name}-${file.size}-${file.lastModified}`"
+          class="file-pill"
+          :title="file.name"
+        >
           <b>{{ file.name }}</b>
           <small>{{ fileSize(file.size) }}</small>
         </span>
       </div>
-      <p>保存任务后替换当前文件</p>
-      <button type="button" @click="$emit('update:pendingFiles', [])">取消本次更新</button>
+      <div class="file-action-row">
+        <span class="tip-text">待保存</span>
+        <button type="button" @click="$emit('update:pendingFiles', [])">取消</button>
+      </div>
     </div>
 
     <div v-else-if="savedFiles.length" class="file-state file-state--saved">
-      <div>
-        <span v-for="file in savedFiles" :key="`${file.fileName}-${file.sha256}`" :title="file.fileName">
+      <div class="file-tags">
+        <span
+          v-for="file in savedFiles"
+          :key="`${file.fileName}-${file.sha256}`"
+          class="file-pill"
+          :title="file.fileName"
+        >
           <b>{{ file.fileName }}</b>
           <small>{{ fileSize(file.fileSize) }}</small>
         </span>
       </div>
-      <p>已保存，定时任务将自动使用</p>
-      <button type="button" @click="$emit('clearSaved')">移除已保存文件</button>
+      <div class="file-action-row">
+        <span class="tip-text">已长期保存</span>
+        <button class="danger-btn" type="button" @click="$emit('clearSaved')">移除</button>
+      </div>
     </div>
 
-    <p v-else class="file-empty">未上传时对应补全字段保持为空，不影响定时采集。</p>
+    <p v-else class="file-empty">未上传保持为空，不影响自动采集</p>
   </article>
 </template>
 
@@ -75,105 +89,140 @@ function fileSize(value: number): string {
 </script>
 
 <style scoped>
-article {
+.auxiliary-slot {
   min-width: 0;
-  padding: 12px;
+  padding: 8px 10px;
   border: 1px solid #e2ebf3;
-  border-radius: 10px;
-  background: #fff;
+  border-radius: 8px;
+  background: #ffffff;
 }
 
 .auxiliary-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
 }
 
-.auxiliary-heading div {
-  display: grid;
-  gap: 3px;
+.slot-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
 }
 
-.auxiliary-heading b {
-  color: #183247;
-  font-size: 13px;
+.slot-title-group b {
+  color: #1e293b;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.auxiliary-heading small,
-.file-empty,
-.file-state p {
-  margin: 0;
-  color: #70879a;
-  font-size: 11px;
+.slot-title-group small {
+  color: #64748b;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .auxiliary-heading input {
   display: none;
 }
 
-.auxiliary-heading > button,
-.file-state > button {
+.select-btn {
   flex: none;
-  border: 0;
-  color: #078ac2;
-  background: transparent;
+  padding: 2px 8px;
+  border: 1px solid #bae6fd;
+  border-radius: 4px;
+  color: #0284c7;
+  background: #f0f9ff;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.select-btn:hover {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
 }
 
 .file-state {
-  display: grid;
-  gap: 7px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed #dce6ee;
-}
-
-.file-state > div {
-  display: grid;
-  gap: 5px;
-}
-
-.file-state span {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-width: 0;
-  color: #314b60;
-  font-size: 11px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed #e2e8f0;
 }
 
-.file-state span b {
+.file-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 10px;
+  max-width: 100%;
+}
+
+.file-pill b {
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.file-state span small {
-  flex: none;
-  color: #8497a7;
+.file-pill small {
+  color: #64748b;
+  flex-shrink: 0;
 }
 
-.file-state--pending p {
-  color: #b46a07;
+.file-action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
-.file-state--saved p {
-  color: #15835c;
+.tip-text {
+  font-size: 10px;
+  color: #10b981;
 }
 
-.file-state > button {
-  justify-self: start;
+.file-state--pending .tip-text {
+  color: #d97706;
+}
+
+.file-action-row button {
   padding: 0;
-  color: #8a5b55;
-  font-size: 11px;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 10px;
+  text-decoration: underline;
+}
+
+.file-action-row button.danger-btn {
+  color: #ef4444;
 }
 
 .file-empty {
-  display: block;
-  margin-top: 10px;
-  line-height: 1.5;
+  margin: 4px 0 0;
+  color: #94a3b8;
+  font-size: 10px;
+  line-height: 1.3;
 }
 </style>

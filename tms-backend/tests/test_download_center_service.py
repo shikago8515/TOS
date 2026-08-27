@@ -221,6 +221,27 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertIn("ar.person_id = %s", file_where)
         self.assertEqual(file_params, ["jessica"])
 
+    def test_module_filter_options_include_every_linked_workspace(self) -> None:
+        options = repository._module_filter_options([
+            {"value": "shared-module", "label": "共享模块", "workspace_id": "jessica"},
+            {"value": "jane-module", "label": "Jane 模块", "workspace_id": "jane"},
+            {"value": "shared-module", "label": "共享模块", "workspace_id": "jane"},
+            {"value": "shared-module", "label": "共享模块", "workspace_id": "jessica"},
+        ])
+
+        self.assertEqual(options, [
+            {
+                "value": "jane-module",
+                "label": "Jane 模块",
+                "workspaceIds": ["jane"],
+            },
+            {
+                "value": "shared-module",
+                "label": "共享模块",
+                "workspaceIds": ["jane", "jessica"],
+            },
+        ])
+
     def test_tenant_scope_is_the_first_parameter_for_activity_and_file_queries(self) -> None:
         filters = repository.DownloadCenterFilters(person_id="jessica")
 

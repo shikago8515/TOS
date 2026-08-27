@@ -1895,7 +1895,31 @@ def read_summary(
             return cursor.fetchone() or {}
 
 
-def list_filter_options(scope: DataScope) -> dict[str, list[dict[str, str]] | list[str]]:
+def _module_filter_options(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    modules_by_id: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        module_id = str(row.get("value") or "").strip()
+        if not module_id:
+            continue
+        option = modules_by_id.setdefault(
+            module_id,
+            {
+                "value": module_id,
+                "label": str(row.get("label") or module_id),
+                "workspaceIds": [],
+            },
+        )
+        workspace_id = str(row.get("workspace_id") or "").strip()
+        if workspace_id and workspace_id not in option["workspaceIds"]:
+            option["workspaceIds"].append(workspace_id)
+
+    modules = list(modules_by_id.values())
+    for option in modules:
+        option["workspaceIds"].sort(key=str.casefold)
+    return sorted(modules, key=lambda option: str(option["label"]).casefold())
+
+
+def list_filter_options(scope: DataScope) -> dict[str, Any]:
     """读取下载中心筛选项，避免前端根据当前页猜测可选值。"""
 
     ensure_schema()
@@ -1905,21 +1929,18 @@ def list_filter_options(scope: DataScope) -> dict[str, list[dict[str, str]] | li
             cursor.execute(
                 f"""
                 SELECT ar.module_id AS value,
+                       ar.person_id AS workspace_id,
                        COALESCE(NULLIF(MAX(tm.module_name), ''), NULLIF(MAX(ar.activity_name), ''), ar.module_id)
                          AS label
                 FROM tos_activity_records ar
                 LEFT JOIN tos_modules tm ON tm.module_id = ar.module_id
                 WHERE 1=1 {activity_scope_sql}
-                GROUP BY ar.module_id
-                ORDER BY label ASC
+                GROUP BY ar.module_id, ar.person_id
+                ORDER BY label ASC, ar.person_id ASC
                 """,
                 activity_scope_params,
             )
-            modules = [
-                {"value": str(row.get("value") or ""), "label": str(row.get("label") or row.get("value") or "")}
-                for row in (cursor.fetchall() or [])
-                if str(row.get("value") or "").strip()
-            ]
+            modules = _module_filter_options(cursor.fetchall() or [])
             cursor.execute(
                 f"""
                 SELECT DISTINCT ar.source_system AS value

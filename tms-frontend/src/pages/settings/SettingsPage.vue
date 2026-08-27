@@ -11,31 +11,6 @@
           <p>{{ text('管理客户端安装包、工作台偏好设置及系统运行诊断') }}</p>
         </div>
       </div>
-
-      <!-- Actions in Header -->
-      <div class="settings-header__actions">
-        <!-- Changelog Button -->
-        <ElButton
-          plain
-          round
-          size="small"
-          class="settings-header__changelog-btn"
-          @click="changelogDrawerVisible = true"
-        >
-          <ElIcon><Document /></ElIcon>
-          <span>{{ text('更新日志') }}</span>
-        </ElButton>
-
-        <div class="settings-header__status">
-          <ElTag size="small" type="success" effect="light" round class="settings-header__version-tag">
-            <ElIcon><CircleCheckFilled /></ElIcon>
-            <span>{{ currentVersion }}</span>
-          </ElTag>
-          <ElTag size="small" type="info" effect="plain" round class="settings-header__mode-tag">
-            {{ runModeLabel }}
-          </ElTag>
-        </div>
-      </div>
     </header>
 
     <!-- Standardized Tabs -->

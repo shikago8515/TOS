@@ -32,7 +32,14 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </div>
           <span class="sa-tag"><AppIcon name="zap" /> {{ isMicrosoftScenario ? 'Microsoft / SAP' : 'InforNexus' }}</span>
+          <TicketOwnerSchedulePanel
+            v-if="isTicketOwnerStatisticsScenario"
+            :selected-account-key="selectedCredentialKey"
+            :selected-account-username="microsoftUsername"
+            :saved-accounts="credentialAccountOptions"
+          />
           <LocalAutomationScheduleButton
+            v-else
             :automation-id="entry.id"
             :automation-title="entry.title"
             :route-path="entry.routePath"
@@ -88,8 +95,6 @@
                 <strong>{{ text(isMicrosoftScenario ? microsoftWorkflowTitle : directScenarioTitle) }}</strong>
                 <small>{{ text(isMicrosoftScenario ? microsoftWorkflowHint : directScenarioExcelHint) }}</small>
               </div>
-              <span v-if="executorHealth?.ok" class="sa-chip sa-chip--ok">{{ text('就绪') }}</span>
-              <span v-else class="sa-chip sa-chip--warn">{{ text('等待执行器') }}</span>
               <div v-if="isTicketOwnerStatisticsScenario" class="sa-ticket-mode" role="tablist" :aria-label="text('Ticket ownership 操作模式')">
                 <button
                   class="sa-ticket-mode__btn"
@@ -100,7 +105,8 @@
                   :aria-selected="ticketOwnerCardMode === 'collect'"
                   @click="ticketOwnerCardMode = 'collect'"
                 >
-                  <AppIcon name="file-search" />{{ text('采集生成') }}
+                  <AppIcon name="file-search" />
+                  <span>{{ text('采集生成') }}</span>
                 </button>
                 <button
                   class="sa-ticket-mode__btn"
@@ -111,15 +117,12 @@
                   :aria-selected="ticketOwnerCardMode === 'postProcess'"
                   @click="ticketOwnerCardMode = 'postProcess'"
                 >
-                  <AppIcon name="sparkles" />{{ text('补全结果表') }}
+                  <AppIcon name="sparkles" />
+                  <span>{{ text('补全结果表') }}</span>
                 </button>
               </div>
-              <TicketOwnerSchedulePanel
-                v-if="isTicketOwnerStatisticsScenario"
-                :selected-account-key="selectedCredentialKey"
-                :selected-account-username="microsoftUsername"
-                :saved-accounts="credentialAccountOptions"
-              />
+              <span v-if="executorHealth?.ok" class="sa-chip sa-chip--ok"><AppIcon name="check-circle" />{{ text('就绪') }}</span>
+              <span v-else class="sa-chip sa-chip--warn"><AppIcon name="alert-circle" />{{ text('等待执行器') }}</span>
             </div>
 
             <!-- Credentials -->
@@ -224,67 +227,106 @@
               <label class="sa-field">
                 <span>{{ text('辅助 Excel（可选）') }}</span>
               </label>
-              <div
-                class="sa-lookup-file"
-                :class="{ 'sa-lookup-file--over': ticketLookupDragTarget === 'release' }"
-                @click="openTicketReleaseFilePicker"
-                @dragenter.prevent="handleTicketLookupDragEnter('release', $event)"
-                @dragover.prevent="handleTicketLookupDragOver('release', $event)"
-                @dragleave.prevent="handleTicketLookupDragLeave"
-                @drop.prevent="handleTicketLookupDrop('release', $event)"
-              >
-                <input ref="ticketReleaseFileInput" class="sa-lookup-file__input" type="file" accept=".xls,.xlsx,.xlsm" multiple @click.stop @change="handleTicketReleaseFileSelect" />
-                <AppIcon name="files" class="sa-lookup-file__icon" />
-                <div class="sa-lookup-file__body">
-                  <b>{{ text('Release / Unrelease 表') }}</b>
-                  <small>{{ ticketReleaseFiles.length ? `${ticketReleaseFiles.length} ${text('个文件')}` : text('按 PO Number 匹配 Factory，不上传则留空') }}</small>
+              <div class="sa-lookup-grid">
+                <!-- Release / Unrelease 表卡片 -->
+                <div
+                  class="sa-lookup-card"
+                  :class="{
+                    'sa-lookup-card--over': ticketLookupDragTarget === 'release',
+                    'sa-lookup-card--has-files': ticketReleaseFiles.length > 0,
+                  }"
+                  @click="openTicketReleaseFilePicker"
+                  @dragenter.prevent="handleTicketLookupDragEnter('release', $event)"
+                  @dragover.prevent="handleTicketLookupDragOver('release', $event)"
+                  @dragleave.prevent="handleTicketLookupDragLeave"
+                  @drop.prevent="handleTicketLookupDrop('release', $event)"
+                >
+                  <input ref="ticketReleaseFileInput" class="sa-lookup-file__input" type="file" accept=".xls,.xlsx,.xlsm" multiple @click.stop @change="handleTicketReleaseFileSelect" />
+                  <div class="sa-lookup-card__head">
+                    <div class="sa-lookup-card__title">
+                      <span class="sa-lookup-card__icon"><AppIcon name="files" /></span>
+                      <div>
+                        <b>{{ text('Release / Unrelease 表') }}</b>
+                        <small>{{ ticketReleaseFiles.length ? `${ticketReleaseFiles.length} ${text('个文件')}` : text('按 PO Number 匹配 Factory') }}</small>
+                      </div>
+                    </div>
+                    <div class="sa-lookup-card__actions" @click.stop>
+                      <button v-if="ticketReleaseFiles.length" class="sa-btn sa-btn--mini-danger" type="button" @click="clearTicketReleaseFiles">
+                        <AppIcon name="stop-circle" />{{ text('清空') }}
+                      </button>
+                      <button class="sa-btn sa-btn--mini" type="button" @click="openTicketReleaseFilePicker">
+                        <AppIcon name="upload" />{{ text(ticketReleaseFiles.length ? '继续添加' : '选择文件') }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p class="sa-lookup-card__hint">{{ text('按 PO Number 补全 Factory，不上传则留空') }}</p>
+
                   <div v-if="ticketReleaseFiles.length" class="sa-lookup-file__list">
-                    <span v-for="(file, index) in ticketReleaseFiles" :key="buildFileKey(file, index)" class="sa-lookup-file__item" @click.stop>
+                    <span v-for="(file, index) in ticketReleaseFiles" :key="buildFileKey(file, index)" class="sa-lookup-card__item" @click.stop>
+                      <AppIcon name="files" />
                       <em :title="file.name">{{ file.name }}</em>
                       <small>{{ formatSize(file.size) }}</small>
-                      <button type="button" @click.stop="removeTicketReleaseFile(index)">
+                      <button type="button" :title="text('移除')" @click.stop="removeTicketReleaseFile(index)">
                         <AppIcon name="stop-circle" />
                       </button>
                     </span>
                   </div>
+                  <div v-else class="sa-lookup-card__empty">
+                    <AppIcon name="upload" />
+                    <span>{{ text('点击或拖拽文件到此处') }}</span>
+                  </div>
                 </div>
-                <button v-if="ticketReleaseFiles.length" class="sa-btn" type="button" @click.stop="clearTicketReleaseFiles">
-                  <AppIcon name="stop-circle" />{{ text('清空') }}
-                </button>
-                <button class="sa-btn" type="button" @click.stop="openTicketReleaseFilePicker">
-                  <AppIcon name="upload" />{{ text(ticketReleaseFiles.length ? '继续添加' : '选择') }}
-                </button>
-              </div>
-              <div
-                class="sa-lookup-file"
-                :class="{ 'sa-lookup-file--over': ticketLookupDragTarget === 'factoryPrice' }"
-                @click="openTicketFactoryPriceFilePicker"
-                @dragenter.prevent="handleTicketLookupDragEnter('factoryPrice', $event)"
-                @dragover.prevent="handleTicketLookupDragOver('factoryPrice', $event)"
-                @dragleave.prevent="handleTicketLookupDragLeave"
-                @drop.prevent="handleTicketLookupDrop('factoryPrice', $event)"
-              >
-                <input ref="ticketFactoryPriceFileInput" class="sa-lookup-file__input" type="file" accept=".xls,.xlsx,.xlsm" multiple @click.stop @change="handleTicketFactoryPriceFileSelect" />
-                <AppIcon name="files" class="sa-lookup-file__icon" />
-                <div class="sa-lookup-file__body">
-                  <b>{{ text('Factory Price 表') }}</b>
-                  <small>{{ ticketFactoryPriceFiles.length ? `${ticketFactoryPriceFiles.length} ${text('个文件')}` : text('按 Working Number 匹配 Merch，不上传则留空') }}</small>
+
+                <!-- Factory Price 表卡片 -->
+                <div
+                  class="sa-lookup-card"
+                  :class="{
+                    'sa-lookup-card--over': ticketLookupDragTarget === 'factoryPrice',
+                    'sa-lookup-card--has-files': ticketFactoryPriceFiles.length > 0,
+                  }"
+                  @click="openTicketFactoryPriceFilePicker"
+                  @dragenter.prevent="handleTicketLookupDragEnter('factoryPrice', $event)"
+                  @dragover.prevent="handleTicketLookupDragOver('factoryPrice', $event)"
+                  @dragleave.prevent="handleTicketLookupDragLeave"
+                  @drop.prevent="handleTicketLookupDrop('factoryPrice', $event)"
+                >
+                  <input ref="ticketFactoryPriceFileInput" class="sa-lookup-file__input" type="file" accept=".xls,.xlsx,.xlsm" multiple @click.stop @change="handleTicketFactoryPriceFileSelect" />
+                  <div class="sa-lookup-card__head">
+                    <div class="sa-lookup-card__title">
+                      <span class="sa-lookup-card__icon"><AppIcon name="files" /></span>
+                      <div>
+                        <b>{{ text('Factory Price 表') }}</b>
+                        <small>{{ ticketFactoryPriceFiles.length ? `${ticketFactoryPriceFiles.length} ${text('个文件')}` : text('按 Working Number 匹配 Merch') }}</small>
+                      </div>
+                    </div>
+                    <div class="sa-lookup-card__actions" @click.stop>
+                      <button v-if="ticketFactoryPriceFiles.length" class="sa-btn sa-btn--mini-danger" type="button" @click="clearTicketFactoryPriceFiles">
+                        <AppIcon name="stop-circle" />{{ text('清空') }}
+                      </button>
+                      <button class="sa-btn sa-btn--mini" type="button" @click="openTicketFactoryPriceFilePicker">
+                        <AppIcon name="upload" />{{ text(ticketFactoryPriceFiles.length ? '继续添加' : '选择文件') }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p class="sa-lookup-card__hint">{{ text('按 Working Number 补全 Merch，不上传则留空') }}</p>
+
                   <div v-if="ticketFactoryPriceFiles.length" class="sa-lookup-file__list">
-                    <span v-for="(file, index) in ticketFactoryPriceFiles" :key="buildFileKey(file, index)" class="sa-lookup-file__item" @click.stop>
+                    <span v-for="(file, index) in ticketFactoryPriceFiles" :key="buildFileKey(file, index)" class="sa-lookup-card__item" @click.stop>
+                      <AppIcon name="files" />
                       <em :title="file.name">{{ file.name }}</em>
                       <small>{{ formatSize(file.size) }}</small>
-                      <button type="button" @click.stop="removeTicketFactoryPriceFile(index)">
+                      <button type="button" :title="text('移除')" @click.stop="removeTicketFactoryPriceFile(index)">
                         <AppIcon name="stop-circle" />
                       </button>
                     </span>
                   </div>
+                  <div v-else class="sa-lookup-card__empty">
+                    <AppIcon name="upload" />
+                    <span>{{ text('点击或拖拽文件到此处') }}</span>
+                  </div>
                 </div>
-                <button v-if="ticketFactoryPriceFiles.length" class="sa-btn" type="button" @click.stop="clearTicketFactoryPriceFiles">
-                  <AppIcon name="stop-circle" />{{ text('清空') }}
-                </button>
-                <button class="sa-btn" type="button" @click.stop="openTicketFactoryPriceFilePicker">
-                  <AppIcon name="upload" />{{ text(ticketFactoryPriceFiles.length ? '继续添加' : '选择') }}
-                </button>
               </div>
             </div>
 
@@ -2182,6 +2224,136 @@ function readErrorMessage(e: unknown, fb: string): string { return e instanceof 
   color: #64748b;
   font-size: 11px;
   line-height: 1.45;
+}
+
+.sa-lookup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sa-lookup-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: all .2s cubic-bezier(.22,1,.36,1);
+
+  &:hover {
+    border-color: #bae6fd;
+    background: #f0f9ff;
+    box-shadow: 0 4px 14px rgba(14,165,233,.08);
+  }
+  &--over {
+    border-color: var(--a);
+    background: #e0f2fe;
+    box-shadow: 0 0 0 3px rgba(14,165,233,.16);
+  }
+  &--has-files {
+    background: #ffffff;
+    border-color: #cbd5e1;
+  }
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  &__title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    b { font-size: 13px; color: #0f172a; display: block; font-weight: 700; }
+    small { font-size: 11px; color: #0284c7; font-weight: 700; }
+  }
+  &__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: #e0f2fe;
+    color: #0284c7;
+    flex-shrink: 0;
+    :deep(.app-icon) { font-size: 15px; }
+  }
+  &__actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  &__hint {
+    margin: 0;
+    font-size: 11px;
+    color: #64748b;
+    line-height: 1.45;
+  }
+  &__empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 42px;
+    padding: 8px 12px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 9px;
+    background: rgba(255,255,255,.9);
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 500;
+    :deep(.app-icon) { font-size: 14px; color: #0ea5e9; }
+  }
+}
+
+.sa-btn--mini {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0284c7;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all .15s ease;
+  :deep(.app-icon) { font-size: 11px; }
+  &:hover:not(:disabled) {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+  }
+}
+
+.sa-btn--mini-danger {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #ef4444;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all .15s ease;
+  :deep(.app-icon) { font-size: 11px; }
+  &:hover:not(:disabled) {
+    background: #fee2e2;
+    border-color: #fca5a5;
+  }
 }
 </style>
 
