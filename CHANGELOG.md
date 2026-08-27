@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.182](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.181...v1.0.0-beta.3.182) (2026-08-27)
+
+### Bug Fixes
+
+* 修复验货报告多工厂授权与验货人 ([ab156a1](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ab156a1cb12b657f9e94a27af772cc8c5ba46eaa))
+
 ## [1.0.0-beta.3.181](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.180...v1.0.0-beta.3.181) (2026-08-27)
 
 ### Features

@@ -1,21 +1,12 @@
 {
-  "version": "1.0.0-beta.3.181",
+  "version": "1.0.0-beta.3.182",
   "date": "2026-08-27",
-  "noticeId": "2026-08-27-v1.0.0-beta.3.181",
-  "showPopup": true,
-  "added": [
-    "mirror process artifacts to test storage"
-  ],
+  "noticeId": "2026-08-27-v1.0.0-beta.3.182",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "restore beta channel continuity",
-    "修复验货报告断点归档鉴权",
-    "更新可直接修复的依赖安全版本",
-    "稳定 Windows 迁移隔离目录清理",
-    "稳定 Windows 本地服务重启",
-    "修复后端迁移所有权门禁",
-    "send Ticket email when AI is unavailable",
-    "修复验货报告多工厂授权切换与验货人选项不完整"
+    "修复验货报告多工厂授权与验货人"
   ],
   "modules": [],
   "sections": []
