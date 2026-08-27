@@ -16,6 +16,7 @@
     "send Ticket email when AI is unavailable",
     "secure Ticket scheduler result downloads",
     "expose exact installer routes at Beijing edge",
+    "修复验货报告多工厂授权切换与验货人选项不完整",
     "完善本地环境和结果下载链路"
   ],
   "modules": [],

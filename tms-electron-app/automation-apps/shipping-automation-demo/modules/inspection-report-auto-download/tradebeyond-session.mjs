@@ -705,12 +705,12 @@ async function driveTradeBeyondAuthorization(page, capture, options) {
             fetchImpl: options.fetchImpl,
             timeoutMs: options.validationTimeoutMs,
           });
-          await hydrateTradeBeyondRefreshTokenFromBrowser(page, candidate, {
+          const hydratedCandidate = await hydrateTradeBeyondRefreshTokenFromBrowser(page, candidate, {
             baseUrl: options.baseUrl,
             log: options.log,
           });
           return {
-            authorization: candidate,
+            authorization: hydratedCandidate,
             submittedCredentials,
           };
         } catch (error) {

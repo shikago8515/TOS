@@ -123,6 +123,9 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         config,
         downloadConcurrency: 6,
         log,
+        onAuthorizationRotated: async (rotatedAuthorization) => {
+          await tradeBeyondSessionManager.updateRequestAuthorization?.(rotatedAuthorization);
+        },
       });
       return {
         statusCode: 200,

@@ -99,6 +99,19 @@ function createFakeBrowserFactory(options = {}) {
     }
 
     const page = {
+      async evaluate(_callback, input) {
+        if (input?.accessToken && input?.origin) {
+          const token = String(options.browserRefreshToken || input.refreshToken || "");
+          return {
+            bodyLength: token.length,
+            createStatus: input.refreshToken ? 200 : 0,
+            ok: Boolean(token),
+            status: token ? 200 : 401,
+            token,
+          };
+        }
+        return { local: {}, session: {} };
+      },
       async goto() {
         if (options.startAuthenticated) emitAuthorization();
         if (options.initialUnauthenticatedProbe) {
@@ -515,6 +528,51 @@ test("a restarted helper reopens the headless profile without requiring credenti
     assert.equal(status.fresh, true);
     assert.equal(secondBrowserFactory.launchCount, 1);
     assert.equal(authorization.authMethod, "headless-chrome-profile");
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("a restarted helper returns the refresh token recovered from the browser cookie", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-cookie-refresh-"));
+  const browserRefreshToken = buildJwt(Date.now() + 24 * 60 * 60 * 1000);
+  try {
+    const firstBrowserFactory = createFakeBrowserFactory();
+    const firstManager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {},
+      createBrowserSession: firstBrowserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    await firstManager.login({
+      credentials: {
+        password: "password",
+        username: "account@example.com",
+      },
+    });
+
+    const restartedBrowserFactory = createFakeBrowserFactory({
+      browserRefreshToken,
+      omitRefreshTokenOnLaunches: [1],
+      startAuthenticated: true,
+    });
+    const restartedManager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {},
+      createBrowserSession: restartedBrowserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    const authorization = await restartedManager.getRequestAuthorization({
+      credentials: {},
+    });
+
+    assert.equal(restartedBrowserFactory.launchCount, 1);
+    assert.equal(
+      readTradeBeyondAuthorizationRefreshToken(authorization),
+      browserRefreshToken,
+    );
   } finally {
     await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
   }

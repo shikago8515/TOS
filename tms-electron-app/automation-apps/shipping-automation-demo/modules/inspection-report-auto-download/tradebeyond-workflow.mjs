@@ -318,26 +318,53 @@ export async function fetchTradeBeyondInspectionReportFilterOptions(options = {}
     log: options.log,
   };
   // The inspector control is editable, so it only needs a useful live candidate
-  // list. Scanning every historical report page made a simple refresh take tens
-  // of seconds (and grow with the account's data volume). Read the most recent
-  // page together with the user and view metadata instead.
-  const [currentUser, viewPayload, reportPayload] = await Promise.all([
+  // list. Read one recent page per Working For factory instead of scanning every
+  // historical page. A single current-context page is incomplete because each
+  // factory can expose a different inspector roster.
+  const [currentUser, viewPayload] = await Promise.all([
     fetchTradeBeyondJson(new URL(CURRENT_USER_API_PATH, baseUrl).toString(), requestOptions),
     fetchTradeBeyondJson(new URL(INSPECTION_REPORT_VIEW_API_PATH, baseUrl).toString(), requestOptions),
-    fetchTradeBeyondJson(buildTradeBeyondInspectionReportListUrl({
-      baseUrl,
-      page: 1,
-      pageSize: 100,
-    }), requestOptions),
   ]);
   const fields = resolveTradeBeyondInspectionReportFilterFields(viewPayload);
   const factories = await fetchTradeBeyondWorkingForFactories(currentUser, {
     baseUrl,
     ...requestOptions,
   });
-  const records = extractTradeBeyondInspectionReportRecords(reportPayload);
+  let authorization = options.authorization || {
+    headers: requestOptions.headers,
+  };
+  const records = [];
+  const factoryCandidates = factories.length ? factories : [null];
+  for (const factory of factoryCandidates) {
+    if (factory) {
+      authorization = await switchTradeBeyondWorkingFactoryAuthorization({
+        authorization,
+        baseUrl,
+        config: options.config,
+        factory,
+        fetchImpl: requestOptions.fetchImpl,
+        log: options.log,
+      });
+    }
+    const reportPayload = await fetchTradeBeyondJson(buildTradeBeyondInspectionReportListUrl({
+      baseUrl,
+      page: 1,
+      pageSize: 100,
+    }), {
+      ...requestOptions,
+      headers: authorization?.headers || requestOptions.headers,
+    });
+    records.push(...extractTradeBeyondInspectionReportRecords(reportPayload));
+  }
+  if (factories.length) {
+    await options.onAuthorizationRotated?.(authorization);
+  }
   const inspectors = Array.from(new Set(records.flatMap((record) => record.inspectors || [])))
     .sort((left, right) => left.localeCompare(right, "en", { sensitivity: "base" }));
+  options.log?.("Resolved TradeBeyond filter options across Working For factories.", {
+    factoryCount: factories.length,
+    inspectorCount: inspectors.length,
+  });
   return {
     fields,
     factories,
