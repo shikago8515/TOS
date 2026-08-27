@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.184](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.183...v1.0.0-beta.3.184) (2026-08-27)
+
+### Bug Fixes
+
+* 修复验货报告断点能力透传 ([dcf4f7b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dcf4f7b8e614d84f018e17136912f79e796e3c7a))
+
 ## [1.0.0-beta.3.183](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.182...v1.0.0-beta.3.183) (2026-08-27)
 
 ### Features

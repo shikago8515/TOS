@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.183",
-  "tag": "v1.0.0-beta.3.183",
-  "gitSha": "323678e7aa36dafeb14efc9152e9d86c0c9b6a0f",
+  "version": "1.0.0-beta.3.184",
+  "tag": "v1.0.0-beta.3.184",
+  "gitSha": "0a0d3474d2ae287fdebb3726cf02703dfb8ab0d2",
   "releaseDate": "2026-08-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.183",
+    "version": "1.0.0-beta.3.184",
     "date": "2026-08-27",
-    "noticeId": "2026-08-27-v1.0.0-beta.3.183",
-    "showPopup": true,
-    "added": [
-      "优化下载中心与 Ticket 工作台"
-    ],
+    "noticeId": "2026-08-27-v1.0.0-beta.3.184",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "修复验货报告断点能力透传"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.183",
-    "version": "1.0.0-beta.3.183",
+    "noticeId": "v1.0.0-beta.3.184",
+    "version": "1.0.0-beta.3.184",
     "releaseDate": "2026-08-27",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "优化下载中心与 Ticket 工作台"
+          "修复验货报告断点能力透传"
         ]
       }
     ]
