@@ -1,13 +1,12 @@
 {
-  "version": "1.0.0-beta.3.191",
+  "version": "1.0.0-beta.3.192",
   "date": "2026-08-28",
-  "noticeId": "2026-08-28-v1.0.0-beta.3.191",
+  "noticeId": "2026-08-28-v1.0.0-beta.3.192",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "固定跨站归档服务身份",
-    "修复验货报告归档元数据与可选监控"
+    "保留北京后端私有配置"
   ],
   "modules": [],
   "sections": []

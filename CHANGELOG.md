@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.192](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.191...v1.0.0-beta.3.192) (2026-08-28)
+
+### 问题修复
+
+* **deploy:** 保留北京后端私有配置 ([edca180](http://172.16.48.208:3001/luenthai-ai/TOS/commit/edca1804d190b994023f77c05bf9bee96781bcdb))
+
 ## [1.0.0-beta.3.191](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.190...v1.0.0-beta.3.191) (2026-08-28)
 
 ### 问题修复
