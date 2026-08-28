@@ -141,6 +141,7 @@ class DownloadCenterServiceTests(unittest.TestCase):
                 "activity_type": "automation",
                 "activity_name": "自动下载",
                 "status": "partial",
+                "status_label": "待确认",
                 "started_at": datetime(2026, 7, 29, 1, 0, 0),
                 "finished_at": datetime(2026, 7, 29, 1, 0, 2),
                 "updated_at": datetime(2026, 7, 29, 10, 0, 2),
@@ -160,6 +161,9 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertEqual(payload["downloadableFileCount"], 2)
         self.assertEqual(payload["updatedAt"], "2026-07-29T02:00:02Z")
         self.assertEqual(payload["updatedAtBeijing"], "2026-07-29 10:00:02")
+
+    def test_mysql_status_label_supports_partial_for_new_records(self) -> None:
+        self.assertEqual(mysql_store._activity_status_label("partial"), "部分成功")
 
     def test_file_payload_exposes_download_center_path_and_screenshot_type(self) -> None:
         created_at_utc = datetime(2026, 7, 30, 2, 34, 45, tzinfo=timezone.utc)
@@ -185,6 +189,10 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertEqual(payload["fileType"], "图片")
         self.assertEqual(payload["downloadPath"], "/api/download-center/files/18/download")
         self.assertEqual(payload["status"], "failed")
+        self.assertEqual(payload["activityStatus"], "failed")
+        self.assertEqual(payload["activityStatusLabel"], "失败")
+        self.assertEqual(payload["fileStatus"], "success")
+        self.assertEqual(payload["fileStatusLabel"], "成功")
         self.assertEqual(payload["createdAt"], "2026-07-30T02:34:45Z")
         self.assertEqual(payload["createdAtBeijing"], "2026-07-30 10:34:45")
 

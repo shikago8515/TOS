@@ -198,7 +198,7 @@
       </label>
 
       <label class="dc-field">
-        <span>{{ text('执行状态') }}</span>
+        <span>{{ text(activeView === 'files' ? '所属任务状态' : '执行状态') }}</span>
         <ElSelect
           v-model="filters.status"
           class="dc-element-select"
@@ -354,7 +354,8 @@
             <th>{{ text('任务名称') }}</th>
             <th>{{ text('结果文件名') }}</th>
             <th>{{ text('文件类型') }}</th>
-            <th>{{ text('执行状态') }}</th>
+            <th>{{ text('文件状态') }}</th>
+            <th>{{ text('所属任务状态') }}</th>
             <th>{{ text('文件大小') }}</th>
             <th>{{ text('生成时间') }}</th>
             <th class="dc-action-heading">{{ text('操作') }}</th>
@@ -392,9 +393,15 @@
               </span>
             </td>
             <td>
-              <span class="dc-status" :class="`dc-status--${file.status}`">
-                <AppIcon :name="statusIcon(file.status)" />
-                {{ text(file.statusLabel || statusLabel(file.status)) }}
+              <span class="dc-status" :class="`dc-status--${fileDisplayStatus(file)}`">
+                <AppIcon :name="statusIcon(fileDisplayStatus(file))" />
+                {{ text(fileDisplayStatusLabel(file)) }}
+              </span>
+            </td>
+            <td>
+              <span class="dc-status" :class="`dc-status--${fileActivityStatus(file)}`">
+                <AppIcon :name="statusIcon(fileActivityStatus(file))" />
+                {{ text(fileActivityStatusLabel(file)) }}
               </span>
             </td>
             <td>{{ formatFileSize(file.fileSize) }}</td>
@@ -424,7 +431,7 @@
             </td>
           </tr>
           <tr v-if="!loading && files.length === 0">
-            <td class="dc-empty" colspan="8">
+            <td class="dc-empty" colspan="9">
               <AppIcon name="download-cloud" />
               <strong>{{ text('没有匹配的可下载文件') }}</strong>
               <span>{{ text('只有已经写入文件存储的 Excel、PDF、截图等文件会显示在这里') }}</span>
@@ -769,7 +776,7 @@ const metrics = computed<Array<{ icon: string; label: string; value: number; ton
     { icon: 'download-cloud', label: '可下载文件', value: summary.downloadableFiles, tone: 'purple' },
     {
       icon: 'alert-circle',
-      label: isFileView ? '失败文件' : '失败任务',
+      label: isFileView ? '失败任务关联文件' : '失败任务',
       value: summary.failedActivities,
       tone: 'danger',
       note: summary.failedActivities > 0 ? '需处理' : undefined,
@@ -1214,6 +1221,23 @@ function statusLabel(status: DownloadCenterStatus): string {
     interrupted: '已中断',
   }
   return labels[status]
+}
+
+function fileDisplayStatus(file: DownloadCenterFile): DownloadCenterStatus {
+  if (file.fileStatus) return file.fileStatus
+  return file.downloadPath ? 'success' : 'failed'
+}
+
+function fileDisplayStatusLabel(file: DownloadCenterFile): string {
+  return file.fileStatusLabel || statusLabel(fileDisplayStatus(file))
+}
+
+function fileActivityStatus(file: DownloadCenterFile): DownloadCenterStatus {
+  return file.activityStatus || file.status
+}
+
+function fileActivityStatusLabel(file: DownloadCenterFile): string {
+  return file.activityStatusLabel || file.statusLabel || statusLabel(fileActivityStatus(file))
 }
 
 function fileTypeKey(fileType: string): string {

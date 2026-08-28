@@ -1039,6 +1039,7 @@ def _canonical_process_history_module_id(module_id: str) -> str:
 def _activity_status_label(status: str) -> str:
     labels = {
         "success": "成功",
+        "partial": "部分成功",
         "failed": "失败",
         "error": "失败",
         "running": "执行中",

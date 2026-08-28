@@ -1016,6 +1016,7 @@ function buildHealthPayload() {
       poAutoDownload: true,
       poAutoDownloadDirectoryPicker: true,
       poAutoDownloadRequestDownload: true,
+      poAutoDownloadRetryFailed: true,
       tcInvAutomation: true,
       tcInvPreviewPdfDownload: true,
       tcInvPreviewPdfDirectoryPicker: true,

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { persistPoAutoDownloadArtifacts } from "./artifacts.mjs";
+import { buildPoAutoDownloadFailureDetails, persistPoAutoDownloadArtifacts } from "./artifacts.mjs";
 
 test("copies downloaded Invoice PDFs into executor artifacts for backend archiving", async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "tos-po-artifacts-"));
@@ -46,6 +46,22 @@ test("copies downloaded Invoice PDFs into executor artifacts for backend archivi
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+test("keeps skipped rows out of the retryable failure list", () => {
+  const details = buildPoAutoDownloadFailureDetails({
+    invoiceResults: [
+      { rowIndex: 2, invoiceNumber: "INV-1", ok: true },
+      { rowIndex: 3, invoiceNumber: "INV-2", ok: false, error: "timeout" },
+      { rowIndex: 4, invoiceNumber: "INV-3", ok: false, skipped: true, error: "STATUS is closed" },
+    ],
+  }, [
+    { rowIndex: 2, invoiceNumber: "INV-1", status: "active" },
+    { rowIndex: 3, invoiceNumber: "INV-2", status: "active" },
+    { rowIndex: 4, invoiceNumber: "INV-3", status: "closed" },
+  ]);
+
+  assert.deepEqual(details.map((item) => item.invoiceNumber), ["INV-2"]);
 });
 
 function createXlsxStub() {

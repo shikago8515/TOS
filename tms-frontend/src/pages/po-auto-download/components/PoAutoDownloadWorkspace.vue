@@ -172,7 +172,7 @@
             </div>
 
             <div class="pad-card__footer">
-              <button class="pad-btn pad-btn--run" type="button" :disabled="!canRunPoDownload" @click="runPoAutoDownload">
+              <button class="pad-btn pad-btn--run" type="button" :disabled="!canRunPoDownload" @click="runPoAutoDownload()">
                 <AppIcon :name="sending ? 'loader' : 'download-cloud'" :class="{ 'pad-spin': sending }" />
                 {{ sending ? text('执行中...') : text('上传 Excel 并下载 Invoice PDF') }}
               </button>
@@ -300,6 +300,19 @@
           <div class="sa-drawer__bd sa-drawer__bd--failures">
             <div class="sa-drawer__btns">
               <button
+                v-if="failureDetails.length && canRetryFailedInvoices"
+                class="dl-btn dl-btn--retry"
+                type="button"
+                :disabled="sending || !selectedFile"
+                @click="runPoAutoDownload(true)"
+              >
+                <AppIcon :name="sending ? 'loader' : 'refresh-cw'" :class="{ 'pad-spin': sending }" />
+                <div class="dl-btn__text">
+                  <strong>{{ text('只重试失败项') }}（{{ failureDetails.length }}）</strong>
+                  <small>{{ text('已成功下载的 PDF 不会重复处理') }}</small>
+                </div>
+              </button>
+              <button
                 v-if="resultFileLinks.failedExcelUrl"
                 class="dl-btn dl-btn--failed"
                 type="button"
@@ -395,6 +408,10 @@ import {
   normalizeInforNexusUsername,
 } from '../../web-automation/webAutomationCredentials'
 import { getWebAutomationEntry, type WebAutomationEntry, type WebAutomationNoticeTone } from '../../web-automation/webAutomationModel'
+import {
+  resolvePoAutoDownloadRunStatus,
+  type PoAutoDownloadRunStatus,
+} from '../poAutoDownloadRunStatus'
 
 const ENTRY_ID = 'po-auto-download'
 const DOWNLOAD_DIR_STORAGE_KEY = 'tos-po-auto-download-directory'
@@ -454,12 +471,15 @@ const showBrowserView = ref(true)
 const saveDirectory = ref('')
 const statusLabel = ref('待命')
 const statusText = ref('')
-const lastResult = ref<{ ok: boolean; message?: string } | null>(null)
+const lastResult = ref<{ ok: boolean; status?: PoAutoDownloadRunStatus; message?: string } | null>(null)
 const lastRawResponse = ref('')
 const runProgress = ref<ExecutorProgress | null>(null)
 const failureDetails = ref<InvoiceFailureDetail[]>([])
 const resultFileLinks = ref<ResultFileLinks>({})
 const lastShownResultDialogRunKey = ref('')
+const lastAppliedCompletedRunKey = ref('')
+const retryRootRunId = ref('')
+const lastRunDownloadDirectory = ref('')
 let progressTimer: number | null = null
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
@@ -476,6 +496,9 @@ const executorSupportsDirectoryPicker = computed(() => Boolean(
   window.electronAPI?.selectDirectory
     || executorHealth.value?.capabilities?.poAutoDownloadDirectoryPicker,
 ))
+const canRetryFailedInvoices = computed(() => Boolean(
+  executorHealth.value?.capabilities?.poAutoDownloadRetryFailed,
+))
 const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
 const canLaunchActiveApp = computed(() => Boolean(entry?.appId) && !launching.value)
 const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || executorHealth.value?.ok) && !launching.value)
@@ -485,12 +508,14 @@ const localScheduleConfiguration = computed(() => ({
 }))
 const inlineStatusClass = computed(() => {
   if (sending.value) return 'pad-status--info'
+  if (lastResult.value?.status === 'partial') return 'pad-status--warning'
   if (lastResult.value?.ok) return 'pad-status--ok'
   if (lastResult.value && !lastResult.value.ok) return 'pad-status--error'
   return 'pad-status--info'
 })
 const statusIconName = computed(() => {
   if (sending.value) return 'loader'
+  if (lastResult.value?.status === 'partial') return 'info'
   if (lastResult.value?.ok) return 'check-circle'
   if (lastResult.value && !lastResult.value.ok) return 'alert-circle'
   return 'activity'
@@ -653,7 +678,18 @@ function syncActiveRunViewFromHealth(): void {
     startProgressPolling()
     return
   }
-  if (!restoredActiveRun.value) return
+  if (!restoredActiveRun.value) {
+    const completedRun = getPoAutoDownloadCompletedRunFromHealth(executorHealth.value)
+    const completedRunKey = readPoDownloadResultDialogRunKey(completedRun)
+    if (
+      !selectedFile.value
+      && completedRunKey
+      && completedRunKey !== lastAppliedCompletedRunKey.value
+    ) {
+      applyCompletedPoDownloadRunFromHealth(executorHealth.value, false)
+    }
+    return
+  }
   clearRestoredActiveRunState()
   if (applyCompletedPoDownloadRunFromHealth(executorHealth.value)) return
   statusText.value = text('后台下载任务已结束，请查看执行记录或重新开始。')
@@ -977,14 +1013,21 @@ function setSelectedFile(file: File): void {
     message.value = text('请选择 .xls / .xlsx / .xlsm 文件。')
     return
   }
+  const preserveRetryContext = failureDetails.value.length > 0 && Boolean(lastRunDownloadDirectory.value)
   selectedFile.value = file
   statusLabel.value = '待命'
-  statusText.value = text('Excel 已选择，等待下载。')
+  statusText.value = preserveRetryContext
+    ? text('Excel 已选择，可继续只重试上次失败项。')
+    : text('Excel 已选择，等待下载。')
   lastResult.value = null
   lastRawResponse.value = ''
   runProgress.value = null
-  failureDetails.value = []
-  resultFileLinks.value = {}
+  if (!preserveRetryContext) {
+    failureDetails.value = []
+    resultFileLinks.value = {}
+    retryRootRunId.value = ''
+    lastRunDownloadDirectory.value = ''
+  }
 }
 
 function clearFile(): void {
@@ -992,6 +1035,8 @@ function clearFile(): void {
   if (fileInput.value) fileInput.value.value = ''
   failureDetails.value = []
   resultFileLinks.value = {}
+  retryRootRunId.value = ''
+  lastRunDownloadDirectory.value = ''
 }
 
 function showRunRequirementDialog(rawMessage: string): false {
@@ -1027,12 +1072,27 @@ function validatePoDownloadInputs(): boolean {
   return true
 }
 
-async function runPoAutoDownload(): Promise<void> {
+async function runPoAutoDownload(retryOnly = false): Promise<void> {
   if (sending.value) return
   if (!validatePoDownloadInputs()) return
+  const retryRows = retryOnly
+    ? failureDetails.value.filter((item) => item.result !== 'skipped')
+    : []
+  if (retryOnly && retryRows.length === 0) {
+    showRunRequirementDialog('当前没有可重试的失败 Invoice。')
+    return
+  }
+  if (retryOnly && retryRows.some((item) => item.rowIndex < 2 || !item.invoiceNumber)) {
+    showRunRequirementDialog('失败明细缺少 Excel 行号或 Invoice Number，无法安全地只重试失败项。')
+    return
+  }
   if (!await ensureReady()) {
     setNotReady()
     void showAppAlert(statusText.value, { tone: 'warning' })
+    return
+  }
+  if (retryOnly && !canRetryFailedInvoices.value) {
+    showRunRequirementDialog('当前自动化助手版本不支持只重试失败项，请先更新并重启自动化助手。')
     return
   }
   const currentEntry = entry
@@ -1042,17 +1102,30 @@ async function runPoAutoDownload(): Promise<void> {
   }
 
   const file = selectedFile.value as File
+  const previousFailureDetails = retryOnly ? [...failureDetails.value] : []
+  const previousResultFileLinks = retryOnly ? { ...resultFileLinks.value } : {}
+  const previousRunDownloadDirectory = lastRunDownloadDirectory.value
+  let attemptResultReceived = false
+  let archiveWarning = ''
   persistDownloadConfig()
   sending.value = true
   statusLabel.value = '执行中'
-  statusText.value = text('正在上传 Excel 并发起 Invoice PDF 请求下载...')
+  statusText.value = retryOnly
+    ? text(`正在仅重试 ${retryRows.length} 个失败 Invoice...`)
+    : text('正在上传 Excel 并发起 Invoice PDF 请求下载...')
   lastResult.value = null
   runProgress.value = null
-  failureDetails.value = []
-  resultFileLinks.value = {}
+  if (!retryOnly) {
+    failureDetails.value = []
+    resultFileLinks.value = {}
+  }
   startProgressPolling()
 
-  const runRecord = await createBackendRunRecord(file)
+  const runRecord = await createBackendRunRecord(
+    file,
+    retryOnly ? `${currentEntry.title}（重试失败 ${retryRows.length} 项）` : currentEntry.title,
+  )
+  if (!retryOnly && runRecord?.runId) retryRootRunId.value = runRecord.runId
 
   try {
     const fileBase64 = await fileToBase64(file)
@@ -1062,9 +1135,21 @@ async function runPoAutoDownload(): Promise<void> {
       fileBase64,
       token: currentEntry.localExecutorToken,
       headless: !showBrowserView.value,
-      downloadDirectory: saveDirectory.value.trim(),
+      downloadDirectory: retryOnly && lastRunDownloadDirectory.value
+        ? lastRunDownloadDirectory.value
+        : saveDirectory.value.trim(),
       downloadMode: 'request-first',
       downloadConcurrency: DEFAULT_INVOICE_DOWNLOAD_CONCURRENCY,
+      backendRunId: runRecord?.runId || '',
+      ...(retryOnly ? {
+        retryOnly: true,
+        retryOfRunId: retryRootRunId.value,
+        retryItems: retryRows.map((item) => ({
+          rowIndex: item.rowIndex,
+          invoiceNumber: item.invoiceNumber,
+        })),
+        reuseDownloadDirectory: Boolean(lastRunDownloadDirectory.value),
+      } : {}),
       ...credentialPayload,
     }
     const executorPayload = await attachAutomationBrowserContext(payload, {
@@ -1085,22 +1170,37 @@ async function runPoAutoDownload(): Promise<void> {
     const raw = await response.text()
     lastRawResponse.value = raw
     const json = safeParseExecutorJson(raw)
-    updateResultFileLinks(json)
-    failureDetails.value = extractInvoiceFailureDetails(json)
+    const hasAttemptResult = isPoAutoDownloadAttemptResult(json)
+    if (json && (!retryOnly || hasAttemptResult)) {
+      const completedDirectory = readPoDownloadDirectory(json)
+      if (completedDirectory) lastRunDownloadDirectory.value = completedDirectory
+      updateResultFileLinks(json, retryOnly)
+      failureDetails.value = extractInvoiceFailureDetails(json)
+      attemptResultReceived = hasAttemptResult
+    }
     const finalProgress = extractExecutorRunProgress(json)
     if (finalProgress) runProgress.value = finalProgress
-    await finishBackendRunRecord(runRecord, response.ok && Boolean(json?.ok), readExecutorResponseText(json), json)
+    try {
+      await finishBackendRunRecord(runRecord, response.ok && Boolean(json?.ok), readExecutorResponseText(json), json)
+    } catch (error) {
+      archiveWarning = text('下载结果已生成，但执行记录归档失败；本机 PDF 不受影响。')
+      await recordWebAutomationEvent('po-auto-download-run-record-finish-failure', {
+        runId: runRecord?.runId || '',
+        error: readErrorMessage(error, 'finish run failed'),
+      }).catch(() => {})
+    }
 
     if (!response.ok) {
       const friendlyMessage = buildExecutorResponseMessage(response, raw, json)
       const summaryMessage = buildPoDownloadSummaryMessage(json, friendlyMessage)
       const shouldShowPrimaryErrorDialog = shouldShowAutomationErrorDialog(readExecutorResponseText(json) || friendlyMessage)
       if (shouldShowPrimaryErrorDialog) showAutomationErrorDialog(friendlyMessage)
-      statusLabel.value = '未完成'
+      const runStatus = resolvePoDownloadPayloadStatus(json, false)
+      statusLabel.value = poDownloadStatusLabel(runStatus)
       statusText.value = summaryMessage
-      lastResult.value = { ok: false, message: statusText.value }
+      lastResult.value = { ok: runStatus === 'success', status: runStatus, message: statusText.value }
       messageTone.value = 'error'
-      message.value = statusText.value
+      message.value = archiveWarning ? `${statusText.value} ${archiveWarning}` : statusText.value
       if (!shouldShowPrimaryErrorDialog) {
         void showAppAlert(statusText.value, { tone: 'warning' })
       }
@@ -1112,31 +1212,40 @@ async function runPoAutoDownload(): Promise<void> {
     }
 
     if (json?.ok) {
-      statusLabel.value = '成功'
+      const runStatus = resolvePoDownloadPayloadStatus(json, true)
+      statusLabel.value = poDownloadStatusLabel(runStatus)
       statusText.value = buildPoDownloadCompletionStatusText(json)
-      lastResult.value = { ok: true, message: readExecutorResponseText(json) || undefined }
-      messageTone.value = 'info'
-      message.value = ''
+      lastResult.value = { ok: runStatus === 'success', status: runStatus, message: readExecutorResponseText(json) || undefined }
+      messageTone.value = archiveWarning || runStatus === 'partial' ? 'warning' : 'info'
+      message.value = archiveWarning
       void showPoDownloadResultDialog(json)
       return
     }
 
-    statusLabel.value = '未完成'
+    const runStatus = resolvePoDownloadPayloadStatus(json, false)
+    statusLabel.value = poDownloadStatusLabel(runStatus)
     statusText.value = buildPoDownloadSummaryMessage(json, readExecutorResponseText(json) || text('已触发，结果未确认。'))
-    lastResult.value = { ok: false, message: statusText.value }
+    lastResult.value = { ok: runStatus === 'success', status: runStatus, message: statusText.value }
     messageTone.value = 'warning'
-    message.value = statusText.value
+    message.value = archiveWarning ? `${statusText.value} ${archiveWarning}` : statusText.value
     if (isCompletedPoAutoDownloadExecutorRun(json)) {
       void showPoDownloadResultDialog(json)
     }
   } catch (error) {
+    if (retryOnly && !attemptResultReceived) {
+      failureDetails.value = previousFailureDetails
+      resultFileLinks.value = previousResultFileLinks
+      lastRunDownloadDirectory.value = previousRunDownloadDirectory
+    }
     const friendlyMessage = formatAutomationExecutorMessage(readErrorMessage(error, text('网络错误')), text('自动化执行异常。'))
     statusLabel.value = '异常'
     statusText.value = friendlyMessage
     lastResult.value = { ok: false, message: statusText.value }
     messageTone.value = 'error'
     message.value = friendlyMessage
-    await finishBackendRunRecord(runRecord, false, statusText.value, { ok: false, message: statusText.value }).catch(() => {})
+    if (!attemptResultReceived) {
+      await finishBackendRunRecord(runRecord, false, statusText.value, { ok: false, message: statusText.value }).catch(() => {})
+    }
   } finally {
     stopProgressPolling()
     sending.value = false
@@ -1191,10 +1300,10 @@ function setNotReady(): void {
   message.value = text('执行器未就绪。')
 }
 
-async function createBackendRunRecord(file: File): Promise<AutomationRunRecord | null> {
+async function createBackendRunRecord(file: File, runName = entry?.title || ''): Promise<AutomationRunRecord | null> {
   if (!entry) return null
   try {
-    return await createAutomationRunRecord(entry.id, file, entry.title)
+    return await createAutomationRunRecord(entry.id, file, runName || entry.title)
   } catch (error) {
     await recordWebAutomationEvent('po-auto-download-run-record-create-failure', {
       error: readErrorMessage(error, 'create run failed'),
@@ -1210,10 +1319,12 @@ async function finishBackendRunRecord(
   payload: ExecutorResponsePayload | null,
 ): Promise<void> {
   if (!record?.runId) return
+  const { downloaded, failed } = readPoDownloadCounts(payload)
+  const status = resolvePoAutoDownloadRunStatus({ executorOk: ok, downloaded, failed })
   const completedRun = await finishAutomationRunRecord(
     record.runId,
-    ok ? 'success' : 'failed',
-    messageText || (ok ? 'completed' : 'failed'),
+    status,
+    messageText || (status === 'success' ? 'completed' : status),
     payload,
     await attachAutomationRunFileContents(collectResultFiles(payload)),
   )
@@ -1330,22 +1441,31 @@ function buildExecutorResponseMessage(
   return formatAutomationExecutorMessage(`HTTP ${response.status}`, fallback)
 }
 
-function applyCompletedPoDownloadRunFromHealth(health: LocalExecutorHealth | null | undefined): boolean {
+function applyCompletedPoDownloadRunFromHealth(
+  health: LocalExecutorHealth | null | undefined,
+  showResultDialog = true,
+): boolean {
   const completedRun = getPoAutoDownloadCompletedRunFromHealth(health)
   if (!completedRun) return false
+  const completedRunKey = readPoDownloadResultDialogRunKey(completedRun)
+  if (completedRunKey) lastAppliedCompletedRunKey.value = completedRunKey
   failureDetails.value = extractInvoiceFailureDetails(completedRun)
   updateResultFileLinks(completedRun)
+  lastRunDownloadDirectory.value = readPoDownloadDirectory(completedRun)
+  const rootRunId = String(completedRun.retryOfRunId || completedRun.backendRunId || '').trim()
+  if (rootRunId && !retryRootRunId.value) retryRootRunId.value = rootRunId
   const completedProgress = extractExecutorRunProgress(completedRun)
   if (completedProgress) runProgress.value = completedProgress
-  const completedOk = Boolean(completedRun.ok)
-  statusLabel.value = completedOk ? '成功' : '未完成'
+  const runStatus = resolvePoDownloadPayloadStatus(completedRun, Boolean(completedRun.ok))
+  const completedOk = runStatus === 'success'
+  statusLabel.value = poDownloadStatusLabel(runStatus)
   statusText.value = completedOk
     ? buildPoDownloadCompletionStatusText(completedRun)
     : buildPoDownloadSummaryMessage(completedRun, readExecutorResponseText(completedRun) || text('后台下载任务已结束。'))
-  lastResult.value = { ok: completedOk, message: readExecutorResponseText(completedRun) || statusText.value }
+  lastResult.value = { ok: completedOk, status: runStatus, message: readExecutorResponseText(completedRun) || statusText.value }
   messageTone.value = completedOk ? 'info' : 'warning'
   message.value = completedOk ? '' : statusText.value
-  void showPoDownloadResultDialog(completedRun)
+  if (showResultDialog) void showPoDownloadResultDialog(completedRun)
   return true
 }
 
@@ -1403,7 +1523,9 @@ function buildPoDownloadSummaryMessage(
   const { downloaded, failed, skipped, total } = readPoDownloadCounts(payload)
   const parts = [
     total > 0
-      ? `Invoice PDF 下载未全部完成，已下载 ${downloaded}/${total} 个 Invoice`
+      ? downloaded > 0
+        ? `Invoice PDF 下载部分成功，已下载 ${downloaded}/${total} 个 Invoice`
+        : `Invoice PDF 下载失败，已下载 ${downloaded}/${total} 个 Invoice`
       : String(payload.message || fallback || 'Invoice PDF 下载未全部完成'),
   ]
   if (failed > 0) parts.push(`失败 ${failed}`)
@@ -1440,18 +1562,52 @@ function normalizeCount(value: unknown): number {
   return Number.isFinite(count) && count > 0 ? count : 0
 }
 
-function updateResultFileLinks(payload: ExecutorResponsePayload | LocalExecutorRun | null): void {
+function resolvePoDownloadPayloadStatus(
+  payload: ExecutorResponsePayload | LocalExecutorRun | null | undefined,
+  executorOk = Boolean(payload?.ok),
+): PoAutoDownloadRunStatus {
+  const { downloaded, failed } = readPoDownloadCounts(payload)
+  return resolvePoAutoDownloadRunStatus({ executorOk, downloaded, failed })
+}
+
+function poDownloadStatusLabel(status: PoAutoDownloadRunStatus): string {
+  if (status === 'success') return '成功'
+  if (status === 'partial') return '部分成功'
+  return '失败'
+}
+
+function isPoAutoDownloadAttemptResult(
+  payload: ExecutorResponsePayload | LocalExecutorRun | null | undefined,
+): boolean {
+  if (!payload) return false
+  return isPoAutoDownloadExecutorRun(payload)
+    || Array.isArray(payload.invoiceResults)
+    || Array.isArray(payload.poResults)
+    || payload.totalInvoiceCount !== undefined
+    || payload.totalPoCount !== undefined
+}
+
+function updateResultFileLinks(
+  payload: ExecutorResponsePayload | LocalExecutorRun | null,
+  preserveExisting = false,
+): void {
   const urls = getExecutorArtifactDownloadUrls(payload)
   if (!urls) {
-    resultFileLinks.value = {}
+    if (!preserveExisting) resultFileLinks.value = {}
     return
   }
-  resultFileLinks.value = {
+  const nextLinks: ResultFileLinks = {
     resultExcelUrl: buildArtifactUrl(urls.resultExcelUrl),
     resultJsonUrl: buildArtifactUrl(urls.resultJsonUrl),
     failedExcelUrl: buildArtifactUrl(urls.failedPoExcelUrl || urls.failedRowsExcelUrl),
     failedJsonUrl: buildArtifactUrl(urls.failedPoJsonUrl || urls.failedRowsJsonUrl),
   }
+  resultFileLinks.value = preserveExisting
+    ? {
+        ...resultFileLinks.value,
+        ...Object.fromEntries(Object.entries(nextLinks).filter(([, value]) => Boolean(value))),
+      }
+    : nextLinks
 }
 
 function extractInvoiceFailureDetails(
@@ -1459,7 +1615,9 @@ function extractInvoiceFailureDetails(
 ): InvoiceFailureDetail[] {
   const direct = Array.isArray(payload?.failedInvoiceDetails) ? payload.failedInvoiceDetails : []
   if (direct.length > 0) {
-    return direct.map(normalizeFailureDetail).filter((item): item is InvoiceFailureDetail => Boolean(item))
+    return direct
+      .map(normalizeFailureDetail)
+      .filter((item): item is InvoiceFailureDetail => item !== null && item.result.toLowerCase() !== 'skipped')
   }
   const results = Array.isArray(payload?.invoiceResults)
     ? payload.invoiceResults
@@ -1467,7 +1625,7 @@ function extractInvoiceFailureDetails(
       ? payload.poResults
       : []
   return results
-    .filter((item) => isJsonRecord(item) && !item.ok)
+    .filter((item) => isJsonRecord(item) && !item.ok && !item.skipped)
     .map(normalizeFailureDetail)
     .filter((item): item is InvoiceFailureDetail => Boolean(item))
 }
@@ -1557,7 +1715,10 @@ function buildPoDownloadResultDialogLines(payload: ExecutorResponsePayload | Loc
   return lines
 }
 
-function readPoDownloadResultDialogRunKey(payload: ExecutorResponsePayload | LocalExecutorRun): string {
+function readPoDownloadResultDialogRunKey(
+  payload: ExecutorResponsePayload | LocalExecutorRun | null | undefined,
+): string {
+  if (!payload) return ''
   const artifactRunId = isJsonRecord(payload.artifacts) ? String(payload.artifacts.runId || '').trim() : ''
   if (artifactRunId) return artifactRunId
   const runId = String(payload.runId || payload.backendRunId || '').trim()
@@ -2178,6 +2339,12 @@ function goBack(): void {
     color: #15803d;
     background: #f0fdf4;
     border-color: #bbf7d0;
+  }
+
+  &--warning {
+    color: #a16207;
+    background: #fffbeb;
+    border-color: #fde68a;
   }
 
   &--error {
@@ -2949,6 +3116,20 @@ function goBack(): void {
   font-size: 10px;
   color: #64748b;
   font-weight: 500;
+}
+.dl-btn--retry {
+  border-color: #99f6e4;
+  color: #0f766e;
+}
+.dl-btn--retry:hover:not(:disabled) {
+  background: #f0fdfa;
+  border-color: #2dd4bf;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(13, 148, 136, .12);
+}
+.dl-btn:disabled {
+  cursor: not-allowed;
+  opacity: .58;
 }
 .dl-btn--failed {
   border-color: #fecaca;
