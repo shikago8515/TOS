@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 MIRROR_ENABLED_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_ENABLED"
 MIRROR_BASE_URL_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL"
 MIRROR_TOKEN_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_TOKEN"
+MIRROR_WRITER_ID_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_WRITER_ID"
 MIRROR_OUTBOX_MAX_BYTES_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES"
 MIRROR_ENABLED_VALUES = frozenset({"1", "true", "yes", "on", "enabled"})
 MIRROR_ALLOWED_EXTENSIONS = frozenset({".xls", ".xlsx", ".xlsm", ".pdf"})
@@ -42,6 +43,7 @@ def _mirror_destination_from_environment() -> ArchiveDestination:
         mode="remote",
         base_url=os.environ.get(MIRROR_BASE_URL_ENV, "").strip(),
         token=os.environ.get(MIRROR_TOKEN_ENV, "").strip(),
+        writer_id=os.environ.get(MIRROR_WRITER_ID_ENV, "").strip(),
     )
 
 

@@ -98,6 +98,7 @@ def _archive_destination_from_environment() -> ArchiveDestination:
         mode=mode,
         base_url=os.environ.get("TOS_EXCEL_SMART_ARCHIVE_BASE_URL", "").strip(),
         token=os.environ.get("TOS_EXCEL_SMART_ARCHIVE_TOKEN", "").strip(),
+        writer_id=os.environ.get("TOS_EXCEL_SMART_ARCHIVE_WRITER_ID", "").strip(),
     )
 
 

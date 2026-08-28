@@ -142,7 +142,12 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             uploader = RecordingUploader()
             worker = ExcelSmartArchiveWorker(
                 outbox=outbox,
-                destination=ArchiveDestination(mode="remote", base_url="https://example.test", token="secret"),
+                destination=ArchiveDestination(
+                    mode="remote",
+                    base_url="https://example.test",
+                    token="secret",
+                    writer_id="beijing-site",
+                ),
                 uploader=uploader,
             )
 
@@ -359,6 +364,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
                     mode="remote",
                     base_url="https://site.example/tos/desktop-api/",
                     token="secret-token",
+                    writer_id="beijing-site",
                 )
             )
 
@@ -376,6 +382,10 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["data"]["tenantId"], TENANT_ID)
         self.assertEqual(post.call_args.kwargs["data"]["actorUserId"], USER_ID)
         self.assertEqual(post.call_args.kwargs["data"]["actorUsername"], "alice")
+        self.assertEqual(
+            post.call_args.kwargs["headers"]["X-TOS-History-Writer-Id"],
+            "beijing-site",
+        )
         self.assertEqual(
             post.call_args.kwargs["headers"]["X-TOS-History-Write-Token"],
             "secret-token",
@@ -398,7 +408,12 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             response = Mock()
             response.status_code = 401
             uploader = ExcelSmartArchiveUploader(
-                ArchiveDestination(mode="remote", base_url="https://site.example", token="secret-token")
+                ArchiveDestination(
+                    mode="remote",
+                    base_url="https://site.example",
+                    token="secret-token",
+                    writer_id="beijing-site",
+                )
             )
 
             with patch(

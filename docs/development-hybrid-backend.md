@@ -69,7 +69,7 @@ Agent 会话、原始附件、工具调用记录和结果文件继续保存在 T
 Excel 处理结果历史归档：
 
 - 本地后端处理 Excel 后，不直接连接本机 MinIO 保存历史结果。
-- 配置 `TOS_PROCESS_HISTORY_ARCHIVE_URL` 和 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 后，本地后端会把结果文件 POST 到服务器 `/api/process-history/result-files`，由服务器后端写服务器 MinIO 和 MySQL。
+- 配置 `TOS_PROCESS_HISTORY_ARCHIVE_URL`、`TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID` 和 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 后，本地后端会把结果文件 POST 到服务器 `/api/process-history/result-files`，由服务器后端按 writer 绑定的固定租户/账号写服务器 MinIO 和 MySQL。
 - 未配置远程归档或服务器暂不可用时，当前处理不失败，只返回 `history_warnings`；顶部“下载结果”仍下载本次本地结果，“下载历史结果”会在没有可归档历史文件时禁用。
 
 ## 注意事项
@@ -77,7 +77,7 @@ Excel 处理结果历史归档：
 - Hybrid 模式不会让本地后端直连服务器 MySQL。
 - 本机定时任务签名密钥首次启动时生成在 `.tos-local/backend/automation-checkpoint-signing.key`，后续重启必须复用；删除该文件会使已保存计划的执行令牌失效。原密钥无法恢复时，重启本地服务生成新密钥，并删除后重新创建已有定时计划。
 - 不要把服务器 MySQL 密码、MinIO 密钥或连接串写入仓库。
-- 不要把 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 或 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 写入仓库、日志、命令历史或提交信息。
+- 不要把 `TOS_PROCESS_HISTORY_WRITE_TOKEN`、`TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 或 writer 绑定中的真实 token 写入仓库、日志、命令历史或提交信息；接收端绑定只保存 token SHA-256。
 - 模板中心的新增、替换、停用、下载会直接作用服务器数据。
 - 首页看板会读取服务器共享记录，并合并浏览器本机缓存中的处理历史。
 - 如果本地后端没有启动，共享数据页面仍可读取服务器数据，但本地执行功能会显示后端连接错误。

@@ -16,6 +16,7 @@ UPLOAD_BACKUP_ENV = "TOS_EXCEL_UPLOAD_BACKUP_ENABLED"
 MIRROR_ENABLED_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_ENABLED"
 MIRROR_BASE_URL_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL"
 MIRROR_TOKEN_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_TOKEN"
+MIRROR_WRITER_ID_ENV = "TOS_PROCESS_ARTIFACT_MIRROR_WRITER_ID"
 ENABLED_VALUES = frozenset({"1", "true", "yes", "on", "enabled"})
 
 
@@ -125,6 +126,7 @@ def _validate_capture_environment(environment: Mapping[str, object]) -> None:
     if mirror_value in ENABLED_VALUES and (
         not str(environment.get(MIRROR_BASE_URL_ENV) or "").strip()
         or not str(environment.get(MIRROR_TOKEN_ENV) or "").strip()
+        or not str(environment.get(MIRROR_WRITER_ID_ENV) or "").strip()
     ):
         raise PersistenceContractError(CLI_FAILURE_MESSAGE)
 

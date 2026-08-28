@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import unittest
 from datetime import datetime
@@ -453,13 +455,21 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(response["result_download_path"], "/api/process-history/files/84/download")
         self.assertEqual(response["result_download_backend_target"], "local")
 
-    def test_save_result_file_uses_claimed_user_scope_from_trusted_archive_writer(self):
+    def test_save_result_file_uses_scope_bound_to_archive_writer(self):
         upload = FakeUpload("result.xlsx", b"server result")
         tenant_id = "61e7980c-6616-47ec-a8fc-83d44d33ae67"
         user_id = "9b37e26f-c98a-4f6e-850a-e2a21078306b"
+        writer_token = "writer-token"
+        bindings = json.dumps([{
+            "id": "beijing-site",
+            "tokenSha256": hashlib.sha256(writer_token.encode("utf-8")).hexdigest(),
+            "tenantId": tenant_id,
+            "actorUserId": user_id,
+            "actorUsername": "jane",
+        }])
 
         with patch.dict(os.environ, {
-            "TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token",
+            "TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON": bindings,
             "TOS_FASTAPI_IDENTITY_MODE": "server",
         }, clear=True), patch.object(
             process_history_api,
@@ -483,7 +493,8 @@ class ProcessHistoryApiTests(unittest.TestCase):
                 actorUserId=user_id,
                 actorUsername="jane",
                 file=upload,
-                history_write_token="server-token",
+                history_writer_id="beijing-site",
+                history_write_token=writer_token,
             )
 
         scope = store_file.call_args.kwargs["data_scope"]
@@ -491,6 +502,129 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(scope.user_id, user_id)
         self.assertEqual(scope.username, "jane")
         self.assertEqual(scope.visibility, "tenant")
+
+    def test_bound_archive_writer_cannot_claim_another_tenant(self):
+        upload = FakeUpload("result.xlsx", b"server result")
+        writer_token = "writer-token"
+        bindings = json.dumps([{
+            "id": "beijing-site",
+            "tokenSha256": hashlib.sha256(writer_token.encode("utf-8")).hexdigest(),
+            "tenantId": "61e7980c-6616-47ec-a8fc-83d44d33ae67",
+            "actorUserId": "9b37e26f-c98a-4f6e-850a-e2a21078306b",
+            "actorUsername": "jane",
+        }])
+
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON": bindings,
+            "TOS_FASTAPI_IDENTITY_MODE": "server",
+        }, clear=True), patch.object(
+            process_history_api,
+            "store_uploaded_process_result_file",
+        ) as store_file:
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.save_process_history_result_file(
+                    moduleId="jane-bom-compare",
+                    requestId="a" * 32,
+                    originalFilename="result.xlsx",
+                    tenantId="e9d8535c-d27e-429d-83ab-45ed977acfe8",
+                    actorUserId="9b37e26f-c98a-4f6e-850a-e2a21078306b",
+                    actorUsername="jane",
+                    file=upload,
+                    history_writer_id="beijing-site",
+                    history_write_token=writer_token,
+                )
+
+        self.assertEqual(context.exception.status_code, 403)
+        store_file.assert_not_called()
+
+    def test_archive_auth_rejects_wrong_bound_credential_before_upload(self):
+        writer_token = "writer-token"
+        bindings = json.dumps([{
+            "id": "beijing-site",
+            "tokenSha256": hashlib.sha256(writer_token.encode("utf-8")).hexdigest(),
+            "tenantId": "61e7980c-6616-47ec-a8fc-83d44d33ae67",
+            "actorUserId": "9b37e26f-c98a-4f6e-850a-e2a21078306b",
+            "actorUsername": "jane",
+        }])
+        request = SimpleNamespace(state=SimpleNamespace())
+
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON": bindings,
+            "TOS_FASTAPI_IDENTITY_MODE": "server",
+        }, clear=True):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.authorize_process_history_archive(
+                    request=request,
+                    history_writer_id="beijing-site",
+                    history_write_token="wrong-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 401)
+
+    def test_archive_auth_accepts_valid_bound_credential_without_body(self):
+        writer_token = "writer-token"
+        bindings = json.dumps([{
+            "id": "beijing-site",
+            "tokenSha256": hashlib.sha256(writer_token.encode("utf-8")).hexdigest(),
+            "tenantId": "61e7980c-6616-47ec-a8fc-83d44d33ae67",
+            "actorUserId": "9b37e26f-c98a-4f6e-850a-e2a21078306b",
+            "actorUsername": "jane",
+        }])
+        request = SimpleNamespace(state=SimpleNamespace())
+
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON": bindings,
+            "TOS_FASTAPI_IDENTITY_MODE": "server",
+        }, clear=True):
+            response = process_history_api.authorize_process_history_archive(
+                request=request,
+                history_writer_id="beijing-site",
+                history_write_token=writer_token,
+            )
+
+        self.assertEqual(response.status_code, 204)
+
+    def test_archive_auth_rejects_invalid_writer_binding_configuration(self):
+        request = SimpleNamespace(state=SimpleNamespace())
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON": "not-json",
+            "TOS_FASTAPI_IDENTITY_MODE": "server",
+        }, clear=True):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.authorize_process_history_archive(
+                    request=request,
+                    history_writer_id="beijing-site",
+                    history_write_token="writer-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 503)
+
+    def test_legacy_write_token_cannot_override_fixed_service_scope(self):
+        upload = FakeUpload("result.xlsx", b"server result")
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_WRITE_TOKEN": "legacy-token",
+            "TOS_PROCESS_HISTORY_SERVICE_TENANT_ID": "61e7980c-6616-47ec-a8fc-83d44d33ae67",
+            "TOS_PROCESS_HISTORY_SERVICE_USER_ID": "9b37e26f-c98a-4f6e-850a-e2a21078306b",
+            "TOS_PROCESS_HISTORY_SERVICE_USERNAME": "archive-service",
+            "TOS_FASTAPI_IDENTITY_MODE": "server",
+        }, clear=True), patch.object(
+            process_history_api,
+            "store_uploaded_process_result_file",
+        ) as store_file:
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.save_process_history_result_file(
+                    moduleId="jane-bom-compare",
+                    requestId="a" * 32,
+                    originalFilename="result.xlsx",
+                    tenantId="e9d8535c-d27e-429d-83ab-45ed977acfe8",
+                    actorUserId="9b37e26f-c98a-4f6e-850a-e2a21078306b",
+                    actorUsername="archive-service",
+                    file=upload,
+                    history_write_token="legacy-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 403)
+        store_file.assert_not_called()
 
     def test_save_process_history_result_file_passes_optional_archive_key(self):
         upload = FakeUpload("result.xlsx", b"server result")

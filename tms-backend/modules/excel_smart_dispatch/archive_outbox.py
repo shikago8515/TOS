@@ -40,12 +40,17 @@ class ArchiveDestination:
     mode: str
     base_url: str = ""
     token: str = ""
+    writer_id: str = ""
 
     @property
     def is_ready(self) -> bool:
         if self.mode == "local":
             return True
-        return self.mode == "remote" and bool(self.base_url.strip() and self.token.strip())
+        return self.mode == "remote" and bool(
+            self.base_url.strip()
+            and self.token.strip()
+            and self.writer_id.strip()
+        )
 
 
 @dataclass(frozen=True)
