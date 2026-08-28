@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   buildInspectionReportPdfOptions,
   buildInspectionReportVersionCandidates,
+  createTradeBeyondBrowserAuthorizationWriteQueue,
   buildTradeBeyondInspectionReportDetailUrl,
   buildTradeBeyondInspectionReportFilterQuery,
   buildTradeBeyondInspectionReportFilterUrl,
@@ -986,6 +987,7 @@ assert.equal(browserAuthRequests[1].init.data, targetFactoryToken);
 assert.equal(browserAuthRequests[2].url, "https://adidas.tradebeyond.com/api/auth/refresh?action=GET&expireSeconds=0");
 assert.equal(synchronizedWorker.routeAuthorization.value, switchedFactoryAuthorization);
 assert.equal(synchronizedWorker.synchronizedAuthorization, switchedFactoryAuthorization);
+assert.equal(synchronizedWorker.synchronizedRefreshToken, "target-refresh-token");
 assert.equal(await synchronizeTradeBeyondBrowserAuthorization({
   request: {
     post: async () => {
@@ -995,6 +997,94 @@ assert.equal(await synchronizeTradeBeyondBrowserAuthorization({
 }, switchedFactoryAuthorization, {
   worker: synchronizedWorker,
 }), false);
+
+const latestRenderAuthorization = attachTradeBeyondAuthorizationRefreshToken({
+  authMethod: "request+working-for-request",
+  headers: {
+    Authorization: `Bearer ${makeTestJwt("VDID-OWNER", "WORKING-SHARED", "VDID-FACTORY-B")}`,
+  },
+}, "latest-rotated-refresh-token");
+const staleFactoryAuthorizations = [
+  attachTradeBeyondAuthorizationRefreshToken({
+    headers: { Authorization: "Bearer factory-a-access-token" },
+  }, "stale-factory-a-refresh-token"),
+  attachTradeBeyondAuthorizationRefreshToken({
+    headers: { Authorization: "Bearer factory-b-access-token" },
+  }, "stale-factory-b-refresh-token"),
+];
+const sharedRefreshWriteQueue = createTradeBeyondBrowserAuthorizationWriteQueue();
+let activeRefreshWrites = 0;
+let maximumActiveRefreshWrites = 0;
+const concurrentBrowserAuthRequests = [];
+const concurrentWorkers = Array.from({ length: 6 }, (_, workerIndex) => ({
+  routeAuthorization: {
+    setDefaultAuthorization(value) {
+      this.value = value;
+    },
+  },
+  synchronizedAuthorization: null,
+  synchronizedRefreshToken: "",
+  workerIndex,
+}));
+await Promise.all(concurrentWorkers.map(async (worker, workerIndex) => {
+  const reportAuthorization = staleFactoryAuthorizations[workerIndex % 2];
+  await synchronizeTradeBeyondBrowserAuthorization({
+    request: {
+      post: async (url, init) => {
+        concurrentBrowserAuthRequests.push({ url, init, workerIndex });
+        if (url.includes("/api/auth/refresh?action=CREATE")) {
+          activeRefreshWrites += 1;
+          maximumActiveRefreshWrites = Math.max(maximumActiveRefreshWrites, activeRefreshWrites);
+          assert.equal(init.data, "latest-rotated-refresh-token");
+          await new Promise((resolve) => setImmediate(resolve));
+          activeRefreshWrites -= 1;
+        }
+        return {
+          ok: () => true,
+          status: () => 200,
+          text: async () => url.includes("action=GET") ? "latest-rotated-refresh-token" : "",
+        };
+      },
+    },
+  }, reportAuthorization, {
+    baseUrl: "https://adidas.tradebeyond.com",
+    refreshAuthorization: latestRenderAuthorization,
+    refreshWriteQueue: sharedRefreshWriteQueue,
+    worker,
+  });
+}));
+assert.equal(maximumActiveRefreshWrites, 1);
+assert.equal(
+  concurrentBrowserAuthRequests.filter((item) => item.url.includes("/api/auth/refresh?action=CREATE")).length,
+  6,
+);
+assert.deepEqual(
+  concurrentBrowserAuthRequests
+    .filter((item) => item.url.includes("/api/auth/login?action=CREATE"))
+    .map((item) => item.init.data)
+    .sort(),
+  [
+    "factory-a-access-token",
+    "factory-a-access-token",
+    "factory-a-access-token",
+    "factory-b-access-token",
+    "factory-b-access-token",
+    "factory-b-access-token",
+  ],
+);
+assert.equal(
+  concurrentBrowserAuthRequests.some((item) => (
+    item.url.includes("/api/auth/refresh?action=CREATE")
+    && String(item.init.data).startsWith("stale-factory-")
+  )),
+  false,
+);
+assert.equal(
+  concurrentWorkers.every((worker) => (
+    worker.synchronizedRefreshToken === "latest-rotated-refresh-token"
+  )),
+  true,
+);
 
 assert.deepEqual(
   extractTradeBeyondInspectionReportRecords({
