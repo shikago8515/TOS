@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.189",
+  "version": "1.0.0-beta.3.190",
   "date": "2026-08-28",
-  "noticeId": "2026-08-28-v1.0.0-beta.3.189",
+  "noticeId": "2026-08-28-v1.0.0-beta.3.190",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复小助手更新后的会话与状态"
+    "绑定跨站归档写入身份"
   ],
   "modules": [],
   "sections": []

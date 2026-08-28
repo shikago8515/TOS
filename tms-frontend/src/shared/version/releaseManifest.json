@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.189",
-  "tag": "v1.0.0-beta.3.189",
-  "gitSha": "a3dc0bdada0ab6f0f2f813194e65b020cddc92b6",
+  "version": "1.0.0-beta.3.190",
+  "tag": "v1.0.0-beta.3.190",
+  "gitSha": "be2df4162708383ce0cea1c1ee2d000fa3f81959",
   "releaseDate": "2026-08-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.189",
+    "version": "1.0.0-beta.3.190",
     "date": "2026-08-28",
-    "noticeId": "2026-08-28-v1.0.0-beta.3.189",
+    "noticeId": "2026-08-28-v1.0.0-beta.3.190",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复小助手更新后的会话与状态"
+      "绑定跨站归档写入身份"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.189",
-    "version": "1.0.0-beta.3.189",
+    "noticeId": "v1.0.0-beta.3.190",
+    "version": "1.0.0-beta.3.190",
     "releaseDate": "2026-08-28",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复小助手更新后的会话与状态"
+          "绑定跨站归档写入身份"
         ]
       }
     ]

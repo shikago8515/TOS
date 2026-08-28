@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.190](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.189...v1.0.0-beta.3.190) (2026-08-28)
+
+### 问题修复
+
+* **security:** 绑定跨站归档写入身份 ([9c7f4c7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9c7f4c71fd0d7f1bddc296e18762c0d6183697dc))
+
 ## [1.0.0-beta.3.189](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.188...v1.0.0-beta.3.189) (2026-08-28)
 
 ### 问题修复
