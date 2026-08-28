@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.187",
-  "tag": "v1.0.0-beta.3.187",
-  "gitSha": "6191a589d379725b564fb14ca7190567a3af90a0",
+  "version": "1.0.0-beta.3.188",
+  "tag": "v1.0.0-beta.3.188",
+  "gitSha": "ab4054ab7ddbd5aef4b5a281e5270d60bb139e82",
   "releaseDate": "2026-08-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.187",
+    "version": "1.0.0-beta.3.188",
     "date": "2026-08-28",
-    "noticeId": "2026-08-28-v1.0.0-beta.3.187",
-    "showPopup": true,
-    "added": [
-      "发布小助手 4.12 协议热更新"
-    ],
+    "noticeId": "2026-08-28-v1.0.0-beta.3.188",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "修复本机定时任务签名密钥持久化"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.187",
-    "version": "1.0.0-beta.3.187",
+    "noticeId": "v1.0.0-beta.3.188",
+    "version": "1.0.0-beta.3.188",
     "releaseDate": "2026-08-28",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "发布小助手 4.12 协议热更新"
+          "修复本机定时任务签名密钥持久化"
         ]
       }
     ]

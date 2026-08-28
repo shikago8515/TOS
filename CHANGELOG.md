@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.188](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.187...v1.0.0-beta.3.188) (2026-08-28)
+
+### 问题修复
+
+* **automation:** 修复本机定时任务签名密钥持久化 ([ab4054a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ab4054ab7ddbd5aef4b5a281e5270d60bb139e82))
+
 ## [1.0.0-beta.3.187](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.186...v1.0.0-beta.3.187) (2026-08-28)
 
 ### 新增功能
