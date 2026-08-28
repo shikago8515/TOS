@@ -75,6 +75,7 @@ Excel 处理结果历史归档：
 ## 注意事项
 
 - Hybrid 模式不会让本地后端直连服务器 MySQL。
+- 本机定时任务签名密钥首次启动时生成在 `.tos-local/backend/automation-checkpoint-signing.key`，后续重启必须复用；删除该文件会使已保存计划的执行令牌失效。原密钥无法恢复时，重启本地服务生成新密钥，并删除后重新创建已有定时计划。
 - 不要把服务器 MySQL 密码、MinIO 密钥或连接串写入仓库。
 - 不要把 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 或 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 写入仓库、日志、命令历史或提交信息。
 - 模板中心的新增、替换、停用、下载会直接作用服务器数据。
