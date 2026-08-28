@@ -1,11 +1,14 @@
-import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
+  buildInvoicePdfFileName,
   buildPoAutoDownloadFailureDetails,
+  findValidExistingInvoicePdf,
   persistPoAutoDownloadArtifacts,
+  reuseOrCreateInvoicePdf,
+  writeUniqueInvoicePdfFile,
 } from "./artifacts.mjs";
 import { summarizePoAutoDownloadOutcome } from "./outcome.mjs";
 import { attachActiveRunBrowserSession } from "../shared/active-run-browser-session.mjs";
@@ -25,7 +28,8 @@ const PDF_TOPIC_NAME = "ADIDAS_FINANCIAL_INVOICE_PDF";
 const RETRYABLE_HTTP_STATUS_CODES = new Set([408, 425, 429, 500, 502, 503, 504]);
 const REDIRECT_HTTP_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 const execFileAsync = promisify(execFile);
-const invoiceDownloadLocks = new Map();
+
+export { buildInvoicePdfFileName, findValidExistingInvoicePdf };
 
 export function isPoAutoDownloadRoute(requestPath) {
   return requestPath === "/run-po-auto-download-file"
@@ -1635,24 +1639,22 @@ async function runDownloadPool(rows, concurrency, worker) {
 async function downloadInvoicePdfFromRequestFlow(options) {
   const invoiceNumber = resolveInvoiceFilterValue(options?.row);
   const downloadDirectory = path.resolve(String(options?.downloadDirectory || ""));
-  const lockKey = `${downloadDirectory}\u0000${invoiceNumber}`;
-  return withInvoiceDownloadLock(lockKey, async () => {
-    const existingPdf = await findValidExistingInvoicePdf(downloadDirectory, invoiceNumber);
-    if (existingPdf) {
-      return {
-        rowIndex: options?.row?.rowIndex,
-        poNo: options?.row?.poNo || options?.row?.invoiceNumber,
-        invoiceNumber: options?.row?.invoiceNumber || invoiceNumber,
-        status: options?.row?.status,
-        ...existingPdf,
-        ok: true,
-        searchOk: true,
-        alreadyDownloaded: true,
-        reusedExistingFile: true,
-      };
-    }
-    return downloadInvoicePdfFromRequestFlowWithRetry(options, invoiceNumber);
+  const invoicePdf = await reuseOrCreateInvoicePdf({
+    downloadDirectory,
+    invoiceNumber,
+    create: () => downloadInvoicePdfFromRequestFlowWithRetry(options, invoiceNumber),
   });
+  if (!invoicePdf?.reusedExistingFile) return invoicePdf;
+  return {
+    rowIndex: options?.row?.rowIndex,
+    poNo: options?.row?.poNo || options?.row?.invoiceNumber,
+    invoiceNumber: options?.row?.invoiceNumber || invoiceNumber,
+    status: options?.row?.status,
+    ...invoicePdf,
+    ok: true,
+    searchOk: true,
+    alreadyDownloaded: true,
+  };
 }
 
 async function downloadInvoicePdfFromRequestFlowWithRetry(options, invoiceNumber) {
@@ -1685,56 +1687,6 @@ async function downloadInvoicePdfFromRequestFlowWithRetry(options, invoiceNumber
   }
 
   throw lastError || new Error(`Invoice ${invoiceNumber || "(blank)"} download failed.`);
-}
-
-async function withInvoiceDownloadLock(lockKey, task) {
-  const previous = invoiceDownloadLocks.get(lockKey) || Promise.resolve();
-  let releaseLock;
-  const current = new Promise((resolve) => {
-    releaseLock = resolve;
-  });
-  invoiceDownloadLocks.set(lockKey, current);
-  await previous;
-  try {
-    return await task();
-  } finally {
-    releaseLock();
-    if (invoiceDownloadLocks.get(lockKey) === current) {
-      invoiceDownloadLocks.delete(lockKey);
-    }
-  }
-}
-
-export async function findValidExistingInvoicePdf(downloadDirectory, invoiceNumber) {
-  const baseName = buildInvoicePdfFileName(invoiceNumber);
-  const filePath = path.join(path.resolve(downloadDirectory), baseName);
-  let fileHandle = null;
-  try {
-    fileHandle = await open(filePath, "r");
-    const fileInfo = await fileHandle.stat();
-    if (!fileInfo.isFile() || fileInfo.size < 8) return null;
-    const header = Buffer.alloc(5);
-    const { bytesRead } = await fileHandle.read(header, 0, header.length, 0);
-    if (bytesRead !== header.length || header.toString("utf8") !== "%PDF-") return null;
-    const tailLength = Math.min(fileInfo.size, 4096);
-    const tail = Buffer.alloc(tailLength);
-    const tailRead = await fileHandle.read(tail, 0, tailLength, fileInfo.size - tailLength);
-    if (!tail.subarray(0, tailRead.bytesRead).includes(Buffer.from("%%EOF"))) return null;
-    return {
-      fileName: baseName,
-      filePath,
-      contentType: "application/pdf",
-      size: fileInfo.size,
-      downloadedAt: fileInfo.mtime.toISOString(),
-      finalPdfUrl: "",
-      pdfRedirectCount: 0,
-    };
-  } catch (error) {
-    if (error?.code === "ENOENT") return null;
-    throw error;
-  } finally {
-    await fileHandle?.close().catch(() => {});
-  }
 }
 
 async function downloadInvoicePdfFromRequestFlowAttempt(options) {
@@ -1966,8 +1918,11 @@ async function downloadInvoicePdfFile(options) {
       throw new Error(`Invoice PDF response was not a PDF. content-type=${contentType || "(blank)"}`);
     }
 
-    const baseName = buildInvoicePdfFileName(invoiceNumber);
-    const { fileName, filePath } = await writeUniqueFile(downloadDirectory, baseName, buffer);
+    const { fileName, filePath } = await writeUniqueInvoicePdfFile({
+      downloadDirectory,
+      invoiceNumber,
+      content: buffer,
+    });
     return {
       fileName,
       filePath,
@@ -2297,16 +2252,6 @@ function sanitizeFileName(value) {
     .slice(0, 180);
 }
 
-export function buildInvoicePdfFileName(invoiceNumber) {
-  const rawInvoiceNumber = String(invoiceNumber || "").trim();
-  const safeInvoiceNumber = sanitizeFileName(rawInvoiceNumber).slice(0, 120) || "Invoice";
-  const needsDisambiguator = safeInvoiceNumber !== rawInvoiceNumber || rawInvoiceNumber.length > 120;
-  const disambiguator = needsDisambiguator
-    ? `-${createHash("sha256").update(rawInvoiceNumber).digest("hex").slice(0, 10)}`
-    : "";
-  return sanitizeFileName(`TC Invoice ${safeInvoiceNumber}${disambiguator}.pdf`) || "TC Invoice.pdf";
-}
-
 async function nextAvailableFileName(directory, fileName) {
   const parsed = path.parse(fileName);
   let candidate = fileName;
@@ -2316,31 +2261,6 @@ async function nextAvailableFileName(directory, fileName) {
     index += 1;
   }
   return candidate;
-}
-
-async function writeUniqueFile(directory, fileName, content) {
-  const parsed = path.parse(fileName);
-  const temporaryPath = path.join(directory, `.${parsed.name}-${randomUUID()}.tmp`);
-  await writeFile(temporaryPath, content, { flag: "wx" });
-  try {
-    for (let index = 0; index < 10000; index += 1) {
-      const candidate = index === 0 ? fileName : `${parsed.name}-${index}${parsed.ext}`;
-      const filePath = path.join(directory, candidate);
-      if (await fileExists(filePath)) continue;
-      try {
-        await rename(temporaryPath, filePath);
-        return { fileName: candidate, filePath };
-      } catch (error) {
-        if ((error?.code === "EEXIST" || error?.code === "EPERM") && await fileExists(filePath)) {
-          continue;
-        }
-        throw error;
-      }
-    }
-    throw new Error(`Unable to reserve a unique file name for ${fileName}.`);
-  } finally {
-    await rm(temporaryPath, { force: true }).catch(() => {});
-  }
 }
 
 async function fileExists(filePath) {
