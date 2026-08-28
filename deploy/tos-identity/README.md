@@ -79,7 +79,8 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    `true` 并先完成存量 `tenant_id` 回填。
 10. 公网跨站归档必须在私有 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 中按发送站分别配置
     writer id、token SHA-256、`tenantId`、`actorUserId` 和 `actorUsername`。两个 ID 使用 Java IAM
-    中真实、不可变的 UUID；请求体身份只允许与绑定一致，不能决定写入范围。若为兼容单一内部任务
+    中真实、不可变的 UUID；发送端不得转发当前终端用户身份，写入统一归属该 writer 的固定服务账号。
+    接收端只把旧客户端仍携带的请求体身份作为一致性断言，不能让它决定写入范围。若为兼容单一内部任务
     保留旧 `TOS_PROCESS_HISTORY_WRITE_TOKEN`，必须同时设置 `TOS_PROCESS_HISTORY_SERVICE_TENANT_ID`、
     `TOS_PROCESS_HISTORY_SERVICE_USER_ID` 和 `TOS_PROCESS_HISTORY_SERVICE_USERNAME`，迁移后移除旧共享 token。
 11. 头像由 Java 身份服务写入私有 MinIO 桶。服务器私有 `tos-identity.env` 必须配置

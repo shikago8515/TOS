@@ -379,9 +379,9 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             "https://site.example/tos/desktop-api/api/process-history/source-files",
         )
         self.assertEqual(post.call_args.kwargs["data"]["archiveKey"], "b" * 32)
-        self.assertEqual(post.call_args.kwargs["data"]["tenantId"], TENANT_ID)
-        self.assertEqual(post.call_args.kwargs["data"]["actorUserId"], USER_ID)
-        self.assertEqual(post.call_args.kwargs["data"]["actorUsername"], "alice")
+        self.assertNotIn("tenantId", post.call_args.kwargs["data"])
+        self.assertNotIn("actorUserId", post.call_args.kwargs["data"])
+        self.assertNotIn("actorUsername", post.call_args.kwargs["data"])
         self.assertEqual(
             post.call_args.kwargs["headers"]["X-TOS-History-Writer-Id"],
             "beijing-site",
