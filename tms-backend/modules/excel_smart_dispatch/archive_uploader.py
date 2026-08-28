@@ -87,13 +87,8 @@ class ExcelSmartArchiveUploader:
             "originalFilename": str(task["original_filename"]),
             "contentType": str(task.get("content_type") or ""),
         }
-        data_scope = self._task_data_scope(task)
-        if data_scope:
-            data.update({
-                "tenantId": str(data_scope.tenant_id or ""),
-                "actorUserId": str(data_scope.user_id or ""),
-                "actorUsername": data_scope.username,
-            })
+        # 跨站 writer 统一落到接收端绑定的服务身份。Outbox 中保留的终端用户
+        # 范围只用于本站本地归档，不能被转发成远端授权或一致性声明。
         if artifact_type == "source":
             data["fileRole"] = str(task["file_role"])
         else:

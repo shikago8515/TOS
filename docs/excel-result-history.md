@@ -126,8 +126,8 @@ TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES=10737418240
 - 不要把 token 写入命令历史、remote URL、日志或提交信息。
 - `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE` 只用于本地测试隔离；服务器真实归档仍应使用远程归档接口或服务器侧受控 MinIO/MySQL 配置。
 - 服务端页面直接处理 Excel 时，身份中间件会把当前可信租户/用户范围传给共享归档函数，所有复用该函数的模块自动继承。
-- 通用 Excel 智能处理的后台归档队列只持久化租户 ID、用户 ID 和用户名快照，不写权限、Cookie、Token 或代理密钥；后台重试和服务重启后继续使用原任务归属。
-- 远程归档可携带上述三项归属字段，但只作为一致性断言；三项必须完整，并与接收端 writer 绑定完全一致。任意跨租户或跨账号声明返回 `403`，且发生在 MinIO/MySQL 写入前。
+- 通用 Excel 智能处理的后台归档队列只持久化租户 ID、用户 ID 和用户名快照，不写权限、Cookie、Token 或代理密钥；该范围供本站 local 归档使用，writer-authenticated remote 上传会忽略它。
+- 远程 writer 代表部署级服务身份，发送端不得转发当前终端用户的上述三项归属字段；这样同一业务站点的多个用户都统一落到接收端绑定的服务账号。接收端仍兼容旧客户端的三项完整声明，但只把它们作为一致性断言；任何与 binding 不一致的声明返回 `403`，且发生在 MinIO/MySQL 写入前。
 - 服务器发布前置检查要求 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；若启用跨站镜像，还会要求 base URL、writer id 与 token 同时存在，避免不完整配置导致静默停备份。
 - 镜像 Outbox 只保存最小任务元数据和 payload，不保存 token。目标服务器只接受 basename、受支持扩展名和格式合法的 module/request/archive/file-role 标识。
 

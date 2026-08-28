@@ -282,12 +282,9 @@ def archive_excel_result_history_remotely(
         "originalFilename": safe_filename,
         "contentType": content_type,
     }
-    if data_scope and not data_scope.is_legacy_all:
-        form_data.update({
-            "tenantId": str(data_scope.tenant_id or ""),
-            "actorUserId": str(data_scope.user_id or ""),
-            "actorUsername": data_scope.username,
-        })
+    # 远程 writer 代表部署级服务身份，写入范围只能由接收端 binding 决定。
+    # data_scope 仍供本地归档使用，但不得作为跨站请求中的终端用户身份声明。
+    _ = data_scope
 
     with path.open("rb") as file_obj:
         response = httpx.post(
