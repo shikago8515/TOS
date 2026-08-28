@@ -207,10 +207,11 @@
 6. 所有上传文件名和下载文件名必须做 basename、扩展名和目录边界校验，避免路径遍历。
 7. 不新增 `HTTPException(status_code=500, detail=str(e))` 这类内部异常直出。对用户返回脱敏消息，内部细节写入受控日志或诊断信息。
 8. CORS 默认只允许本地前端来源；服务器或特殊部署必须通过 `TMS_CORS_ALLOW_ORIGINS` 显式配置允许来源。禁止恢复 `allow_origins=["*"]` + `allow_credentials=True`，除非先完成 Electron、浏览器和服务器暴露面的风险评估。
-9. Excel 处理结果历史归档统一走 `tms-backend/utils/excel_result_history.py`。本地后端不得默认直连本机 MinIO 保存历史结果；需要服务器持久化时，通过 `TOS_PROCESS_HISTORY_ARCHIVE_URL` + `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 调用服务器 `/api/process-history/result-files`，由服务器后端写 `tos-results` 和 MySQL。
+9. Excel 处理结果历史归档统一走 `tms-backend/utils/excel_result_history.py`。本地后端不得默认直连本机 MinIO 保存历史结果；需要服务器持久化时，通过 `TOS_PROCESS_HISTORY_ARCHIVE_URL` + `TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID` + `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 调用服务器 `/api/process-history/result-files`，由服务器后端写 `tos-results` 和 MySQL。
 10. 历史结果归档失败不得阻断当前 Excel 处理；当前结果仍保留旧 `/download/{filename}` 下载能力，响应中用 `history_warnings` 提示历史归档缺失。
 11. `TOS_PROCESS_HISTORY_WRITE_TOKEN`、`TOS_PROCESS_HISTORY_ARCHIVE_TOKEN`、MinIO access key/secret 和 MySQL 密码只能通过环境变量或已忽略的私有配置注入，禁止写入仓库、日志、remote URL 或提交信息。
-12. 后端依赖当前使用 `requirements.txt`，不要为普通任务强制迁移到 `pyproject.toml`。
+12. 公网跨站归档必须使用 `X-TOS-History-Writer-Id` + token，并由接收端 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 把每个发送方绑定到固定租户和账号；请求体中的 `tenantId`、`actorUserId`、`actorUsername` 只能做一致性校验，禁止作为授权范围事实源。Nginx 必须在读取大文件 body 前走内部预鉴权，并保留独立速率、并发和 body 上限。
+13. 后端依赖当前使用 `requirements.txt`，不要为普通任务强制迁移到 `pyproject.toml`。
 
 ## 版本更新记录边界
 

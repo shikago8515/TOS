@@ -292,6 +292,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
             with patch.dict(os.environ, {
                 "TOS_PROCESS_HISTORY_ARCHIVE_URL": "https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/result-files",
                 "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN": "archive-token",
+                "TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID": "local-development",
             }, clear=True), patch.object(history.httpx, "post", return_value=remote_response) as post:
                 result = history.archive_excel_result_history(
                     file_path=source_path,
@@ -303,6 +304,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
         post.assert_called_once()
         post_kwargs = post.call_args.kwargs
         self.assertEqual(post.call_args.args[0], "https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/result-files")
+        self.assertEqual(post_kwargs["headers"]["X-TOS-History-Writer-Id"], "local-development")
         self.assertEqual(post_kwargs["headers"]["X-TOS-History-Write-Token"], "archive-token")
         self.assertEqual(post_kwargs["data"]["moduleId"], "excel-jane-bom-summary")
         self.assertEqual(post_kwargs["data"]["requestId"], "req-remote-1")
@@ -329,6 +331,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
             with patch.dict(os.environ, {
                 "TOS_PROCESS_HISTORY_ARCHIVE_URL": "https://site.example/api/process-history/result-files",
                 "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN": "archive-token",
+                "TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID": "beijing-site",
             }, clear=True), \
                  patch.object(history, "current_request_data_scope", return_value=scope), \
                  patch.object(history.httpx, "post", return_value=remote_response) as post:

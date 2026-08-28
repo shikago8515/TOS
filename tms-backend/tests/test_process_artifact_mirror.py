@@ -110,7 +110,11 @@ class ProcessArtifactMirrorTests(unittest.TestCase):
             self.assertEqual(response, archive_payload)
 
     def test_start_reports_incomplete_enabled_configuration(self) -> None:
-        destination = process_artifact_mirror.ArchiveDestination(mode="remote")
+        destination = process_artifact_mirror.ArchiveDestination(
+            mode="remote",
+            base_url="https://mirror.example.test",
+            token="private-token",
+        )
         worker = Mock()
         with patch.dict(
             os.environ,
@@ -129,6 +133,17 @@ class ProcessArtifactMirrorTests(unittest.TestCase):
 
         log_error.assert_called_once()
         worker.start.assert_called_once_with()
+
+    def test_mirror_destination_requires_and_loads_writer_id(self) -> None:
+        with patch.dict(os.environ, {
+            process_artifact_mirror.MIRROR_BASE_URL_ENV: "https://mirror.example.test",
+            process_artifact_mirror.MIRROR_TOKEN_ENV: "private-token",
+            process_artifact_mirror.MIRROR_WRITER_ID_ENV: "beijing-site",
+        }, clear=True):
+            destination = process_artifact_mirror._mirror_destination_from_environment()
+
+        self.assertTrue(destination.is_ready)
+        self.assertEqual(destination.writer_id, "beijing-site")
 
 
 if __name__ == "__main__":

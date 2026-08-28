@@ -3051,6 +3051,23 @@ test('Beijing deployment rejects missing Agent data directory and mount, and acc
   })
   assert.notEqual(incompleteMirror.status, 0)
   assert.match(incompleteMirror.stderr, /Process artifact mirror preflight failed/)
+
+  const missingMirrorWriterId = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: {
+          TMS_BACKEND_DATA_DIR: '/app/backend-data',
+          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+          TOS_PROCESS_ARTIFACT_MIRROR_ENABLED: 'true',
+          TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL: 'https://mirror.example.test',
+          TOS_PROCESS_ARTIFACT_MIRROR_TOKEN: 'private-token',
+        },
+        volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(missingMirrorWriterId.status, 0)
+  assert.match(missingMirrorWriterId.stderr, /Process artifact mirror preflight failed/)
 })
 
 test('local Beijing deployment script packages, uploads, and applies the standard server update archive', async () => {

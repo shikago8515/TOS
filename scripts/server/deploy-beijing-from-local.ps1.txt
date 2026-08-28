@@ -367,6 +367,7 @@ mirror_enabled = str(
 if mirror_enabled and (
     not str(environment.get("TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL", "")).strip()
     or not str(environment.get("TOS_PROCESS_ARTIFACT_MIRROR_TOKEN", "")).strip()
+    or not str(environment.get("TOS_PROCESS_ARTIFACT_MIRROR_WRITER_ID", "")).strip()
 ):
     raise SystemExit(
         "Process artifact mirror preflight failed: destination configuration is incomplete."

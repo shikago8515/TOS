@@ -11,8 +11,9 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
   `/tos/desktop-api/api/run-observer/v1/source-agents/**` 与
   `/tos/desktop-api/api/run-observer/v1/source-investigations/**`：它们只供本机 LuenThai Source Agent
   使用，并由 FastAPI 独立校验 `RUN_OBSERVER_SOURCE_AGENT_TOKEN` Bearer token；以及跨站文件镜像使用的
-  精确 `POST /tos/desktop-api/api/process-history/source-files`、`result-files`，由 FastAPI 独立校验
-  `X-TOS-History-Write-Token`，不得放宽为整个 `process-history` 前缀。
+  精确 `POST /tos/desktop-api/api/process-history/source-files`、`result-files`。Nginx 先通过内部预鉴权
+  校验 `X-TOS-History-Writer-Id` 与 `X-TOS-History-Write-Token`，FastAPI 写入前再次校验并使用
+  服务器 writer 绑定的固定租户/账号；不得放宽为整个 `process-history` 前缀。
 - `/tos/cloudreve/`：可通过受控 SSO bridge 与 TOS 同源部署。用户先由 Java 校验 TOS
   会话，再使用 Redis 中的短时一次性票据建立 Cloudreve 会话；bridge 向原始 Cloudreve
   反代前会移除 TOS 会话 Cookie，Cloudreve 不直接信任该 Cookie。
@@ -76,10 +77,11 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    `TOS_DOWNLOAD_CENTER_TENANT_ISOLATION_ENABLED=false`。该开关只关闭下载数据过滤，不会
    绕过 `tos.portal.use`；工厂云盘账号仍无权调用下载中心。以后确认启用租户隔离时改为
    `true` 并先完成存量 `tenant_id` 回填。
-10. 若服务器仍允许带 `X-TOS-History-Write-Token` 的后台任务写入历史，必须同时设置
-    `TOS_PROCESS_HISTORY_SERVICE_TENANT_ID`、`TOS_PROCESS_HISTORY_SERVICE_USER_ID` 和
-    `TOS_PROCESS_HISTORY_SERVICE_USERNAME`。两个 ID 使用 Java IAM 中真实、不可变的 UUID，
-    不得接受任务请求体自报身份。
+10. 公网跨站归档必须在私有 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 中按发送站分别配置
+    writer id、token SHA-256、`tenantId`、`actorUserId` 和 `actorUsername`。两个 ID 使用 Java IAM
+    中真实、不可变的 UUID；请求体身份只允许与绑定一致，不能决定写入范围。若为兼容单一内部任务
+    保留旧 `TOS_PROCESS_HISTORY_WRITE_TOKEN`，必须同时设置 `TOS_PROCESS_HISTORY_SERVICE_TENANT_ID`、
+    `TOS_PROCESS_HISTORY_SERVICE_USER_ID` 和 `TOS_PROCESS_HISTORY_SERVICE_USERNAME`，迁移后移除旧共享 token。
 11. 头像由 Java 身份服务写入私有 MinIO 桶。服务器私有 `tos-identity.env` 必须配置
     `TOS_IDENTITY_MINIO_ENDPOINT`、`TOS_IDENTITY_MINIO_ACCESS_KEY` 和
     `TOS_IDENTITY_MINIO_SECRET_KEY`；默认桶名是 `tos-profile-assets`。生产环境应由运维预建
@@ -208,8 +210,10 @@ Compose 只把该值作为 `Dockerfile.prebuilt` 的 `FROM` build arg，不在�
    payload 读取路径。这些只读入口不携带浏览器 Cookie，必须跳过 Java 会话鉴权，但 Nginx 必须
    清空 Authorization、Cookie 与全部可信身份头，并用 `limit_except GET` 拒绝写方法；不得放宽到
    其他 `/api/system/config/**` 路径。跨站归档只允许精确 `source-files`、`result-files` POST，必须清空
-   浏览器 Cookie、Authorization 和可信身份头，只转发 `X-TOS-History-Write-Token`，并由 FastAPI
-   对服务令牌以及租户、用户归属声明做第二次校验。
+   浏览器 Cookie、Authorization 和可信身份头，只转发 `X-TOS-History-Writer-Id` 与
+   `X-TOS-History-Write-Token`。模板通过内部 `/_tos_process_history_archive_auth` 在读取大请求体前
+   完成凭据预鉴权，并对两个精确路由设置 `128m` body 上限、独立 IP 速率和并发连接限制；FastAPI
+   对 writer 凭据以及服务器绑定的租户、用户范围做第二次校验。
 5. 将模板中的 `__TOS_IDENTITY_GATEWAY_SECRET__` 替换为服务器私有值；替换后的文件
    不回传仓库。
 6. 确认 `/tos/desktop-api/` 中没有 Authelia `auth_request`，再运行 `nginx -t` 和 reload。

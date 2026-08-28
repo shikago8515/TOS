@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -11,7 +12,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
@@ -47,6 +48,7 @@ from utils.request_identity import (
 router = APIRouter(prefix="/process-history", tags=["Process History"])
 logger = logging.getLogger(__name__)
 HISTORY_WRITE_TOKEN_ENV = "TOS_PROCESS_HISTORY_WRITE_TOKEN"
+HISTORY_WRITER_BINDINGS_ENV = "TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON"
 HISTORY_SERVICE_TENANT_ID_ENV = "TOS_PROCESS_HISTORY_SERVICE_TENANT_ID"
 HISTORY_SERVICE_USER_ID_ENV = "TOS_PROCESS_HISTORY_SERVICE_USER_ID"
 HISTORY_SERVICE_USERNAME_ENV = "TOS_PROCESS_HISTORY_SERVICE_USERNAME"
@@ -54,6 +56,8 @@ ARCHIVE_KEY_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 REQUEST_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 MODULE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
 FILE_ROLE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+WRITER_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+TOKEN_SHA256_PATTERN = re.compile(r"^[a-f0-9]{64}$")
 SOURCE_FILE_EXTENSIONS = frozenset({".xls", ".xlsx", ".xlsm", ".pdf"})
 
 
@@ -74,6 +78,19 @@ class ProcessHistoryPayload(BaseModel):
     outputFile: str = ""
     summary: list[ProcessSummaryItem] = Field(default_factory=list)
     createdAt: str | None = None
+
+
+@router.get("/archive-auth", status_code=204, response_class=Response)
+def authorize_process_history_archive(
+    request: Request,
+    history_writer_id: str | None = Header(None, alias="X-TOS-History-Writer-Id"),
+    history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
+) -> Response:
+    """供 Nginx auth_request 在读取大文件请求体前校验归档凭据。"""
+
+    writer_scope = _authorize_history_writer(history_writer_id, history_write_token)
+    _resolve_history_write_scope(request, writer_scope=writer_scope)
+    return Response(status_code=204)
 
 
 @router.get("/records")
@@ -200,11 +217,13 @@ def save_process_history_result_file(
     actorUserId: str = Form(""),
     actorUsername: str = Form(""),
     file: UploadFile = File(...),
+    history_writer_id: str | None = Header(None, alias="X-TOS-History-Writer-Id"),
     history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
 ) -> dict[str, Any]:
-    _verify_history_write_token(history_write_token)
+    writer_scope = _authorize_history_writer(history_writer_id, history_write_token)
     data_scope = _resolve_history_write_scope(
         request,
+        writer_scope=writer_scope,
         tenant_id_claim=tenantId,
         user_id_claim=actorUserId,
         username_claim=actorUsername,
@@ -273,11 +292,13 @@ def save_excel_source_file(
     actorUserId: str = Form(""),
     actorUsername: str = Form(""),
     file: UploadFile = File(...),
+    history_writer_id: str | None = Header(None, alias="X-TOS-History-Writer-Id"),
     history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
 ) -> dict[str, Any]:
-    _verify_history_write_token(history_write_token)
+    writer_scope = _authorize_history_writer(history_writer_id, history_write_token)
     data_scope = _resolve_history_write_scope(
         request,
+        writer_scope=writer_scope,
         tenant_id_claim=tenantId,
         user_id_claim=actorUserId,
         username_claim=actorUsername,
@@ -393,25 +414,99 @@ def _split_module_ids(raw_value: str | None) -> list[str]:
     ]
 
 
-def _verify_history_write_token(token: str | None) -> None:
+def _authorize_history_writer(
+    writer_id: object,
+    token: object,
+) -> DataScope | None:
+    normalized_writer_id = writer_id.strip().lower() if isinstance(writer_id, str) else ""
+    normalized_token = token if isinstance(token, str) else ""
+    if normalized_writer_id:
+        if not WRITER_ID_PATTERN.fullmatch(normalized_writer_id):
+            raise HTTPException(status_code=401, detail="处理结果历史归档无权限。")
+        writer_bindings = _history_writer_bindings()
+        binding = writer_bindings.get(normalized_writer_id)
+        if binding is None or not normalized_token:
+            raise HTTPException(status_code=401, detail="处理结果历史归档无权限。")
+        expected_token_sha256, writer_scope = binding
+        supplied_token_sha256 = hashlib.sha256(normalized_token.encode("utf-8")).hexdigest()
+        if not secrets.compare_digest(supplied_token_sha256, expected_token_sha256):
+            raise HTTPException(status_code=401, detail="处理结果历史归档无权限。")
+        return writer_scope
+
+    _verify_history_write_token(normalized_token)
+    return None
+
+
+def _verify_history_write_token(token: object) -> None:
     expected_token = os.environ.get(HISTORY_WRITE_TOKEN_ENV, "").strip()
     if not expected_token:
         raise HTTPException(
             status_code=503,
             detail="处理结果历史归档接口未配置写入 token，请联系管理员配置服务器后端。",
         )
-    if not token or not secrets.compare_digest(str(token), expected_token):
+    if not isinstance(token, str) or not token or not secrets.compare_digest(token, expected_token):
         raise HTTPException(status_code=401, detail="处理结果历史归档无权限。")
+
+
+def _history_writer_bindings() -> dict[str, tuple[str, DataScope]]:
+    raw_bindings = os.environ.get(HISTORY_WRITER_BINDINGS_ENV, "").strip()
+    if not raw_bindings:
+        return {}
+    try:
+        payload = json.loads(raw_bindings)
+    except json.JSONDecodeError as exc:
+        raise _writer_bindings_configuration_error() from exc
+    if not isinstance(payload, list) or len(payload) > 100:
+        raise _writer_bindings_configuration_error()
+
+    bindings: dict[str, tuple[str, DataScope]] = {}
+    for item in payload:
+        if not isinstance(item, dict):
+            raise _writer_bindings_configuration_error()
+        writer_id = str(item.get("id") or "").strip().lower()
+        token_sha256 = str(item.get("tokenSha256") or "").strip().lower()
+        tenant_id = _canonical_service_uuid(item.get("tenantId"))
+        user_id = _canonical_service_uuid(item.get("actorUserId"))
+        username = str(item.get("actorUsername") or "").strip()
+        if (
+            not WRITER_ID_PATTERN.fullmatch(writer_id)
+            or not TOKEN_SHA256_PATTERN.fullmatch(token_sha256)
+            or not tenant_id
+            or not user_id
+            or not username
+            or len(username) > 64
+            or writer_id in bindings
+        ):
+            raise _writer_bindings_configuration_error()
+        bindings[writer_id] = (
+            token_sha256,
+            DataScope(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                username=username,
+                permissions=("tos.portal.use",),
+                visibility="tenant",
+            ),
+        )
+    return bindings
+
+
+def _writer_bindings_configuration_error() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail="处理历史归档发送方绑定配置无效，请联系管理员。",
+    )
 
 
 def _resolve_history_write_scope(
     request: Request | None,
     *,
+    writer_scope: DataScope | None = None,
     tenant_id_claim: object = "",
     user_id_claim: object = "",
     username_claim: object = "",
 ) -> DataScope:
-    """把服务令牌写入绑定到一个部署时明确配置的 IAM 主体。"""
+    """只使用可信登录身份或部署时绑定的发送方身份决定写入范围。"""
 
     claimed_scope = _claimed_history_write_scope(
         tenant_id_claim=tenant_id_claim,
@@ -420,24 +515,40 @@ def _resolve_history_write_scope(
     )
     identity = getattr(request.state, "tos_identity", None) if request is not None else None
     if isinstance(identity, RequestIdentity):
-        if identity.is_legacy_local:
-            return claimed_scope or LEGACY_LOCAL_DATA_SCOPE
         if identity.is_trusted:
             request_scope = require_portal_data_scope(request)
-            if claimed_scope and (
-                claimed_scope.tenant_id != request_scope.tenant_id
-                or claimed_scope.user_id != request_scope.user_id
-                or claimed_scope.username != request_scope.username
-            ):
+            if writer_scope and not _history_scopes_match(writer_scope, request_scope):
+                raise HTTPException(
+                    status_code=403,
+                    detail="处理历史归档发送方与当前登录账号不一致。",
+                )
+            if claimed_scope and not _history_scopes_match(claimed_scope, request_scope):
                 raise HTTPException(
                     status_code=403,
                     detail="处理历史归档身份与当前登录账号不一致。",
                 )
             return request_scope
 
-    if claimed_scope:
-        return claimed_scope
-    if request is None and os.environ.get("TOS_FASTAPI_IDENTITY_MODE", "local").strip().lower() == "local":
+    if writer_scope:
+        if claimed_scope and not _history_scopes_match(claimed_scope, writer_scope):
+            raise HTTPException(
+                status_code=403,
+                detail="处理历史归档身份超出发送方绑定范围。",
+            )
+        return writer_scope
+
+    service_scope = _service_history_write_scope()
+    if claimed_scope and not _history_scopes_match(claimed_scope, service_scope):
+        raise HTTPException(
+            status_code=403,
+            detail="处理历史归档身份与服务器服务身份不一致。",
+        )
+    return service_scope
+
+
+def _service_history_write_scope() -> DataScope:
+    identity_mode = os.environ.get("TOS_FASTAPI_IDENTITY_MODE", "local").strip().lower()
+    if identity_mode == "local":
         return LEGACY_LOCAL_DATA_SCOPE
 
     tenant_id = _canonical_service_uuid(os.environ.get(HISTORY_SERVICE_TENANT_ID_ENV))
@@ -454,6 +565,14 @@ def _resolve_history_write_scope(
         username=username,
         permissions=("tos.portal.use",),
         visibility="tenant",
+    )
+
+
+def _history_scopes_match(first: DataScope, second: DataScope) -> bool:
+    return (
+        first.tenant_id == second.tenant_id
+        and first.user_id == second.user_id
+        and first.username == second.username
     )
 
 
@@ -482,7 +601,7 @@ def _claimed_history_write_scope(
     )
 
 
-def _canonical_service_uuid(raw_value: str | None) -> str | None:
+def _canonical_service_uuid(raw_value: object) -> str | None:
     candidate = str(raw_value or "").strip().lower()
     if not candidate:
         return None

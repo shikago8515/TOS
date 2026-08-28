@@ -51,8 +51,13 @@ test('identity proxy locations explicitly disable inherited outer authentication
   const source = await readDeploymentFile('nginx-identity.locations.conf')
   const rateLimitSource = await readDeploymentFile('nginx-identity-rate-limit.http.conf')
 
-  assert.deepEqual(directiveValues(source, 'auth_request'), Array(11).fill('off'))
-  assert.deepEqual(directiveValues(source, 'auth_basic'), Array(11).fill('off'))
+  const authRequestValues = directiveValues(source, 'auth_request')
+  assert.equal(authRequestValues.filter((value) => value === 'off').length, 10)
+  assert.equal(
+    authRequestValues.filter((value) => value === '/_tos_process_history_archive_auth').length,
+    2,
+  )
+  assert.deepEqual(directiveValues(source, 'auth_basic'), Array(12).fill('off'))
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
   assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
   assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
@@ -201,8 +206,9 @@ test('automation helpers can anonymously read only the global manifest and exact
   assert.doesNotMatch(installerRoutes, /location\s+\^~\s+\/tos\/desktop-api\/api\/system\/config\//)
 })
 
-test('cross-site process archives expose only token-protected exact POST routes', async () => {
+test('cross-site process archives pre-authenticate scoped writers and limit exact POST routes', async () => {
   const source = await readDeploymentFile('nginx-identity.locations.conf')
+  const rateLimitSource = await readDeploymentFile('nginx-identity-rate-limit.http.conf')
   const routePairs = [
     [
       '/tos/desktop-api/api/process-history/source-files',
@@ -216,12 +222,26 @@ test('cross-site process archives expose only token-protected exact POST routes'
 
   for (const [publicPath, upstream] of routePairs) {
     const body = locationBody(source, '=', publicPath)
-    assert.deepEqual(directiveValues(body, 'auth_request'), ['off'])
+    assert.deepEqual(directiveValues(body, 'auth_request'), [
+      '/_tos_process_history_archive_auth',
+    ])
     assert.deepEqual(directiveValues(body, 'auth_basic'), ['off'])
     assert.deepEqual(directiveValues(body, 'client_max_body_size'), ['128m'])
+    assert.deepEqual(directiveValues(body, 'client_body_timeout'), ['30s'])
+    assert.deepEqual(directiveValues(body, 'limit_req'), [
+      'zone=tos_process_archive_edge_ip burst=10 nodelay',
+    ])
+    assert.deepEqual(directiveValues(body, 'limit_req_status'), ['429'])
+    assert.deepEqual(directiveValues(body, 'limit_conn'), [
+      'tos_process_archive_edge_conn 4',
+    ])
     assert.deepEqual(directiveValues(body, 'proxy_pass'), [upstream])
     assert.deepEqual(directiveValues(body, 'proxy_set_header Authorization'), ['""'])
     assert.deepEqual(directiveValues(body, 'proxy_set_header Cookie'), ['""'])
+    assert.deepEqual(
+      directiveValues(body, 'proxy_set_header X-TOS-History-Writer-Id'),
+      ['$http_x_tos_history_writer_id'],
+    )
     assert.deepEqual(
       directiveValues(body, 'proxy_set_header X-TOS-History-Write-Token'),
       ['$http_x_tos_history_write_token'],
@@ -243,6 +263,32 @@ test('cross-site process archives expose only token-protected exact POST routes'
       assert.deepEqual(directiveValues(body, `proxy_set_header ${header}`), ['""'])
     }
   }
+
+  const archiveAuth = locationBody(source, '=', '/_tos_process_history_archive_auth')
+  assert.deepEqual(directiveValues(archiveAuth, 'auth_request'), ['off'])
+  assert.match(archiveAuth, /^\s*internal;/mi)
+  assert.deepEqual(directiveValues(archiveAuth, 'proxy_method'), ['GET'])
+  assert.deepEqual(directiveValues(archiveAuth, 'proxy_pass_request_body'), ['off'])
+  assert.deepEqual(directiveValues(archiveAuth, 'proxy_set_header Content-Length'), ['""'])
+  assert.deepEqual(directiveValues(archiveAuth, 'proxy_pass'), [
+    'http://127.0.0.1:18000/api/process-history/archive-auth',
+  ])
+  assert.deepEqual(
+    directiveValues(archiveAuth, 'proxy_set_header X-TOS-History-Writer-Id'),
+    ['$http_x_tos_history_writer_id'],
+  )
+  assert.deepEqual(
+    directiveValues(archiveAuth, 'proxy_set_header X-TOS-History-Write-Token'),
+    ['$http_x_tos_history_write_token'],
+  )
+  assert.match(
+    rateLimitSource,
+    /^\s*limit_req_zone\s+\$binary_remote_addr\s+zone=tos_process_archive_edge_ip:10m\s+rate=5r\/s;/mi,
+  )
+  assert.match(
+    rateLimitSource,
+    /^\s*limit_conn_zone\s+\$binary_remote_addr\s+zone=tos_process_archive_edge_conn:10m;/mi,
+  )
 
   assert.doesNotMatch(
     activeConfiguration(source),

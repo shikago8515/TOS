@@ -107,6 +107,7 @@ class ExcelSmartArchiveUploader:
                 response = httpx.post(
                     url,
                     headers={
+                        "X-TOS-History-Writer-Id": self.destination.writer_id,
                         "X-TOS-History-Write-Token": self.destination.token,
                     },
                     data=data,
