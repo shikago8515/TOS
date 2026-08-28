@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.188",
-  "tag": "v1.0.0-beta.3.188",
-  "gitSha": "ab4054ab7ddbd5aef4b5a281e5270d60bb139e82",
+  "version": "1.0.0-beta.3.189",
+  "tag": "v1.0.0-beta.3.189",
+  "gitSha": "a3dc0bdada0ab6f0f2f813194e65b020cddc92b6",
   "releaseDate": "2026-08-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.188",
+    "version": "1.0.0-beta.3.189",
     "date": "2026-08-28",
-    "noticeId": "2026-08-28-v1.0.0-beta.3.188",
+    "noticeId": "2026-08-28-v1.0.0-beta.3.189",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复本机定时任务签名密钥持久化"
+      "修复小助手更新后的会话与状态"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.188",
-    "version": "1.0.0-beta.3.188",
+    "noticeId": "v1.0.0-beta.3.189",
+    "version": "1.0.0-beta.3.189",
     "releaseDate": "2026-08-28",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复本机定时任务签名密钥持久化"
+          "修复小助手更新后的会话与状态"
         ]
       }
     ]

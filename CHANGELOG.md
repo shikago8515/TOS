@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.189](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.188...v1.0.0-beta.3.189) (2026-08-28)
+
+### 问题修复
+
+* 修复小助手更新后的会话与状态 ([a3dc0bd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a3dc0bdada0ab6f0f2f813194e65b020cddc92b6))
+
 ## [1.0.0-beta.3.188](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.187...v1.0.0-beta.3.188) (2026-08-28)
 
 ### 问题修复

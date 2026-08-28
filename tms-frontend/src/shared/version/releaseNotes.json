@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.188",
+  "version": "1.0.0-beta.3.189",
   "date": "2026-08-28",
-  "noticeId": "2026-08-28-v1.0.0-beta.3.188",
+  "noticeId": "2026-08-28-v1.0.0-beta.3.189",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复本机定时任务签名密钥持久化"
+    "修复小助手更新后的会话与状态"
   ],
   "modules": [],
   "sections": []
