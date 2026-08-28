@@ -1,26 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.186",
-  "tag": "v1.0.0-beta.3.186",
-  "gitSha": "d17d1a7b6088759d9c6d2997205009da9833ff7e",
-  "releaseDate": "2026-08-27",
+  "version": "1.0.0-beta.3.187",
+  "tag": "v1.0.0-beta.3.187",
+  "gitSha": "6191a589d379725b564fb14ca7190567a3af90a0",
+  "releaseDate": "2026-08-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.186",
-    "date": "2026-08-27",
-    "noticeId": "2026-08-27-v1.0.0-beta.3.186",
+    "version": "1.0.0-beta.3.187",
+    "date": "2026-08-28",
+    "noticeId": "2026-08-28-v1.0.0-beta.3.187",
     "showPopup": true,
     "added": [
-      "统一代码注释与发布中文规范"
+      "发布小助手 4.12 协议热更新"
     ],
     "improved": [],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.186",
-    "version": "1.0.0-beta.3.186",
-    "releaseDate": "2026-08-27",
+    "noticeId": "v1.0.0-beta.3.187",
+    "version": "1.0.0-beta.3.187",
+    "releaseDate": "2026-08-28",
     "showPopup": true,
     "level": "feature",
     "title": "本次更新内容",
@@ -29,7 +29,7 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "统一代码注释与发布中文规范"
+          "发布小助手 4.12 协议热更新"
         ]
       }
     ]
