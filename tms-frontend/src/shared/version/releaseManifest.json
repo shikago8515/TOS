@@ -1,25 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.190",
-  "tag": "v1.0.0-beta.3.190",
-  "gitSha": "be2df4162708383ce0cea1c1ee2d000fa3f81959",
+  "version": "1.0.0-beta.3.191",
+  "tag": "v1.0.0-beta.3.191",
+  "gitSha": "ac588a1463180edf0f86a18e26c697d5ed4f14cb",
   "releaseDate": "2026-08-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.190",
+    "version": "1.0.0-beta.3.191",
     "date": "2026-08-28",
-    "noticeId": "2026-08-28-v1.0.0-beta.3.190",
+    "noticeId": "2026-08-28-v1.0.0-beta.3.191",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "绑定跨站归档写入身份"
+      "固定跨站归档服务身份",
+      "修复验货报告归档元数据与可选监控"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.190",
-    "version": "1.0.0-beta.3.190",
+    "noticeId": "v1.0.0-beta.3.191",
+    "version": "1.0.0-beta.3.191",
     "releaseDate": "2026-08-28",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +30,8 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "绑定跨站归档写入身份"
+          "固定跨站归档服务身份",
+          "修复验货报告归档元数据与可选监控"
         ]
       }
     ]

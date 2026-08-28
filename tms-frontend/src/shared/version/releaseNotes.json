@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.190",
+  "version": "1.0.0-beta.3.191",
   "date": "2026-08-28",
-  "noticeId": "2026-08-28-v1.0.0-beta.3.190",
+  "noticeId": "2026-08-28-v1.0.0-beta.3.191",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "绑定跨站归档写入身份"
+    "固定跨站归档服务身份",
+    "修复验货报告归档元数据与可选监控"
   ],
   "modules": [],
   "sections": []

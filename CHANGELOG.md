@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.191](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.190...v1.0.0-beta.3.191) (2026-08-28)
+
+### 问题修复
+
+* **security:** 固定跨站归档服务身份 ([b3913a9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b3913a9aa9e5b41333819d8fb571ac6f30f0f3c7))
+* 修复验货报告归档元数据与可选监控 ([350abaf](http://172.16.48.208:3001/luenthai-ai/TOS/commit/350abaf1bd8f033242120642502199efe6600b46))
+
 ## [1.0.0-beta.3.190](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.189...v1.0.0-beta.3.190) (2026-08-28)
 
 ### 问题修复
