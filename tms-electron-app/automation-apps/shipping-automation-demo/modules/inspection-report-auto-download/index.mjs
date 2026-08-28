@@ -112,12 +112,12 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
       };
     }
     try {
-      const authorization = await tradeBeyondSessionManager.getRequestAuthorization({
+      let authorization = await tradeBeyondSessionManager.getRequestAuthorization({
         allowInteractiveFallback: false,
         credentials: { username: "", password: "" },
         forceBrowserRefresh: false,
       });
-      const options = await fetchTradeBeyondInspectionReportFilterOptions({
+      const readOptions = () => fetchTradeBeyondInspectionReportFilterOptions({
         authorization,
         baseUrl: tradeBeyondSessionManager.baseUrl,
         config,
@@ -127,6 +127,21 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
           await tradeBeyondSessionManager.updateRequestAuthorization?.(rotatedAuthorization);
         },
       });
+      let options;
+      try {
+        options = await readOptions();
+      } catch (error) {
+        if (error?.code !== "TRADEBEYOND_REQUEST_AUTH_EXPIRED") throw error;
+        log("TradeBeyond filter token expired after helper restart; refreshing the persistent session once.", {
+          moduleId: moduleDefinition.id,
+        });
+        authorization = await tradeBeyondSessionManager.getRequestAuthorization({
+          allowInteractiveFallback: false,
+          credentials: { username: "", password: "" },
+          forceBrowserRefresh: true,
+        });
+        options = await readOptions();
+      }
       return {
         statusCode: 200,
         body: { ok: true, ...options },

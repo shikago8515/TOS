@@ -651,7 +651,18 @@ async def register_evidence_helper(
     payload: HelperRegistrationRequest,
     scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, Any]:
-    return await helper_evidence_bridge.register(payload, scope)
+    try:
+        return await helper_evidence_bridge.register(payload, scope)
+    except HTTPException as exc:
+        if exc.status_code == 503 and exc.detail == "运行监控服务尚未配置。":
+            # 运行证据服务是可选能力。未部署时向网页明确返回 disabled，
+            # 避免浏览器每十秒重试并持续制造 503 控制台噪音。
+            return {
+                "ok": True,
+                "enabled": False,
+                "reason": "run_observer_not_configured",
+            }
+        raise
 
 
 @router.get("/run-observer/evidence-requests/poll")

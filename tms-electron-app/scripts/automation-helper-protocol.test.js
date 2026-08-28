@@ -33,6 +33,8 @@ test('automation helper enables startup module synchronization unless explicitly
   assert.match(source, /TOS_AUTOMATION_MODULE_STARTUP_SYNC !== '0'/)
   assert.match(source, /runAutomationModuleSync\(\{ reason: 'startup' \}\)/)
   assert.match(source, /requestUrl\.pathname === '\/module-update'/)
+  assert.ok(source.includes("? '\\\\n有 "))
+  assert.ok(source.includes(": '\\\\n所有模块均已同步到可用状态。'"))
 })
 
 test('both helper installers forward tos protocol URLs to bootstrap', () => {

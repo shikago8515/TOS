@@ -1591,7 +1591,7 @@ function renderModuleUpdatePanelHtml() {
       const pending = Number(result.pendingRestart || 0)
       status.textContent = pending > 0 ? '更新完成，等待空闲切换' : '更新完成'
       bar.className = 'bar done'
-      detail.textContent = '已检查 ' + modules.length + ' 个模块，更新 ' + updated + ' 个。' + (pending > 0 ? '\n有 ' + pending + ' 个运行中的模块将在任务结束后自动切换。' : '\n所有模块均已同步到可用状态。')
+      detail.textContent = '已检查 ' + modules.length + ' 个模块，更新 ' + updated + ' 个。' + (pending > 0 ? '\\n有 ' + pending + ' 个运行中的模块将在任务结束后自动切换。' : '\\n所有模块均已同步到可用状态。')
     }
 
     async function poll() {

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 
@@ -164,6 +164,26 @@ class RunObserverHelperEvidenceApiTests(unittest.TestCase):
         self.assertEqual(envelope["scope"]["tenantId"], TENANT_A)
         self.assertEqual(envelope["scope"]["ownerUserId"], USER_A)
         self.assertEqual(envelope["response"]["requestId"], "request-1")
+
+    def test_optional_observer_registration_is_disabled_without_503_noise(self) -> None:
+        self.observer.register_helper.side_effect = HTTPException(
+            status_code=503,
+            detail="运行监控服务尚未配置。",
+        )
+
+        response = self.client.post(
+            "/api/run-observer/helpers/register", json=self.registration()
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "ok": True,
+                "enabled": False,
+                "reason": "run_observer_not_configured",
+            },
+        )
 
     def test_other_scope_cannot_poll_or_respond_for_registered_instance(self) -> None:
         self.assertEqual(
