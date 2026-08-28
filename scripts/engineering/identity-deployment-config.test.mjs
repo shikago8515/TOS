@@ -478,7 +478,7 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
   assert.match(source, /PRAGMA integrity_check/)
   assert.match(source, /rollback\(\)/)
   assert.match(source, /Dockerfile\.prebuilt/)
-  assert.match(source, /TOS_FASTAPI_IDENTITY_MODE=server/)
+  assert.match(source, /"TOS_FASTAPI_IDENTITY_MODE": "server"/)
   assert.match(source, /TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP/)
   assert.match(source, /initialize_default_user_quota/)
   assert.match(source, /api\/v1\/auth\/login/)
@@ -492,6 +492,19 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
   assert.match(source, /marker_end = block\.find\(end_marker, marker_start\)/)
   assert.match(source, /text = text\[:start \+ line_start\] \+ insertion \+ text\[start \+ line_end:\]/)
   assert.doesNotMatch(source, /if "# BEGIN TOS JAVA AUTH" in block:\s*\n\s*return/)
+})
+
+test('Beijing temporary HTTP configurator preserves unrelated FastAPI private environment entries', async () => {
+  const source = await readRepoFile('scripts', 'server', 'configure-beijing-integrated-http-edge.sh')
+
+  assert.match(source, /def update_env_preserving_unknown\(path, updates\):/)
+  assert.match(source, /result\.append\(raw\)/)
+  assert.match(source, /raise SystemExit\(f"Duplicate environment key: \{key\}"\)/)
+  assert.match(
+    source,
+    /update_env_preserving_unknown\(fastapi_path, \{[\s\S]*?"TOS_FASTAPI_IDENTITY_MODE": "server"[\s\S]*?"TOS_FASTAPI_PROXY_SECRET": proxy_secret/,
+  )
+  assert.doesNotMatch(source, /atomic_write\(fastapi_path, "\\n"\.join\(\[/)
 })
 
 test('Beijing identity keeps its database network and the existing shared MinIO network', async () => {
