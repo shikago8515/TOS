@@ -1,5 +1,163 @@
-import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+const invoicePdfArtifactLocks = new Map();
+const INVOICE_PDF_COPY_MARKER = ".__tos_copy__";
+
+export function buildInvoicePdfFileName(invoiceNumber) {
+  const rawInvoiceNumber = String(invoiceNumber || "").trim();
+  const safeInvoiceNumber = sanitizeInvoiceFileName(rawInvoiceNumber).slice(0, 120) || "Invoice";
+  const needsDisambiguator = safeInvoiceNumber !== rawInvoiceNumber || rawInvoiceNumber.length > 120;
+  const disambiguator = needsDisambiguator
+    ? `-${createHash("sha256").update(rawInvoiceNumber).digest("hex").slice(0, 10)}`
+    : "";
+  return sanitizeInvoiceFileName(`TC Invoice ${safeInvoiceNumber}${disambiguator}.pdf`) || "TC Invoice.pdf";
+}
+
+export async function reuseOrCreateInvoicePdf(options) {
+  const downloadDirectory = path.resolve(String(options?.downloadDirectory || ""));
+  const invoiceNumber = String(options?.invoiceNumber || "").trim();
+  const create = options?.create;
+  if (typeof create !== "function") {
+    throw new TypeError("reuseOrCreateInvoicePdf requires a create function.");
+  }
+
+  const baseName = buildInvoicePdfFileName(invoiceNumber);
+  const lockKey = `${downloadDirectory}\u0000${baseName}`;
+  return withInvoicePdfArtifactLock(lockKey, async () => {
+    const existingPdf = await findValidExistingInvoicePdf(downloadDirectory, invoiceNumber);
+    if (existingPdf) {
+      return {
+        ...existingPdf,
+        reusedExistingFile: true,
+      };
+    }
+    return create();
+  });
+}
+
+export async function findValidExistingInvoicePdf(downloadDirectory, invoiceNumber) {
+  const resolvedDirectory = path.resolve(String(downloadDirectory || ""));
+  const baseName = buildInvoicePdfFileName(invoiceNumber);
+  let directoryEntries;
+  try {
+    directoryEntries = await readdir(resolvedDirectory, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+
+  const parsed = path.parse(baseName);
+  const suffixPrefix = `${parsed.name}${INVOICE_PDF_COPY_MARKER}`;
+  const candidates = [];
+  for (const entry of directoryEntries) {
+    if (!entry.isFile()) continue;
+    if (entry.name === baseName) {
+      candidates.push({ fileName: entry.name, suffixIndex: 0 });
+      continue;
+    }
+    if (!entry.name.startsWith(suffixPrefix) || !entry.name.endsWith(parsed.ext)) continue;
+    const suffixText = entry.name.slice(suffixPrefix.length, -parsed.ext.length);
+    if (!/^[1-9]\d*$/.test(suffixText)) continue;
+    const suffixIndex = Number(suffixText);
+    if (!Number.isSafeInteger(suffixIndex)) continue;
+    candidates.push({ fileName: entry.name, suffixIndex });
+  }
+
+  candidates.sort((left, right) => left.suffixIndex - right.suffixIndex);
+  for (const candidate of candidates) {
+    const existingPdf = await inspectValidInvoicePdf(
+      path.join(resolvedDirectory, candidate.fileName),
+      candidate.fileName,
+    );
+    if (existingPdf) return existingPdf;
+  }
+  return null;
+}
+
+export async function writeUniqueInvoicePdfFile(options) {
+  const downloadDirectory = path.resolve(String(options?.downloadDirectory || ""));
+  const baseName = buildInvoicePdfFileName(options?.invoiceNumber);
+  const parsed = path.parse(baseName);
+  await mkdir(downloadDirectory, { recursive: true });
+
+  for (let index = 0; index < 10000; index += 1) {
+    const fileName = index === 0
+      ? baseName
+      : `${parsed.name}${INVOICE_PDF_COPY_MARKER}${index}${parsed.ext}`;
+    const filePath = path.join(downloadDirectory, fileName);
+    let fileHandle = null;
+    try {
+      fileHandle = await open(filePath, "wx");
+    } catch (error) {
+      if (error?.code === "EEXIST") continue;
+      throw error;
+    }
+
+    try {
+      await fileHandle.writeFile(options?.content);
+      return { fileName, filePath };
+    } catch (error) {
+      await fileHandle.close().catch(() => {});
+      fileHandle = null;
+      await rm(filePath, { force: true }).catch(() => {});
+      throw error;
+    } finally {
+      await fileHandle?.close().catch(() => {});
+    }
+  }
+
+  throw new Error(`Unable to reserve a unique file name for ${baseName}.`);
+}
+
+async function withInvoicePdfArtifactLock(lockKey, task) {
+  const previous = invoicePdfArtifactLocks.get(lockKey) || Promise.resolve();
+  let releaseLock;
+  const current = new Promise((resolve) => {
+    releaseLock = resolve;
+  });
+  invoicePdfArtifactLocks.set(lockKey, current);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    releaseLock();
+    if (invoicePdfArtifactLocks.get(lockKey) === current) {
+      invoicePdfArtifactLocks.delete(lockKey);
+    }
+  }
+}
+
+async function inspectValidInvoicePdf(filePath, fileName) {
+  let fileHandle = null;
+  try {
+    fileHandle = await open(filePath, "r");
+    const fileInfo = await fileHandle.stat();
+    if (!fileInfo.isFile() || fileInfo.size < 8) return null;
+    const header = Buffer.alloc(5);
+    const { bytesRead } = await fileHandle.read(header, 0, header.length, 0);
+    if (bytesRead !== header.length || header.toString("utf8") !== "%PDF-") return null;
+    const tailLength = Math.min(fileInfo.size, 4096);
+    const tail = Buffer.alloc(tailLength);
+    const tailRead = await fileHandle.read(tail, 0, tailLength, fileInfo.size - tailLength);
+    if (!tail.subarray(0, tailRead.bytesRead).includes(Buffer.from("%%EOF"))) return null;
+    return {
+      fileName,
+      filePath,
+      contentType: "application/pdf",
+      size: fileInfo.size,
+      downloadedAt: fileInfo.mtime.toISOString(),
+      finalPdfUrl: "",
+      pdfRedirectCount: 0,
+    };
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  } finally {
+    await fileHandle?.close().catch(() => {});
+  }
+}
 
 export function buildPoAutoDownloadFailureDetails(result, rows = []) {
   const resultRows = Array.isArray(result?.invoiceResults)
@@ -332,4 +490,13 @@ function sanitizeFileSegment(value) {
     .replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 96) || "po-auto-download";
+}
+
+function sanitizeInvoiceFileName(value) {
+  return String(value || "")
+    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, "_")
+    .replace(/\.__tos_copy__/gi, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
 }
