@@ -4,7 +4,9 @@
   "noticeId": "2026-08-28-v1.0.0-beta.3.193",
   "showPopup": false,
   "added": [],
-  "improved": [],
+  "improved": [
+    "InforNexus 自动化上传 Excel 后先校验必填内容，校验通过才开始执行"
+  ],
   "fixed": [
     "修复验货报告多工厂授权轮换"
   ],
