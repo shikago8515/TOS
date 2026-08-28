@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 
@@ -231,6 +231,31 @@ class RunObserverIncidentApiTests(unittest.TestCase):
         self.assertEqual("user", incident["initiator"])
         self.assertEqual("business", incident["failureDomain"])
         self.assertEqual("business_data_missing", incident["completionReason"])
+
+    def test_optional_observer_incident_is_disabled_without_503_noise(self) -> None:
+        self.bridge.ingest_incidents = AsyncMock(side_effect=HTTPException(
+            status_code=503,
+            detail="运行监控服务尚未配置。",
+        ))
+
+        response = self.client.post(
+            "/api/run-observer/incidents",
+            json={
+                "incidentId": "incident-1",
+                "source": {"instanceId": "desktop-1", "version": "1.0.0"},
+                "occurredAt": "2026-08-13T02:00:00Z",
+                "type": "renderer.http_error",
+                "component": "profile",
+                "severity": "error",
+                "summary": "observer is optional",
+            },
+        )
+
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(
+            {"ok": True, "enabled": False, "reason": "run_observer_not_configured"},
+            response.json(),
+        )
 
     def test_list_same_fingerprint_for_two_tenants_produces_two_ids(self) -> None:
         self.app.dependency_overrides[require_admin_data_scope] = lambda: GLOBAL_SCOPE

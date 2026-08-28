@@ -192,7 +192,7 @@ python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos
 
 - Outbox 位于 `TMS_BACKEND_DATA_DIR/excel-smart-archive-outbox/jobs/`。源文件在业务执行前暂存，结果文件生成后暂存；硬链接不可用时自动回退复制。未完成任务保留并在后端重启后继续处理，完成任务删除 payload，只保留 manifest 7 天。
 - `TOS_EXCEL_SMART_ARCHIVE_MODE=local|remote` 选择归档目标。公司服务器和北京服务器使用 `local`，分别写入本站 MinIO/MySQL；本地后端或 Electron 使用 `remote`，只连接所属站点服务器，不跨站点回退。
-- `remote` 模式通过 `TOS_EXCEL_SMART_ARCHIVE_BASE_URL` 和 `TOS_EXCEL_SMART_ARCHIVE_TOKEN` 配置目标。缺少任一配置时任务进入 `waiting_config`，不会尝试连接本机 MinIO。Token 必须与目标服务器的 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 匹配，且只能通过环境变量或已忽略的私有配置注入。
+- `remote` 模式通过 `TOS_EXCEL_SMART_ARCHIVE_BASE_URL`、`TOS_EXCEL_SMART_ARCHIVE_WRITER_ID` 和 `TOS_EXCEL_SMART_ARCHIVE_TOKEN` 配置目标。缺少任一配置时任务进入 `waiting_config`，不会尝试连接本机 MinIO。Writer id 与 token SHA-256 必须匹配目标服务器 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 中的固定租户/服务账号绑定；remote 上传不转发当前终端用户范围，原始 token 只能通过环境变量或已忽略的私有配置注入。
 - `TOS_EXCEL_SMART_OUTBOX_MAX_BYTES` 控制未完成 payload 的逻辑容量上限，默认 `10737418240`（10 GiB）。容量不足只产生归档警告，不阻断当前结果下载。
 - `GET /api/excel-template-mapper/archive-jobs/{request_id}` 查询归档状态；`POST /api/excel-template-mapper/archive-jobs/{request_id}/retry` 手工重试未完成任务。当前结果始终保留 `/api/excel-template-mapper/download/{filename}` 兜底下载路径。
 
@@ -200,9 +200,9 @@ python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos
 
 - 共享 Excel/PDF 处理链路的源文件和结果可以额外镜像到另一台 TOS 服务器。主站本地 MinIO/MySQL 归档与下载路径保持不变，镜像只做第二份异步副本。
 - 镜像 Outbox 位于 `TMS_BACKEND_DATA_DIR/process-artifact-mirror-outbox/jobs/`，支持 `.xls`、`.xlsx`、`.xlsm`、`.pdf`。任务先硬链接或复制到持久目录，再由单 Worker 上传；网络故障自动重试，后端重启后恢复，镜像失败不阻断本次处理。
-- 发送端私有环境设置 `TOS_PROCESS_ARTIFACT_MIRROR_ENABLED=true`、`TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL=<target-backend-base-url>` 和 `TOS_PROCESS_ARTIFACT_MIRROR_TOKEN=<target-write-token>`。目标 token 必须与接收端的 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 匹配。
-- `TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES` 控制未完成镜像 payload 的逻辑容量上限，默认 10 GiB。启用镜像但缺少目标地址或 token 时，任务保留为 `waiting_config`，部署门禁会拒绝该不完整配置。
-- 接收端 `/api/process-history/source-files` 接受 Excel/PDF 源文件并写入 `tos-upload-backups`，`/api/process-history/result-files` 写入 `tos-results`；两类索引都写入 MySQL。Outbox manifest 不保存 token、Cookie、权限或原文件路径。
+- 发送端私有环境设置 `TOS_PROCESS_ARTIFACT_MIRROR_ENABLED=true`、`TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL=<target-backend-base-url>`、`TOS_PROCESS_ARTIFACT_MIRROR_WRITER_ID=<assigned-writer-id>` 和 `TOS_PROCESS_ARTIFACT_MIRROR_TOKEN=<target-write-token>`。目标 writer id 与 token SHA-256 必须存在于接收端 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON`。
+- `TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES` 控制未完成镜像 payload 的逻辑容量上限，默认 10 GiB。启用镜像但缺少目标地址、writer id 或 token 时，任务保留为 `waiting_config`，部署门禁会拒绝该不完整配置。
+- 接收端 `/api/process-history/source-files` 接受 Excel/PDF 源文件并写入 `tos-upload-backups`，`/api/process-history/result-files` 写入 `tos-results`；两类索引都写入 MySQL。发送端不会把 Outbox 中的终端用户范围发往接收端，真正写入范围来自服务器 writer 绑定；旧客户端若仍携带请求体租户/账号，接收端只做一致性校验。Outbox manifest 不保存 token、Cookie、权限或原文件路径。
 - 该 Outbox 当前覆盖接入共享上传/结果历史工具的业务处理模块。浏览器自动化运行产物仍走 automation storage 的本站持久化链路；跨站复制应通过受控对象存储复制或单独的自动化归档任务实施，不能误称已由本 Outbox 覆盖。
 
 ## Excel 表头定位与诊断

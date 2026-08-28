@@ -157,7 +157,7 @@ exit 0
     }
 
     const workflow = readFileSync(giteaWorkflowPath, 'utf8')
-    const installScript = extractWorkflowStepScript(workflow, 'Install Node.js and dependencies')
+    const installScript = extractWorkflowStepScript(workflow, '安装 Node.js 与依赖')
     const result = spawnSync(bashCommand, ['-e', '-c', installScript], {
       cwd: fixtureRoot,
       encoding: 'utf8',

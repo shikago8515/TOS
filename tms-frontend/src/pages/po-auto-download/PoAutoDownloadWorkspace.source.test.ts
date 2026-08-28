@@ -10,4 +10,32 @@ describe('PoAutoDownloadWorkspace source', () => {
     expect(source).toContain("'application/pdf'")
     expect(source).toContain('return [...summaryFiles, ...invoicePdfFiles]')
   })
+
+  it('retries only failed workbook rows without downloading successful Invoice PDFs again', () => {
+    expect(source).toContain("text('只重试失败项')")
+    expect(source).toContain('retryOnly: true')
+    expect(source).toContain('retryItems: retryRows.map')
+    expect(source).toContain('rowIndex: item.rowIndex')
+    expect(source).toContain('invoiceNumber: item.invoiceNumber')
+    expect(source).toContain('reuseDownloadDirectory: Boolean(lastRunDownloadDirectory.value)')
+    expect(source).toContain('executorHealth.value?.capabilities?.poAutoDownloadRetryFailed')
+    expect(source).toContain("!item.ok && !item.skipped")
+  })
+
+  it('keeps a restored failed-only retry context when the source Excel is selected again', () => {
+    expect(source).toContain('const preserveRetryContext = failureDetails.value.length > 0')
+    expect(source).toContain("text('Excel 已选择，可继续只重试上次失败项。')")
+    expect(source).toContain('applyCompletedPoDownloadRunFromHealth(executorHealth.value, false)')
+  })
+
+  it('does not overwrite a received business result when run-record archiving fails', () => {
+    expect(source).toContain("'po-auto-download-run-record-finish-failure'")
+    expect(source).toContain('if (!attemptResultReceived)')
+  })
+
+  it('persists the derived partial status instead of reducing completion to success or failed', () => {
+    expect(source).toContain('resolvePoAutoDownloadRunStatus({ executorOk: ok, downloaded, failed })')
+    expect(source).toContain('record.runId,\n    status,')
+    expect(source).not.toContain("ok ? 'success' : 'failed'")
+  })
 })

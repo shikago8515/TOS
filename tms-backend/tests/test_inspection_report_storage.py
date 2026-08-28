@@ -32,6 +32,7 @@ from modules.inspection_report_storage_module import (
     merge_checkpoint,
     normalize_batch_status,
     store_checkpoint_file,
+    stored_file_payload,
 )
 from utils.automation_checkpoint_capability import (
     issue_automation_checkpoint_capability,
@@ -331,6 +332,22 @@ class InspectionReportStorageContractTest(unittest.TestCase):
             object_keys[0],
         )
         self.assertEqual(first["object_key"], second["object_key"])
+
+    def test_stored_file_payload_preserves_object_metadata(self) -> None:
+        payload = stored_file_payload({
+            "id": 17,
+            "file_role": "inspection_report_pdf",
+            "bucket": "tos-inspection-report-auto-download",
+            "object_key": "inspection-report-auto-download/run/0902769037.pdf",
+            "original_filename": "0902769037.pdf",
+            "content_type": "application/pdf",
+            "file_size": 1_188_059,
+            "sha256": "a" * 64,
+        })
+
+        self.assertEqual(payload["contentType"], "application/pdf")
+        self.assertEqual(payload["fileSize"], 1_188_059)
+        self.assertEqual(payload["sha256"], "a" * 64)
 
     def test_pending_snapshot_does_not_erase_completed_item(self) -> None:
         existing = {

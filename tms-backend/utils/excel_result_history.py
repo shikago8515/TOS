@@ -27,6 +27,7 @@ DEFAULT_RESULT_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spr
 RESULT_HISTORY_WARNING = "处理结果历史文件暂时无法保存，当前结果仍可下载。"
 REMOTE_ARCHIVE_URL_ENV = "TOS_PROCESS_HISTORY_ARCHIVE_URL"
 REMOTE_ARCHIVE_TOKEN_ENV = "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN"
+REMOTE_ARCHIVE_WRITER_ID_ENV = "TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID"
 SERVER_WRITE_TOKEN_ENV = "TOS_PROCESS_HISTORY_WRITE_TOKEN"
 DISABLE_LOCAL_ARCHIVE_ENV = "TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE"
 REMOTE_HISTORY_BACKEND_TARGET = "remote"
@@ -203,7 +204,8 @@ def archive_excel_result_history(
     )
     remote_url = os.environ.get(REMOTE_ARCHIVE_URL_ENV, "").strip()
     remote_token = os.environ.get(REMOTE_ARCHIVE_TOKEN_ENV, "").strip()
-    if not remote_url or not remote_token:
+    remote_writer_id = os.environ.get(REMOTE_ARCHIVE_WRITER_ID_ENV, "").strip()
+    if not remote_url or not remote_token or not remote_writer_id:
         if _local_archive_disabled():
             return {"historyWarnings": [RESULT_HISTORY_WARNING]}
         try:
@@ -238,6 +240,7 @@ def archive_excel_result_history(
             ),
             archive_url=remote_url,
             archive_token=remote_token,
+            archive_writer_id=remote_writer_id,
             data_scope=effective_data_scope,
         )
     except Exception:
@@ -261,6 +264,7 @@ def archive_excel_result_history_remotely(
     context: ExcelResultHistoryContext,
     archive_url: str,
     archive_token: str,
+    archive_writer_id: str,
     data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
     path = Path(file_path)
@@ -278,17 +282,17 @@ def archive_excel_result_history_remotely(
         "originalFilename": safe_filename,
         "contentType": content_type,
     }
-    if data_scope and not data_scope.is_legacy_all:
-        form_data.update({
-            "tenantId": str(data_scope.tenant_id or ""),
-            "actorUserId": str(data_scope.user_id or ""),
-            "actorUsername": data_scope.username,
-        })
+    # 远程 writer 代表部署级服务身份，写入范围只能由接收端 binding 决定。
+    # data_scope 仍供本地归档使用，但不得作为跨站请求中的终端用户身份声明。
+    _ = data_scope
 
     with path.open("rb") as file_obj:
         response = httpx.post(
             archive_url,
-            headers={"X-TOS-History-Write-Token": archive_token},
+            headers={
+                "X-TOS-History-Writer-Id": archive_writer_id,
+                "X-TOS-History-Write-Token": archive_token,
+            },
             data=form_data,
             files={
                 "file": (safe_filename, file_obj, content_type),

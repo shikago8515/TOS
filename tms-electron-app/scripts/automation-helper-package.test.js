@@ -97,8 +97,18 @@ test('automation helper installers preserve module hot updates and include evide
     'utf8',
   )
   assert.match(serverSource, /\/api\/modules\/sync-all/)
+  assert.match(serverSource, /\/module-update/)
   assert.match(serverSource, /runAutomationModuleSync/)
   assert.match(serverSource, /\/api\/run-observer\/evidence\/collect/)
+})
+
+test('automation helper installers register and forward the tos hot-update protocol', () => {
+  for (const scriptName of helperInstallerScripts) {
+    const source = fs.readFileSync(path.join(scriptsDir, scriptName), 'utf8')
+    assert.match(source, /Software\\Classes\\tos|Software\Classes\tos/)
+    assert.match(source, /FindProtocolUrl\(args\)/)
+    assert.match(source, /--protocol/)
+  }
 })
 
 test('automation helper installers fail before publishing without Playwright and XLSX runtimes', () => {

@@ -1,4 +1,5 @@
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -6,6 +7,7 @@ import {
   buildPoAutoDownloadFailureDetails,
   persistPoAutoDownloadArtifacts,
 } from "./artifacts.mjs";
+import { summarizePoAutoDownloadOutcome } from "./outcome.mjs";
 import { attachActiveRunBrowserSession } from "../shared/active-run-browser-session.mjs";
 
 const DEFAULT_CONCURRENCY = 6;
@@ -23,6 +25,7 @@ const PDF_TOPIC_NAME = "ADIDAS_FINANCIAL_INVOICE_PDF";
 const RETRYABLE_HTTP_STATUS_CODES = new Set([408, 425, 429, 500, 502, 503, 504]);
 const REDIRECT_HTTP_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 const execFileAsync = promisify(execFile);
+const invoiceDownloadLocks = new Map();
 
 export function isPoAutoDownloadRoute(requestPath) {
   return requestPath === "/run-po-auto-download-file"
@@ -204,11 +207,17 @@ export function createPoAutoDownloadAutomation(deps) {
 
   async function handleRequest(body) {
     const credentials = resolveCredentials(body);
-    const poRows = extractInvoiceRowsFromWorkbookPayload(body);
+    const workbookRows = extractInvoiceRowsFromWorkbookPayload(body);
+    const poRows = filterPoAutoDownloadRetryRows(workbookRows, body);
     const inputFileName = normalizeUploadFileName(body);
     const headless = toBoolean(body?.headless, config.headless);
     const selectedDownloadDirectory = resolveDownloadDirectory(body);
-    const downloadDirectory = await resolveRunDownloadDirectory(selectedDownloadDirectory);
+    const retryOnly = toBoolean(body?.retryOnly, false);
+    const retryOfRunId = String(body?.retryOfRunId || "").trim();
+    const backendRunId = String(body?.backendRunId || "").trim();
+    const downloadDirectory = retryOnly && toBoolean(body?.reuseDownloadDirectory, false)
+      ? await reuseRunDownloadDirectory(selectedDownloadDirectory)
+      : await resolveRunDownloadDirectory(selectedDownloadDirectory);
     const requestConcurrency = resolveRequestConcurrency(body, config);
 
     const activeRun = registerActiveRun({
@@ -222,6 +231,9 @@ export function createPoAutoDownloadAutomation(deps) {
       inputFileName,
       inputMode: "po-auto-download",
       requestBody: body,
+      backendRunId,
+      retryOfRunId,
+      retryOnly,
       totalPoCount: poRows.length,
       progress: buildInitialProgress({
         downloadDirectory,
@@ -243,6 +255,9 @@ export function createPoAutoDownloadAutomation(deps) {
         headless,
         poRows,
         requestConcurrency,
+        backendRunId,
+        retryOfRunId,
+        retryOnly,
         runId: activeRun.runId,
       });
       await attachPoAutoDownloadArtifacts(result, poRows, activeRun.runId);
@@ -263,6 +278,9 @@ export function createPoAutoDownloadAutomation(deps) {
         inputFileName,
         progress: result.progress,
         artifacts: result.artifacts,
+        backendRunId,
+        retryOfRunId,
+        retryOnly,
         failedInvoiceDetails: result.failedInvoiceDetails,
         totalPoCount: result.totalPoCount,
         downloadedPoCount: result.downloadedPoCount,
@@ -280,6 +298,9 @@ export function createPoAutoDownloadAutomation(deps) {
         inputFileName,
         progress: result.progress,
         artifacts: result.artifacts,
+        backendRunId,
+        retryOfRunId,
+        retryOnly,
         failedInvoiceDetails: result.failedInvoiceDetails,
         totalPoCount: result.totalPoCount,
         downloadedPoCount: result.downloadedPoCount,
@@ -326,7 +347,10 @@ export function createPoAutoDownloadAutomation(deps) {
       headless,
       poRows,
       requestConcurrency,
+      backendRunId,
       runId,
+      retryOfRunId,
+      retryOnly,
     } = options;
 
     const requestOptions = resolveRequestOptions(body, config);
@@ -350,17 +374,21 @@ export function createPoAutoDownloadAutomation(deps) {
     });
 
     if (activeRows.length === 0) {
+      const outcome = summarizePoAutoDownloadOutcome(activeRows, []);
       setRunProgress(activeRun, {
         phase: "已结束",
         message: "没有 STATUS=active/new 的 Invoice 行可下载。",
         completedCount: 0,
-        failedCount: poRows.length,
+        failedCount: outcome.failedPoCount,
         skippedCount: skippedStatusResults.length,
       });
       const result = {
         runId,
-        ok: false,
-        statusCode: 207,
+        backendRunId,
+        retryOfRunId,
+        retryOnly,
+        ok: outcome.ok,
+        statusCode: outcome.statusCode,
         loginSuccess: false,
         downloadMode: "request-first",
         inputMode: "po-auto-download",
@@ -371,8 +399,8 @@ export function createPoAutoDownloadAutomation(deps) {
         searchedInvoiceCount: 0,
         downloadedPoCount: 0,
         downloadedInvoiceCount: 0,
-        failedPoCount: poRows.length,
-        failedInvoiceCount: poRows.length,
+        failedPoCount: outcome.failedPoCount,
+        failedInvoiceCount: outcome.failedPoCount,
         skippedInvoiceCount: skippedStatusResults.length,
         pendingDownloadPoCount: 0,
         downloadPending: false,
@@ -425,11 +453,13 @@ export function createPoAutoDownloadAutomation(deps) {
       const poResults = mergeSkippedAndWorkerResults(poRows, skippedStatusResults, downloadResults);
       const searchedPoCount = downloadResults.filter((item) => item.searchOk).length;
       const failedSearchCount = activeRows.length - searchedPoCount;
-      const downloadedPoCount = downloadResults.filter((item) => item.ok).length;
-      const failedPoCount = poResults.length - downloadedPoCount;
-      const message = `PO 自动下载完成，已下载 ${downloadedPoCount}/${activeRows.length} 个 active/new Invoice，跳过 ${skippedStatusResults.length} 条非 active/new。`;
+      const outcome = summarizePoAutoDownloadOutcome(activeRows, downloadResults);
+      const { downloadedPoCount, failedPoCount } = outcome;
+      const message = failedPoCount > 0
+        ? `PO 自动下载部分成功，已下载 ${downloadedPoCount}/${activeRows.length} 个 active/new Invoice，失败 ${failedPoCount} 个，跳过 ${skippedStatusResults.length} 条非 active/new。`
+        : `PO 自动下载完成，已下载 ${downloadedPoCount}/${activeRows.length} 个 active/new Invoice，跳过 ${skippedStatusResults.length} 条非 active/new。`;
       setRunProgress(activeRun, {
-        phase: failedPoCount === 0 ? "已完成" : "未完成",
+        phase: failedPoCount === 0 ? "已完成" : downloadedPoCount > 0 ? "部分成功" : "失败",
         message,
         completedCount: activeRows.length,
         downloadedCount: downloadedPoCount,
@@ -443,8 +473,11 @@ export function createPoAutoDownloadAutomation(deps) {
 
       const result = {
         runId,
-        ok: failedPoCount === 0,
-        statusCode: failedPoCount === 0 ? 200 : 207,
+        backendRunId,
+        retryOfRunId,
+        retryOnly,
+        ok: outcome.ok,
+        statusCode: outcome.statusCode,
         loginSuccess: true,
         downloadMode: "request-first",
         inputMode: "po-auto-download",
@@ -489,6 +522,9 @@ export function createPoAutoDownloadAutomation(deps) {
       });
       const result = {
         runId,
+        backendRunId,
+        retryOfRunId,
+        retryOnly,
         ok: false,
         statusCode: 500,
         loginSuccess: Boolean(authSession),
@@ -501,8 +537,8 @@ export function createPoAutoDownloadAutomation(deps) {
         searchedInvoiceCount: 0,
         downloadedPoCount: 0,
         downloadedInvoiceCount: 0,
-        failedPoCount: poRows.length,
-        failedInvoiceCount: poRows.length,
+        failedPoCount: activeRows.length,
+        failedInvoiceCount: activeRows.length,
         skippedInvoiceCount: skippedStatusResults.length,
         pendingDownloadPoCount: 0,
         downloadPending: false,
@@ -802,6 +838,128 @@ async function resolveRunDownloadDirectory(selectedDownloadDirectory) {
   const runDirectory = path.join(selectedDownloadDirectory, directoryName);
   await mkdir(runDirectory, { recursive: false });
   return runDirectory;
+}
+
+async function reuseRunDownloadDirectory(selectedDownloadDirectory) {
+  const runDirectory = path.resolve(selectedDownloadDirectory);
+  await mkdir(runDirectory, { recursive: true });
+  return runDirectory;
+}
+
+export function filterPoAutoDownloadRetryRows(rows, body = {}) {
+  const sourceRows = Array.isArray(rows) ? rows : [];
+  if (!toBoolean(body?.retryOnly, false)) return sourceRows;
+
+  const structuredItems = Array.isArray(body?.retryItems) ? body.retryItems : [];
+  if (structuredItems.length > 1000) {
+    const error = new Error("A retry request can contain at most 1000 failed Invoice rows.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (structuredItems.length > 0) {
+    return matchStructuredRetryItems(sourceRows, structuredItems);
+  }
+
+  const legacyRowIndexes = (Array.isArray(body?.retryRowIndexes) ? body.retryRowIndexes : [])
+    .map((value) => Number(value))
+    .filter((value) => Number.isInteger(value) && value >= 2);
+  const legacyInvoiceNumbers = (Array.isArray(body?.retryInvoiceNumbers) ? body.retryInvoiceNumbers : [])
+    .map((value) => normalizeRetryInvoiceNumber(value))
+    .filter(Boolean);
+  if (legacyRowIndexes.length > 1000 || legacyInvoiceNumbers.length > 1000) {
+    const error = new Error("A retry request can contain at most 1000 failed Invoice rows.");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (legacyRowIndexes.length === 0 && legacyInvoiceNumbers.length === 0) {
+    const error = new Error("retryOnly requires retryItems.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (legacyRowIndexes.length > 0 && legacyInvoiceNumbers.length > 0) {
+    if (legacyRowIndexes.length !== legacyInvoiceNumbers.length) {
+      const error = new Error("Legacy retry row and Invoice lists must contain the same number of items.");
+      error.statusCode = 400;
+      throw error;
+    }
+    return matchStructuredRetryItems(sourceRows, legacyRowIndexes.map((rowIndex, index) => ({
+      rowIndex,
+      invoiceNumber: legacyInvoiceNumbers[index],
+    })));
+  }
+
+  if (legacyRowIndexes.length > 0) {
+    const requestedIndexes = new Set(legacyRowIndexes);
+    if (requestedIndexes.size !== legacyRowIndexes.length) {
+      const error = new Error("A retry request cannot contain duplicate workbook row indexes.");
+      error.statusCode = 400;
+      throw error;
+    }
+    const retryRows = legacyRowIndexes.map((rowIndex) => sourceRows.find((row) => Number(row?.rowIndex || 0) === rowIndex));
+    if (retryRows.some((row) => !row)) {
+      const error = new Error("One or more failed Invoice rows were not found in the uploaded workbook.");
+      error.statusCode = 400;
+      throw error;
+    }
+    return retryRows;
+  }
+
+  const requestedInvoices = new Set(legacyInvoiceNumbers);
+  if (requestedInvoices.size !== legacyInvoiceNumbers.length) {
+    const error = new Error("A retry request cannot contain duplicate Invoice numbers without workbook row indexes.");
+    error.statusCode = 400;
+    throw error;
+  }
+  return legacyInvoiceNumbers.map((invoiceNumber) => {
+    const matches = sourceRows.filter((row) => normalizeRetryInvoiceNumber(row?.invoiceNumber || row?.poNo) === invoiceNumber);
+    if (matches.length !== 1) {
+      const error = new Error(`Retry Invoice ${invoiceNumber} must match exactly one workbook row.`);
+      error.statusCode = 400;
+      throw error;
+    }
+    return matches[0];
+  });
+}
+
+function matchStructuredRetryItems(sourceRows, retryItems) {
+  const rowsByIndex = new Map(sourceRows.map((row) => [Number(row?.rowIndex || 0), row]));
+  const seenIndexes = new Set();
+
+  return retryItems.map((rawItem) => {
+    const rowIndex = Number(rawItem?.rowIndex);
+    const invoiceNumber = normalizeRetryInvoiceNumber(rawItem?.invoiceNumber);
+    if (!Number.isInteger(rowIndex) || rowIndex < 2 || !invoiceNumber) {
+      const error = new Error("Each retry item must include a valid workbook rowIndex and invoiceNumber.");
+      error.statusCode = 400;
+      throw error;
+    }
+    if (seenIndexes.has(rowIndex)) {
+      const error = new Error(`Duplicate retry workbook row index: ${rowIndex}.`);
+      error.statusCode = 400;
+      throw error;
+    }
+    seenIndexes.add(rowIndex);
+
+    const row = rowsByIndex.get(rowIndex);
+    if (!row) {
+      const error = new Error(`Retry workbook row ${rowIndex} was not found.`);
+      error.statusCode = 400;
+      throw error;
+    }
+    const workbookInvoiceNumber = normalizeRetryInvoiceNumber(row?.invoiceNumber || row?.poNo);
+    if (workbookInvoiceNumber !== invoiceNumber) {
+      const error = new Error(`Retry workbook row ${rowIndex} no longer matches Invoice ${invoiceNumber}.`);
+      error.statusCode = 400;
+      throw error;
+    }
+    return row;
+  });
+}
+
+function normalizeRetryInvoiceNumber(value) {
+  return String(value || "").trim();
 }
 
 function formatLocalDateSegment(date) {
@@ -1476,6 +1634,28 @@ async function runDownloadPool(rows, concurrency, worker) {
 
 async function downloadInvoicePdfFromRequestFlow(options) {
   const invoiceNumber = resolveInvoiceFilterValue(options?.row);
+  const downloadDirectory = path.resolve(String(options?.downloadDirectory || ""));
+  const lockKey = `${downloadDirectory}\u0000${invoiceNumber}`;
+  return withInvoiceDownloadLock(lockKey, async () => {
+    const existingPdf = await findValidExistingInvoicePdf(downloadDirectory, invoiceNumber);
+    if (existingPdf) {
+      return {
+        rowIndex: options?.row?.rowIndex,
+        poNo: options?.row?.poNo || options?.row?.invoiceNumber,
+        invoiceNumber: options?.row?.invoiceNumber || invoiceNumber,
+        status: options?.row?.status,
+        ...existingPdf,
+        ok: true,
+        searchOk: true,
+        alreadyDownloaded: true,
+        reusedExistingFile: true,
+      };
+    }
+    return downloadInvoicePdfFromRequestFlowWithRetry(options, invoiceNumber);
+  });
+}
+
+async function downloadInvoicePdfFromRequestFlowWithRetry(options, invoiceNumber) {
   const retryCount = resolveBoundedInteger(
     options?.requestOptions?.retryCount,
     DEFAULT_DOWNLOAD_RETRY_COUNT,
@@ -1505,6 +1685,56 @@ async function downloadInvoicePdfFromRequestFlow(options) {
   }
 
   throw lastError || new Error(`Invoice ${invoiceNumber || "(blank)"} download failed.`);
+}
+
+async function withInvoiceDownloadLock(lockKey, task) {
+  const previous = invoiceDownloadLocks.get(lockKey) || Promise.resolve();
+  let releaseLock;
+  const current = new Promise((resolve) => {
+    releaseLock = resolve;
+  });
+  invoiceDownloadLocks.set(lockKey, current);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    releaseLock();
+    if (invoiceDownloadLocks.get(lockKey) === current) {
+      invoiceDownloadLocks.delete(lockKey);
+    }
+  }
+}
+
+export async function findValidExistingInvoicePdf(downloadDirectory, invoiceNumber) {
+  const baseName = buildInvoicePdfFileName(invoiceNumber);
+  const filePath = path.join(path.resolve(downloadDirectory), baseName);
+  let fileHandle = null;
+  try {
+    fileHandle = await open(filePath, "r");
+    const fileInfo = await fileHandle.stat();
+    if (!fileInfo.isFile() || fileInfo.size < 8) return null;
+    const header = Buffer.alloc(5);
+    const { bytesRead } = await fileHandle.read(header, 0, header.length, 0);
+    if (bytesRead !== header.length || header.toString("utf8") !== "%PDF-") return null;
+    const tailLength = Math.min(fileInfo.size, 4096);
+    const tail = Buffer.alloc(tailLength);
+    const tailRead = await fileHandle.read(tail, 0, tailLength, fileInfo.size - tailLength);
+    if (!tail.subarray(0, tailRead.bytesRead).includes(Buffer.from("%%EOF"))) return null;
+    return {
+      fileName: baseName,
+      filePath,
+      contentType: "application/pdf",
+      size: fileInfo.size,
+      downloadedAt: fileInfo.mtime.toISOString(),
+      finalPdfUrl: "",
+      pdfRedirectCount: 0,
+    };
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  } finally {
+    await fileHandle?.close().catch(() => {});
+  }
 }
 
 async function downloadInvoicePdfFromRequestFlowAttempt(options) {
@@ -1730,14 +1960,14 @@ async function downloadInvoicePdfFile(options) {
     }
 
     const contentType = response.headers.get("content-type") || "";
-    if (!contentType.toLowerCase().includes("pdf") && buffer.subarray(0, 4).toString("utf8") !== "%PDF") {
+    const hasPdfHeader = buffer.subarray(0, 5).toString("utf8") === "%PDF-";
+    const hasPdfEof = buffer.subarray(Math.max(0, buffer.length - 4096)).includes(Buffer.from("%%EOF"));
+    if (!hasPdfHeader || !hasPdfEof) {
       throw new Error(`Invoice PDF response was not a PDF. content-type=${contentType || "(blank)"}`);
     }
 
-    const baseName = sanitizeFileName(`TC Invoice ${invoiceNumber}.pdf`) || "TC Invoice.pdf";
-    const fileName = await nextAvailableFileName(downloadDirectory, baseName);
-    const filePath = path.join(downloadDirectory, fileName);
-    await writeFile(filePath, buffer);
+    const baseName = buildInvoicePdfFileName(invoiceNumber);
+    const { fileName, filePath } = await writeUniqueFile(downloadDirectory, baseName, buffer);
     return {
       fileName,
       filePath,
@@ -2067,6 +2297,16 @@ function sanitizeFileName(value) {
     .slice(0, 180);
 }
 
+export function buildInvoicePdfFileName(invoiceNumber) {
+  const rawInvoiceNumber = String(invoiceNumber || "").trim();
+  const safeInvoiceNumber = sanitizeFileName(rawInvoiceNumber).slice(0, 120) || "Invoice";
+  const needsDisambiguator = safeInvoiceNumber !== rawInvoiceNumber || rawInvoiceNumber.length > 120;
+  const disambiguator = needsDisambiguator
+    ? `-${createHash("sha256").update(rawInvoiceNumber).digest("hex").slice(0, 10)}`
+    : "";
+  return sanitizeFileName(`TC Invoice ${safeInvoiceNumber}${disambiguator}.pdf`) || "TC Invoice.pdf";
+}
+
 async function nextAvailableFileName(directory, fileName) {
   const parsed = path.parse(fileName);
   let candidate = fileName;
@@ -2076,6 +2316,31 @@ async function nextAvailableFileName(directory, fileName) {
     index += 1;
   }
   return candidate;
+}
+
+async function writeUniqueFile(directory, fileName, content) {
+  const parsed = path.parse(fileName);
+  const temporaryPath = path.join(directory, `.${parsed.name}-${randomUUID()}.tmp`);
+  await writeFile(temporaryPath, content, { flag: "wx" });
+  try {
+    for (let index = 0; index < 10000; index += 1) {
+      const candidate = index === 0 ? fileName : `${parsed.name}-${index}${parsed.ext}`;
+      const filePath = path.join(directory, candidate);
+      if (await fileExists(filePath)) continue;
+      try {
+        await rename(temporaryPath, filePath);
+        return { fileName: candidate, filePath };
+      } catch (error) {
+        if ((error?.code === "EEXIST" || error?.code === "EPERM") && await fileExists(filePath)) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error(`Unable to reserve a unique file name for ${fileName}.`);
+  } finally {
+    await rm(temporaryPath, { force: true }).catch(() => {});
+  }
 }
 
 async function fileExists(filePath) {

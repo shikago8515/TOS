@@ -21,6 +21,7 @@ const localSettingsPath = join(localDirectory, 'local-settings.ps1')
 const databaseSetupPath = join(localDirectory, 'setup-tos-databases.ps1')
 const runObserverLocalPath = join(localDirectory, 'run-observer-local.ps1')
 const runObserverExamplePath = join(localDirectory, 'run-observer.env.example')
+const automationCheckpointKeyPath = join(localDirectory, 'automation-checkpoint-key.ps1')
 const stopOwnedServicePath = join(localDirectory, 'stop-owned-local-service.ps1')
 const rootPackagePath = join(repoRoot, 'package.json')
 const mysqlStorePath = join(repoRoot, 'tms-backend', 'utils', 'mysql_store.py')
@@ -270,6 +271,8 @@ test('PowerShell launcher statically locks endpoints, ownership and bounded runt
   assert.match(source, /TMS_BACKEND_DATA_DIR\"]\s*=\s*\(Join-Path \$Root "\.tos-local\\data\\backend"\)/)
   assert.match(source, /TOS_CREDENTIAL_KEY_FILE\"]\s*=\s*\(Join-Path \$Root "\.tos-local\\backend\\credential\.key"\)/)
   assert.match(source, /TOS_CREDENTIAL_KEY_REQUIRED\"]\s*=\s*"false"/)
+  assert.match(source, /automation-checkpoint-key\.ps1/)
+  assert.match(source, /TOS_AUTOMATION_CHECKPOINT_SIGNING_KEY\"]\s*=\s*Get-OrCreate-TosLocalAutomationCheckpointSigningKey -RepoRoot \$Root/)
   assert.match(source, /SERVER_\|MANAGEMENT_/)
   assert.match(source, /\(\?:SPRING\|FLYWAY\|LOGGING\)_/)
   assert.match(source, /\$nameText -match "\^\(\?:TOS\|TMS\)_"/)
@@ -292,6 +295,85 @@ test('PowerShell launcher statically locks endpoints, ownership and bounded runt
 
   const gitignore = await readFile(join(repoRoot, '.gitignore'), 'utf8')
   assert.match(gitignore, /^\.tos-local\/$/m)
+})
+
+test('local automation checkpoint signing key is private, persistent and never printed', {
+  skip: process.platform !== 'win32',
+}, async (context) => {
+  const controlledRoot = await mkdtemp(join(tmpdir(), 'tos-automation-checkpoint-key-'))
+  context.after(() => rm(controlledRoot, { recursive: true, force: true }))
+  const escapePowerShell = (value) => value.replaceAll("'", "''")
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    `. '${escapePowerShell(automationCheckpointKeyPath)}'`,
+    `$root = '${escapePowerShell(controlledRoot)}'`,
+    '$first = Get-OrCreate-TosLocalAutomationCheckpointSigningKey -RepoRoot $root',
+    '$second = Get-OrCreate-TosLocalAutomationCheckpointSigningKey -RepoRoot $root',
+    '$path = Get-TosLocalAutomationCheckpointSigningKeyPath -RepoRoot $root',
+    '$acl = [System.IO.File]::GetAccessControl($path)',
+    '$currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    '$allowedSids = @($currentSid, "S-1-5-18", "S-1-5-32-544")',
+    '$unexpectedRules = @($acl.Access | Where-Object { $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and $allowedSids -notcontains $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value })',
+    '$currentUserRule = @($acl.Access | Where-Object { $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -eq $currentSid })',
+    'Write-Output "same=$($first -eq $second);minimum=$($first.Length -ge 32);exists=$(Test-Path -LiteralPath $path -PathType Leaf);protected=$($acl.AreAccessRulesProtected);unexpected=$($unexpectedRules.Count);current=$($currentUserRule.Count -gt 0)"',
+  ].join('; ')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { encoding: 'utf8' })
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /same=True;minimum=True;exists=True;protected=True;unexpected=0;current=True/)
+  const stored = (await readFile(
+    join(controlledRoot, '.tos-local', 'backend', 'automation-checkpoint-signing.key'),
+    'utf8',
+  )).trim()
+  assert.ok(stored.length >= 32)
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, new RegExp(stored))
+
+  const concurrentRoot = join(controlledRoot, 'concurrent')
+  await mkdir(concurrentRoot, { recursive: true })
+  const concurrentCommand = [
+    "$ErrorActionPreference = 'Stop'",
+    `$helper = '${escapePowerShell(automationCheckpointKeyPath)}'`,
+    `$root = '${escapePowerShell(concurrentRoot)}'`,
+    '$jobs = @(1..4 | ForEach-Object { Start-Job -ScriptBlock { param($helperPath, $repoRoot); . $helperPath; Get-OrCreate-TosLocalAutomationCheckpointSigningKey -RepoRoot $repoRoot } -ArgumentList $helper, $root })',
+    '$null = $jobs | Wait-Job',
+    '$values = @($jobs | Receive-Job)',
+    '$jobs | Remove-Job -Force',
+    '$unique = @($values | Select-Object -Unique)',
+    'Write-Output "count=$($values.Count);same=$($unique.Count -eq 1);minimum=$($unique[0].Length -ge 32)"',
+  ].join('; ')
+  const concurrentResult = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', concurrentCommand],
+    { encoding: 'utf8', timeout: 30_000 },
+  )
+  assert.equal(concurrentResult.status, 0, concurrentResult.stderr)
+  assert.match(concurrentResult.stdout, /count=4;same=True;minimum=True/)
+  const concurrentStored = (await readFile(
+    join(concurrentRoot, '.tos-local', 'backend', 'automation-checkpoint-signing.key'),
+    'utf8',
+  )).trim()
+  assert.doesNotMatch(
+    `${concurrentResult.stdout}${concurrentResult.stderr}`,
+    new RegExp(concurrentStored),
+  )
+
+  await writeFile(
+    join(controlledRoot, '.tos-local', 'backend', 'automation-checkpoint-signing.key'),
+    'too-short-test-secret\n',
+  )
+  const rejectedCommand = [
+    "$ErrorActionPreference = 'Stop'",
+    `. '${escapePowerShell(automationCheckpointKeyPath)}'`,
+    `Get-OrCreate-TosLocalAutomationCheckpointSigningKey -RepoRoot '${escapePowerShell(controlledRoot)}'`,
+  ].join('; ')
+  const rejected = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', rejectedCommand],
+    { encoding: 'utf8' },
+  )
+  assert.notEqual(rejected.status, 0)
+  assert.match(rejected.stderr, /checkpoint/)
+  assert.doesNotMatch(`${rejected.stdout}${rejected.stderr}`, /too-short-test-secret/)
 })
 
 test('both identity launch paths inject the Java homepage datasource from private local settings', {

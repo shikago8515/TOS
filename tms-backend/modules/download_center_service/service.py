@@ -276,7 +276,9 @@ def file_payload(
     activity = activity_row or row
     file_id = int(row.get("file_id") or row.get("id") or 0)
     filename = str(row.get("file_name") or row.get("original_filename") or "")
-    status = normalize_status(activity.get("status"))
+    activity_status = normalize_status(activity.get("status"))
+    downloadable = bool(row.get("bucket") and row.get("object_key"))
+    file_status = "success" if downloadable else "failed"
     created_at, created_at_beijing = format_file_created_at(
         row.get("file_created_epoch"),
         row.get("file_created_at") or row.get("created_at"),
@@ -289,8 +291,13 @@ def file_payload(
         "personId": str(activity.get("person_id") or ""),
         "activityType": str(activity.get("activity_type") or ""),
         "activityName": str(activity.get("activity_name") or ""),
-        "status": status,
-        "statusLabel": status_label(status, activity.get("status_label")),
+        # status/statusLabel 保留为所属任务状态，兼容既有下载中心调用方。
+        "status": activity_status,
+        "statusLabel": status_label(activity_status, activity.get("status_label")),
+        "activityStatus": activity_status,
+        "activityStatusLabel": status_label(activity_status, activity.get("status_label")),
+        "fileStatus": file_status,
+        "fileStatusLabel": "成功" if downloadable else "不可下载",
         "message": str(activity.get("message") or ""),
         "fileRole": str(row.get("file_role") or ""),
         "fileRoleLabel": str(row.get("file_role_label") or ""),
@@ -306,7 +313,7 @@ def file_payload(
         "storageProvider": str(row.get("storage_provider") or ""),
         "downloadPath": (
             f"/api/download-center/files/{file_id}/download"
-            if file_id and row.get("bucket") and row.get("object_key")
+            if file_id and downloadable
             else ""
         ),
     }
@@ -347,7 +354,8 @@ def status_label(status: str, stored_label: Any = "") -> str:
         "failed": "失败",
         "interrupted": "已中断",
     }
-    return str(stored_label or labels.get(status) or status)
+    # 标准状态以当前契约为准，避免历史库中 partial 被旧逻辑写成“待确认”。
+    return str(labels.get(status) or stored_label or status)
 
 
 def activity_type_label(value: Any) -> str:

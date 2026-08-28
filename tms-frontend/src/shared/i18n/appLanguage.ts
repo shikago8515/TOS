@@ -2078,6 +2078,19 @@ const staticTextTranslations: Record<string, string> = {
   今日新增: 'Added Today',
   可下载文件: 'Downloadable Files',
   失败任务: 'Failed Tasks',
+  失败任务关联文件: 'Files from Failed Tasks',
+  只重试失败项: 'Retry Failed Items Only',
+  '已成功下载的 PDF 不会重复处理': 'Successfully downloaded PDFs will not be processed again',
+  '当前没有可重试的失败 Invoice': 'There are no failed invoices to retry',
+  '当前没有可重试的失败 Invoice。': 'There are no failed invoices to retry.',
+  '失败明细缺少 Excel 行号或 Invoice Number，无法安全地只重试失败项。':
+    'The failure details are missing an Excel row number or Invoice Number, so a failed-only retry cannot be performed safely.',
+  '当前自动化助手版本不支持只重试失败项，请先更新并重启自动化助手。':
+    'The current automation helper does not support failed-only retries. Update and restart the helper first.',
+  'Excel 已选择，可继续只重试上次失败项。':
+    'The Excel file is selected. You can continue by retrying only the previous failed items.',
+  '下载结果已生成，但执行记录归档失败；本机 PDF 不受影响。':
+    'The download result was generated, but archiving the run record failed. Local PDFs are unaffected.',
   需处理: 'Needs Attention',
   '↑ 18.7%': '↑ 18.7%',
   前端演示数据: 'Frontend Demo Data',
@@ -2091,6 +2104,8 @@ const staticTextTranslations: Record<string, string> = {
   全部文件: 'All Files',
   全部类型: 'All Types',
   执行状态: 'Run Status',
+  文件状态: 'File Status',
+  所属任务状态: 'Parent Task Status',
   执行位置: 'Execution Location',
   全部位置: 'All Locations',
   来源系统: 'Source System',

@@ -34,7 +34,7 @@ describe('DownloadCenterPage source', () => {
     expect(source).toContain("const isFileView = activeView.value === 'files'")
     expect(source).toContain("isFileView ? '关联执行记录' : '全部执行记录'")
     expect(source).toContain("isFileView ? '今日新增文件' : '今日新增'")
-    expect(source).toContain("isFileView ? '失败文件' : '失败任务'")
+    expect(source).toContain("isFileView ? '失败任务关联文件' : '失败任务'")
     expect(source).toContain("summary.failedActivities > 0 ? '需处理' : undefined")
   })
 
@@ -110,7 +110,15 @@ describe('DownloadCenterPage source', () => {
     expect(fileTable).not.toContain("<th>{{ text('执行编号') }}</th>")
     expect(fileTable).not.toContain("<th>{{ text('存储位置') }}</th>")
     expect(fileTable).not.toContain('compactId(file.activityId)')
-    expect(fileTable).toContain('colspan="8"')
+    expect(fileTable).toContain('colspan="9"')
+  })
+
+  it('separates a persisted file status from its parent task status', () => {
+    expect(source).toContain("text('文件状态')")
+    expect(source).toContain("text('所属任务状态')")
+    expect(source).toContain('fileDisplayStatus(file)')
+    expect(source).toContain('fileActivityStatus(file)')
+    expect(source).toContain("return file.downloadPath ? 'success' : 'failed'")
   })
 
   it('switches the internal view without navigating and remounting the page', () => {

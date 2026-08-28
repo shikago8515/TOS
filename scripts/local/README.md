@@ -57,7 +57,7 @@ $identitySmokeCredential = Get-Credential
 
 邮件默认仍使用 `127.0.0.1:1025` 的本地 SMTP sink。若 ignored `tms-identity-service/.env` 设置 `TOS_IDENTITY_DEV_SMTP_CONFIG_PATH`，启动器只读取目标 YAML 的 `email.send-email`、`email.auth-code`、`email.smtp-host` 与 `email.smtp-port`，校验为 `smtp.qq.com:465` 后通过进程环境启用 SSL/TLS 1.2，并跳过本地 sink。邮箱与授权码不会复制进仓库或输出到日志。该路径仅用于开发；生产环境必须不设置它，并继续通过部署环境的 `TOS_IDENTITY_SMTP_*` 与 `TOS_IDENTITY_MAIL_FROM` 注入正式邮件服务。
 
-隐藏的服务进程由同一脚本监督。PID 与有界 stdout/stderr 位于 ignored `.tos-local/`。仅当使用本地 SMTP sink 时，最近 50 封邮件位于 `.tos-local/mail/`；单封邮件上限 1 MiB，邮件总量上限 10 MiB。`.eml` 含验证码和收件地址，仅用于本机开发，不要分享或提交。可在停止服务后清理 `.tos-local/mail/` 与 `.tos-local/runtime/`；不要随意删除 `.tos-local/backend/credential.key`，否则本地数据库中已加密的自动化凭据将无法解密。
+隐藏的服务进程由同一脚本监督。PID 与有界 stdout/stderr 位于 ignored `.tos-local/`。仅当使用本地 SMTP sink 时，最近 50 封邮件位于 `.tos-local/mail/`；单封邮件上限 1 MiB，邮件总量上限 10 MiB。`.eml` 含验证码和收件地址，仅用于本机开发，不要分享或提交。可在停止服务后清理 `.tos-local/mail/` 与 `.tos-local/runtime/`；不要随意删除 `.tos-local/backend/credential.key`，否则本地数据库中已加密的自动化凭据将无法解密；也不要删除 `.tos-local/backend/automation-checkpoint-signing.key`，否则已保存定时计划中的长期执行令牌将失效。签名密钥无法恢复时，重启本地服务生成新密钥，并删除后重新创建已有定时计划。
 
 专项测试：
 

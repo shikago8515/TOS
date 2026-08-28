@@ -28,6 +28,7 @@ import {
 const moduleName = 'web-automation'
 const launcherBaseUrl = 'http://127.0.0.1:3210'
 const launcherProtocolUrl = 'tos://automation/launcher/start'
+const launcherModuleSyncProtocolUrl = 'tos://automation/modules/sync-all'
 const defaultAutomationHelperDownloadPath = '/api/system/config/automation-helper/download'
 const automationModuleManifestPath = '/api/system/config/automation-modules'
 const localHealthProbeTimeoutMs = 2500
@@ -529,6 +530,10 @@ export function primeLocalAutomationLauncherBoot(): void {
     return
   }
   triggerAutomationProtocol(launcherProtocolUrl)
+}
+
+export function requestLocalAutomationModuleHotUpdateViaProtocol(): void {
+  triggerAutomationProtocol(launcherModuleSyncProtocolUrl)
 }
 
 export function getAutomationHelperDownloadUrl(): string {

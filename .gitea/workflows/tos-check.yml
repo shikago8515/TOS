@@ -1,4 +1,4 @@
-name: tos-check
+name: TOS 检查
 
 on:
   push:
@@ -15,13 +15,13 @@ permissions:
 
 jobs:
   check:
-    name: Full repository checks
+    name: 全仓库检查
     runs-on: euleros-2.10.1
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
-      - name: Checkout source
+      - name: 检出源码
         env:
           GITEA_REF: ${{ gitea.ref }}
           GITEA_SHA: ${{ gitea.sha }}
@@ -54,7 +54,7 @@ jobs:
             git checkout main
           fi
 
-      - name: Install Node.js and dependencies
+      - name: 安装 Node.js 与依赖
         run: |
           cd repo_workspace
           if command -v apk >/dev/null 2>&1; then
@@ -87,14 +87,14 @@ jobs:
           mvn -version
           npm run ci:install
 
-      - name: Run full repository checks
+      - name: 运行全仓库检查
         run: |
           cd repo_workspace
           export PYTHON="$PWD/.venv/bin/python"
           export PATH="$PWD/.venv/bin:$PATH"
           npm run check
 
-      - name: Semantic release
+      - name: 自动生成版本并发布
         env:
           GITEA_REF: ${{ gitea.ref }}
           GITEA_SHA: ${{ gitea.sha }}

@@ -1039,6 +1039,7 @@ def _canonical_process_history_module_id(module_id: str) -> str:
 def _activity_status_label(status: str) -> str:
     labels = {
         "success": "成功",
+        "partial": "部分成功",
         "failed": "失败",
         "error": "失败",
         "running": "执行中",
@@ -1767,9 +1768,9 @@ def _upsert_activity_file_reference(
         ON DUPLICATE KEY UPDATE
           bucket = VALUES(bucket),
           object_key = VALUES(object_key),
-          content_type = VALUES(content_type),
-          file_size = VALUES(file_size),
-          sha256 = VALUES(sha256)
+          content_type = IF(VALUES(content_type) <> '', VALUES(content_type), content_type),
+          file_size = IF(VALUES(file_size) > 0, VALUES(file_size), file_size),
+          sha256 = IF(VALUES(sha256) <> '', VALUES(sha256), sha256)
         """,
         (
             activity_id,

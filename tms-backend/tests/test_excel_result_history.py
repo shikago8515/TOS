@@ -292,6 +292,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
             with patch.dict(os.environ, {
                 "TOS_PROCESS_HISTORY_ARCHIVE_URL": "https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/result-files",
                 "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN": "archive-token",
+                "TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID": "local-development",
             }, clear=True), patch.object(history.httpx, "post", return_value=remote_response) as post:
                 result = history.archive_excel_result_history(
                     file_path=source_path,
@@ -303,16 +304,18 @@ class ExcelResultHistoryTests(unittest.TestCase):
         post.assert_called_once()
         post_kwargs = post.call_args.kwargs
         self.assertEqual(post.call_args.args[0], "https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/result-files")
+        self.assertEqual(post_kwargs["headers"]["X-TOS-History-Writer-Id"], "local-development")
         self.assertEqual(post_kwargs["headers"]["X-TOS-History-Write-Token"], "archive-token")
         self.assertEqual(post_kwargs["data"]["moduleId"], "excel-jane-bom-summary")
         self.assertEqual(post_kwargs["data"]["requestId"], "req-remote-1")
         self.assertEqual(post_kwargs["data"]["originalFilename"], "remote-result.xlsx")
         self.assertNotIn("tenantId", post_kwargs["data"])
-        self.assertNotIn("userId", post_kwargs["data"])
+        self.assertNotIn("actorUserId", post_kwargs["data"])
+        self.assertNotIn("actorUsername", post_kwargs["data"])
         self.assertEqual(result["resultFileId"], 84)
         self.assertEqual(result["resultDownloadBackendTarget"], "remote")
 
-    def test_remote_archive_forwards_current_request_scope(self) -> None:
+    def test_remote_archive_does_not_forward_current_request_scope(self) -> None:
         history = self._load_history_module()
         scope = history.DataScope(
             tenant_id="61e7980c-6616-47ec-a8fc-83d44d33ae67",
@@ -329,6 +332,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
             with patch.dict(os.environ, {
                 "TOS_PROCESS_HISTORY_ARCHIVE_URL": "https://site.example/api/process-history/result-files",
                 "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN": "archive-token",
+                "TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID": "beijing-site",
             }, clear=True), \
                  patch.object(history, "current_request_data_scope", return_value=scope), \
                  patch.object(history.httpx, "post", return_value=remote_response) as post:
@@ -340,9 +344,9 @@ class ExcelResultHistoryTests(unittest.TestCase):
                 )
 
         form_data = post.call_args.kwargs["data"]
-        self.assertEqual(form_data["tenantId"], scope.tenant_id)
-        self.assertEqual(form_data["actorUserId"], scope.user_id)
-        self.assertEqual(form_data["actorUsername"], scope.username)
+        self.assertNotIn("tenantId", form_data)
+        self.assertNotIn("actorUserId", form_data)
+        self.assertNotIn("actorUsername", form_data)
 
     def test_jane_process_response_includes_history_download_metadata(self) -> None:
         from api import jane_api

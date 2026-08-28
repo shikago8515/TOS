@@ -60,7 +60,7 @@
 3. 新代码必须有清晰类型：TypeScript 禁止无理由 `any`；Python 新增函数必须写参数和返回值类型提示；API 请求、响应和文件处理结果不得用含糊结构绕过契约。
 4. 旧恢复源码中超长函数、CommonJS 或历史结构不要求一次性重写；只在触及相关逻辑时做局部、可验证的改善。
 5. 命名必须表达业务含义，避免 `temp`、`data2`、`handleThing` 这类无法说明职责的名称；已有历史命名只在触及相关逻辑且风险可控时局部改善。
-6. 复杂业务逻辑、边界条件、安全处理和非显然实现添加中文注释；自解释代码不加空洞注释。
+6. 新增或修改的业务代码注释、`TODO` / `FIXME`、边界条件、安全处理和非显然实现说明使用中文；自解释代码不加空洞注释。库名、API 名、协议字段、错误原文、引用的上游注释和自动生成内容可保留英文，不为统一语言批量翻译未触及的历史代码。
 7. 生产代码不要新增 `console.log()` 或 `print()`。Electron/Node 脚本可保留现有命令行输出风格；后端应使用项目已有日志或诊断返回方案。
 8. 文件、数据库连接、浏览器实例、临时目录、网络请求等资源必须及时释放，优先使用语言或项目已有的自动资源管理方式。
 9. 所有外部输入进入文件路径、命令、数据库、HTML、日志或下载响应前，必须按场景做校验、转义或脱敏；不得新增内部异常细节直出给用户。
@@ -207,10 +207,11 @@
 6. 所有上传文件名和下载文件名必须做 basename、扩展名和目录边界校验，避免路径遍历。
 7. 不新增 `HTTPException(status_code=500, detail=str(e))` 这类内部异常直出。对用户返回脱敏消息，内部细节写入受控日志或诊断信息。
 8. CORS 默认只允许本地前端来源；服务器或特殊部署必须通过 `TMS_CORS_ALLOW_ORIGINS` 显式配置允许来源。禁止恢复 `allow_origins=["*"]` + `allow_credentials=True`，除非先完成 Electron、浏览器和服务器暴露面的风险评估。
-9. Excel 处理结果历史归档统一走 `tms-backend/utils/excel_result_history.py`。本地后端不得默认直连本机 MinIO 保存历史结果；需要服务器持久化时，通过 `TOS_PROCESS_HISTORY_ARCHIVE_URL` + `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 调用服务器 `/api/process-history/result-files`，由服务器后端写 `tos-results` 和 MySQL。
+9. Excel 处理结果历史归档统一走 `tms-backend/utils/excel_result_history.py`。本地后端不得默认直连本机 MinIO 保存历史结果；需要服务器持久化时，通过 `TOS_PROCESS_HISTORY_ARCHIVE_URL` + `TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID` + `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 调用服务器 `/api/process-history/result-files`，由服务器后端写 `tos-results` 和 MySQL。
 10. 历史结果归档失败不得阻断当前 Excel 处理；当前结果仍保留旧 `/download/{filename}` 下载能力，响应中用 `history_warnings` 提示历史归档缺失。
 11. `TOS_PROCESS_HISTORY_WRITE_TOKEN`、`TOS_PROCESS_HISTORY_ARCHIVE_TOKEN`、MinIO access key/secret 和 MySQL 密码只能通过环境变量或已忽略的私有配置注入，禁止写入仓库、日志、remote URL 或提交信息。
-12. 后端依赖当前使用 `requirements.txt`，不要为普通任务强制迁移到 `pyproject.toml`。
+12. 公网跨站归档必须使用 `X-TOS-History-Writer-Id` + token，并由接收端 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 把每个发送方绑定到固定租户和服务账号；发送端不得转发当前终端用户的 `tenantId`、`actorUserId`、`actorUsername`，避免同一站点多用户与固定 writer 范围冲突。接收端仍只把旧客户端携带的三项字段作为一致性校验，禁止作为授权范围事实源。Nginx 必须在读取大文件 body 前走内部预鉴权，并保留独立速率、并发和 body 上限。
+13. 后端依赖当前使用 `requirements.txt`，不要为普通任务强制迁移到 `pyproject.toml`。
 
 ## 版本更新记录边界
 
@@ -226,6 +227,7 @@
 10. TOS 产品版本由 Gitea `main` 上的 `semantic-release` 基于最新 TOS `v*` tag 和 Conventional Commits 计算。功能分支显示旧版本通常表示分支基线落后，不表示需要在分支上自行递增版本。
 11. 手工对齐版本前必须取得可核验的 Gitea release/tag、commit、发布日期和 release notes；不得根据页面记录排序、模块版本或记忆猜测版本。手工对齐后必须检查 `version:set` 的完整 diff，避免把独立模块热更新版本误写成产品版本。
 12. 版本链路改动至少运行 `npm run test:version`、后端 app/release-updates 专项测试、`npm run release:updates:check-local` 和 `npm run server:package:dry-run`；重启本地后端后再运行 `npm run check:backend-version`，确认根接口与 `/api/release-updates` 都返回当前产品版本。
+13. Conventional Commit 的类型与可选 scope 保留机器可识别的英文，冒号后的标题和正文必须使用中文；`semantic-release` 生成的 Gitea Release、`CHANGELOG.md` 分组标题和自动发布提交说明也必须使用中文。技术标识、版本号和错误原文可保留英文，历史 release/tag 不回写。
 
 ## Electron、自动化和发布规则
 
@@ -346,7 +348,7 @@ node scripts/verify-release-package.js
 1. 默认从 `gitea/main` 更新主线，除非用户明确要求处理历史远端，否则不以其他远端作为主线。
 2. 新任务先执行 `git fetch gitea main --prune`，再从最新 `gitea/main` 创建 `codex/<topic>` 分支；继续已有分支时，在工作区 clean 的前提下 `git rebase gitea/main`。
 3. 新功能或项目规则改动使用 `codex/` 前缀分支，例如 `codex/update-tos-agents-rules`。
-4. 提交信息使用 `类型: 描述`，例如 `docs: 添加 TOS AI 协作规则`。
+4. 提交信息使用 Conventional Commits。类型和可选 scope 保留英文，冒号后的标题及正文使用中文，例如 `feat(storage): 将处理文件镜像到公司归档存储`、`docs: 添加 TOS AI 协作规则`。创建合并提交时必须显式填写中文标题，例如 `chore(merge): 同步最新 Gitea main`；不得直接采用 Git 自动生成的 `Merge ...` 英文标题。
 5. 每次提交只包含一个功能或一个明确规则改动。
 6. 未经用户明确要求，不执行 `git add`、`commit`、`pull`、`merge`、`rebase`、`reset`、`force push`、删除分支或发布操作。
 7. 推送 `main` 遇到远端更新或非 fast-forward 拒绝时，按“日常开发验证分层”的主线推送验证节流规则处理：先看新增提交影响面，再决定针对性补测、专项测试或是否需要升级到 `npm run check:quick`。

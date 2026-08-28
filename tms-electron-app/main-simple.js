@@ -1723,7 +1723,7 @@ function getCoreAutomationOptions() {
     automationModuleManifestUrl: process.env.TOS_AUTOMATION_MODULE_MANIFEST_URL
       || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
       || automationLauncherCore.DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
-    enableModuleUpdates: process.env.TOS_AUTOMATION_MODULE_UPDATES === '1',
+    enableModuleUpdates: process.env.TOS_AUTOMATION_MODULE_UPDATES !== '0',
     baseEnv: helperVersion
       ? { TOS_AUTOMATION_HELPER_VERSION: helperVersion }
       : {},
@@ -1886,7 +1886,8 @@ async function ensureAutomationLauncher() {
       TOS_AUTOMATION_MODULE_MANIFEST_URL: process.env.TOS_AUTOMATION_MODULE_MANIFEST_URL
         || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
         || automationLauncherCore.DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
-      TOS_AUTOMATION_MODULE_UPDATES: process.env.TOS_AUTOMATION_MODULE_UPDATES || '0',
+      TOS_AUTOMATION_MODULE_UPDATES: process.env.TOS_AUTOMATION_MODULE_UPDATES || '1',
+      TOS_AUTOMATION_MODULE_STARTUP_SYNC: process.env.TOS_AUTOMATION_MODULE_STARTUP_SYNC || '1',
       ELECTRON_RUN_AS_NODE: '1',
     };
     if (helperVersion) {
@@ -1967,7 +1968,7 @@ function isAutomationLauncherProtocolUrl(rawUrl) {
     const parsed = new URL(rawUrl);
     return parsed.protocol === `${AUTOMATION_PROTOCOL}:`
       && parsed.hostname === 'automation'
-      && parsed.pathname === '/launcher/start';
+      && ['/launcher/start', '/modules/sync-all'].includes(parsed.pathname);
   } catch (_error) {
     return false;
   }
@@ -2031,6 +2032,13 @@ async function handleProtocolCommand(rawUrl) {
 
   if (parsed.hostname === 'automation' && parsed.pathname === '/launcher/start') {
     await ensureAutomationLauncher();
+    return;
+  }
+
+  if (parsed.hostname === 'automation' && parsed.pathname === '/modules/sync-all') {
+    await ensureAutomationLauncher();
+    await shell.openExternal(`${AUTOMATION_LAUNCHER_URL}/module-update`);
+    await requestLauncherJson('POST', '/api/modules/sync-all', {}, 10 * 60 * 1000);
     return;
   }
 

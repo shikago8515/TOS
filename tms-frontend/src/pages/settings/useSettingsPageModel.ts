@@ -23,8 +23,10 @@ import type { ServerInstallerVersions } from './settingsApi'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import { showAppAlert } from '../../shared/ui/appAlert'
 import {
+  hasElectronAutomationSupport,
   openAutomationHelperDownload,
   probeLocalAutomationLauncherHealthPayload,
+  requestLocalAutomationModuleHotUpdateViaProtocol,
   syncLocalAutomationModules,
 } from '../web-automation/webAutomationApi'
 import type { LocalAutomationModuleSyncResult } from '../web-automation/webAutomationApi'
@@ -613,6 +615,15 @@ export function useSettingsPageModel() {
     message.value = ''
 
     try {
+      if (!hasElectronAutomationSupport()) {
+        requestLocalAutomationModuleHotUpdateViaProtocol()
+        helperUpdateChecked.value = true
+        helperModuleSyncProgress.value = 100
+        messageTone.value = 'success'
+        message.value = '已通过 tos:// 唤醒本机小助手。小助手会自行同步功能模块，并打开本机更新状态窗口。'
+        return
+      }
+
       const [installerVersions, launcherHealth] = await Promise.all([
         getServerInstallerVersions(),
         probeLocalAutomationLauncherHealthPayload(),

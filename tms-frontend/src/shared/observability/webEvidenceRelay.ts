@@ -30,6 +30,10 @@ interface EvidencePollResponse {
   requests?: EvidenceRequest[]
 }
 
+interface EvidenceRegistrationResponse {
+  enabled?: boolean
+}
+
 interface LocalCollectResponse {
   ok?: boolean
   response?: Record<string, unknown>
@@ -69,7 +73,7 @@ async function runRelay(isActive: () => boolean): Promise<void> {
         sourceSignature !== registeredSourceSignature
         || Date.now() - registeredAt >= registrationRefreshMs
       ) {
-        await requestBackendJson({
+        const registration = await requestBackendJson<EvidenceRegistrationResponse>({
           method: 'POST',
           path: '/api/run-observer/helpers/register',
           body: {
@@ -83,6 +87,10 @@ async function runRelay(isActive: () => boolean): Promise<void> {
         })
         registeredAt = Date.now()
         registeredSourceSignature = sourceSignature
+        if (registration.enabled === false) {
+          await delay(registrationRefreshMs)
+          continue
+        }
       }
 
       const batch = await requestBackendJson<EvidencePollResponse>({

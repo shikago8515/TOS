@@ -379,10 +379,10 @@ function buildReleaseUpdateRecord({ version, releaseNotes, releaseManifest }) {
   const releaseDate = String(releaseManifest?.releaseDate || releaseNotes?.date || currentShanghaiDate()).trim()
   const noteSummary = summarizeReleaseNotes(releaseNotes || {})
   const detailParts = [
-    `Release ${tag}`,
-    channel ? `Channel: ${channel}` : '',
-    gitSha ? `Commit: ${gitSha}` : '',
-    noteSummary ? `Release notes: ${noteSummary}` : `Version: ${version}`,
+    `发布 ${tag}`,
+    channel ? `通道：${channel}` : '',
+    gitSha ? `提交：${gitSha}` : '',
+    noteSummary ? `发布说明：${noteSummary}` : `版本：${version}`,
   ].filter(Boolean)
 
   return {
@@ -390,10 +390,10 @@ function buildReleaseUpdateRecord({ version, releaseNotes, releaseManifest }) {
     version,
     releaseDate,
     category: 'improved',
-    pageName: 'Version Release',
+    pageName: '版本发布',
     pagePath: '/release-updates',
-    title: `Release ${tag || version}`.slice(0, 255),
-    description: `${detailParts.join('. ')}.`,
+    title: `发布 ${tag || version}`.slice(0, 255),
+    description: `${detailParts.join('；')}。`,
   }
 }
 
@@ -438,7 +438,7 @@ function normalizeReleaseUpdateRecord(rawRecord) {
     version: String(rawRecord?.version || '').trim(),
     releaseDate: String(rawRecord?.releaseDate || rawRecord?.release_date || '').trim(),
     category: String(rawRecord?.category || 'improved').trim() || 'improved',
-    pageName: String(rawRecord?.pageName || rawRecord?.page_name || 'Version Release').trim(),
+    pageName: String(rawRecord?.pageName || rawRecord?.page_name || '版本发布').trim(),
     pagePath: String(rawRecord?.pagePath || rawRecord?.page_path || '').trim(),
     title: String(rawRecord?.title || '').trim(),
     description: String(rawRecord?.description || '').trim(),

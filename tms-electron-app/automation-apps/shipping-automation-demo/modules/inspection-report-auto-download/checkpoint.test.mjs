@@ -4,7 +4,27 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { normalizeCheckpointConfig } from "./index.mjs";
 import { persistInspectionReportAutoDownloadCheckpoint } from "./workflow.mjs";
+
+test("preserves the scoped checkpoint capability from the frontend request", () => {
+  const checkpointPath = "/api/automation-executor/inspection-report-auto-download/batches/irad-capability/checkpoint";
+  const checkpointToken = "toscp1.test-capability";
+  const config = normalizeCheckpointConfig({
+    checkpoint: {
+      enabled: true,
+      backendBaseUrl: "https://dongguan.example/tos/desktop-api",
+      batchId: "irad-capability",
+      attemptId: "attempt-capability",
+      runId: "run-capability",
+      checkpointPath,
+      checkpointToken,
+    },
+  }, "executor-run");
+
+  assert.equal(config.checkpointPath, checkpointPath);
+  assert.equal(config.checkpointToken, checkpointToken);
+});
 
 test("uses the scoped executor checkpoint path and capability header", async () => {
   const requests = [];

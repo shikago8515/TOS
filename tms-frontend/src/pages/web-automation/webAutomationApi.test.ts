@@ -28,6 +28,7 @@ import {
   openInfornexusAutoAddSearchPage,
   probeLocalAutomationLauncherHealthPayload,
   probeLocalExecutorHealth,
+  requestLocalAutomationModuleHotUpdateViaProtocol,
   resolveAutomationCredentials,
   saveExecutorCredentials,
   syncLocalAutomationModules,
@@ -38,6 +39,36 @@ const aiAutomationModuleManifestUrl = 'https://ai.tomwell.net:56130/api/system/c
 const publicAutomationModuleManifestUrl = 'http://218.240.184.58/api/system/config/automation-modules'
 
 describe('webAutomationApi', () => {
+  it('requests browser hot update through the fixed tos protocol', () => {
+    const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    const anchor = {
+      click: vi.fn(),
+      href: '',
+      style: { display: '' },
+    }
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        body: {
+          appendChild: vi.fn(),
+          removeChild: vi.fn(),
+        },
+        createElement: vi.fn(() => anchor),
+      },
+    })
+    try {
+      requestLocalAutomationModuleHotUpdateViaProtocol()
+      expect(anchor.click).toHaveBeenCalledTimes(1)
+      expect(anchor.href).toBe('tos://automation/modules/sync-all')
+    } finally {
+      if (originalDocumentDescriptor) {
+        Object.defineProperty(globalThis, 'document', originalDocumentDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'document')
+      }
+    }
+  })
+
   it('opens the Infornexus auto-add search page through the local executor', async () => {
     const requests: Array<{
       body: Record<string, unknown>

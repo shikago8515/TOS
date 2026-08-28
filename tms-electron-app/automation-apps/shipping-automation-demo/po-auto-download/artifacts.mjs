@@ -12,7 +12,7 @@ export function buildPoAutoDownloadFailureDetails(result, rows = []) {
   return (Array.isArray(rows) ? rows : [])
     .map((row) => {
       const resultRow = byRowIndex.get(Number(row?.rowIndex || 0)) || null;
-      if (resultRow?.ok) return null;
+      if (resultRow?.ok || resultRow?.skipped) return null;
       const invoiceNumber = String(row?.invoiceNumber || row?.poNo || resultRow?.invoiceNumber || resultRow?.poNo || "").trim();
       const reason = String(resultRow?.error || resultRow?.step || result?.message || "Invoice row was not downloaded.").trim();
       return {
@@ -146,7 +146,7 @@ async function writePoAutoDownloadResultWorkbook(targetPath, result, rows, faile
 
   const summaryRows = [
     { 字段: "模块", 值: "Invoice 自动下载" },
-    { 字段: "执行结果", 值: result?.ok ? "成功" : "未完成" },
+    { 字段: "执行结果", 值: resolvePoAutoDownloadResultLabel(result, failedRows) },
     { 字段: "消息", 值: result?.message || "" },
     { 字段: "文件", 值: result?.inputFileName || "" },
     { 字段: "Invoice 总数", 值: Number(result?.totalInvoiceCount ?? result?.totalPoCount ?? rows.length) },
@@ -170,7 +170,7 @@ async function writePoAutoDownloadResultWorkbook(targetPath, result, rows, faile
       Excel行号: row?.rowIndex || "",
       识别Invoice: row?.invoiceNumber || row?.poNo || "",
       识别STATUS: row?.status || "",
-      下载结果: ok ? "成功" : (resultRow.skipped ? "跳过/失败" : "失败"),
+      下载结果: ok ? "成功" : (resultRow.skipped ? "跳过" : "失败"),
       失败原因: ok ? "" : String(resultRow.error || resultRow.step || result?.message || "").trim(),
       保存文件: resultRow.filePath || "",
     };
@@ -207,7 +207,7 @@ async function writePoAutoDownloadFailedWorkbook(targetPath, failedRows, xlsx) {
     Excel行号: row.rowIndex || "",
     识别Invoice: row.invoiceNumber || "",
     识别STATUS: row.status || "",
-    下载结果: row.result === "skipped" ? "跳过/失败" : "失败",
+    下载结果: row.result === "skipped" ? "跳过" : "失败",
     失败阶段: row.step || "",
     失败原因: row.error || "",
   }));
@@ -227,6 +227,14 @@ async function writePoAutoDownloadFailedWorkbook(targetPath, failedRows, xlsx) {
     cellStyles: true,
   });
   await writeFile(targetPath, buffer);
+}
+
+function resolvePoAutoDownloadResultLabel(result, failedRows) {
+  const downloadedCount = Number(result?.downloadedInvoiceCount ?? result?.downloadedPoCount ?? 0);
+  const failedCount = Number(result?.failedInvoiceCount ?? result?.failedPoCount ?? failedRows.length);
+  if (result?.ok && failedCount === 0) return "成功";
+  if (downloadedCount > 0) return "部分成功";
+  return "失败";
 }
 
 function applySheetBasics(worksheet, rowCount, columnCount) {

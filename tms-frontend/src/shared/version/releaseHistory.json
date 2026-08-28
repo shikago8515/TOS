@@ -290,6 +290,106 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.193",
+    "version": "1.0.0-beta.3.193",
+    "releaseDate": "2026-08-28",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.193",
+    "description": "发布 v1.0.0-beta.3.193；通道：beta.3；提交：13f93f55ea15fef270981adddbadd23b0d13a9b3；发布说明：修复验货报告多工厂授权轮换。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.192",
+    "version": "1.0.0-beta.3.192",
+    "releaseDate": "2026-08-28",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.192",
+    "description": "发布 v1.0.0-beta.3.192；通道：beta.3；提交：9c898b81c19ecac5fc2ebb94f4b9e419a372f9f7；发布说明：保留北京后端私有配置。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.191",
+    "version": "1.0.0-beta.3.191",
+    "releaseDate": "2026-08-28",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.191",
+    "description": "发布 v1.0.0-beta.3.191；通道：beta.3；提交：ac588a1463180edf0f86a18e26c697d5ed4f14cb；发布说明：固定跨站归档服务身份；修复验货报告归档元数据与可选监控。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.190",
+    "version": "1.0.0-beta.3.190",
+    "releaseDate": "2026-08-28",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.190",
+    "description": "发布 v1.0.0-beta.3.190；通道：beta.3；提交：be2df4162708383ce0cea1c1ee2d000fa3f81959；发布说明：绑定跨站归档写入身份。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.189",
+    "version": "1.0.0-beta.3.189",
+    "releaseDate": "2026-08-28",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.189",
+    "description": "发布 v1.0.0-beta.3.189；通道：beta.3；提交：a3dc0bdada0ab6f0f2f813194e65b020cddc92b6；发布说明：修复小助手更新后的会话与状态。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.188",
+    "version": "1.0.0-beta.3.188",
+    "releaseDate": "2026-08-28",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.188",
+    "description": "发布 v1.0.0-beta.3.188；通道：beta.3；提交：ab4054ab7ddbd5aef4b5a281e5270d60bb139e82；发布说明：修复本机定时任务签名密钥持久化。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.187",
+    "version": "1.0.0-beta.3.187",
+    "releaseDate": "2026-08-28",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.187",
+    "description": "发布 v1.0.0-beta.3.187；通道：beta.3；提交：6191a589d379725b564fb14ca7190567a3af90a0；发布说明：发布小助手 4.12 协议热更新。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.186",
+    "version": "1.0.0-beta.3.186",
+    "releaseDate": "2026-08-27",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.186",
+    "description": "发布 v1.0.0-beta.3.186；通道：beta.3；提交：d17d1a7b6088759d9c6d2997205009da9833ff7e；发布说明：统一代码注释与发布中文规范。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.185",
+    "version": "1.0.0-beta.3.185",
+    "releaseDate": "2026-08-27",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.185",
+    "description": "Release v1.0.0-beta.3.185. Channel: beta.3. Commit: 5bf23123727b6d08796c60b7cc60b5171d22951c. Release notes: secure cross-site process archive edge."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.184",
+    "version": "1.0.0-beta.3.184",
+    "releaseDate": "2026-08-27",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.184",
+    "description": "Release v1.0.0-beta.3.184. Channel: beta.3. Commit: 0a0d3474d2ae287fdebb3726cf02703dfb8ab0d2. Release notes: 修复验货报告断点能力透传."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.183",
     "version": "1.0.0-beta.3.183",
     "releaseDate": "2026-08-27",

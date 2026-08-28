@@ -16,10 +16,13 @@ const userDataDir = resolveUserDataDir({
 const logDir = path.join(userDataDir, 'logs')
 const logPath = path.join(logDir, 'automation-launcher.log')
 const launcherScriptPath = path.join(__dirname, 'server.js')
+const moduleUpdatePanelUrl = `http://${host}:${port}/module-update`
 
 async function main() {
+  const protocolUrl = extractProtocolUrl(process.argv.slice(2))
   if (await requestLauncherHealth(1000)) {
     writeStdout(`Automation launcher already ready at http://${host}:${port}\n`)
+    await handleProtocolCommand(protocolUrl)
     return
   }
 
@@ -36,6 +39,8 @@ async function main() {
     TMS_AUTOMATION_APP_ROOT: automationAppRoot,
     TMS_AUTOMATION_LAUNCHER_DATA_DIR: userDataDir,
     TMS_AUTOMATION_APP_NAME: process.env.TMS_AUTOMATION_APP_NAME || 'TOS',
+    TOS_AUTOMATION_MODULE_UPDATES: process.env.TOS_AUTOMATION_MODULE_UPDATES || '1',
+    TOS_AUTOMATION_MODULE_STARTUP_SYNC: process.env.TOS_AUTOMATION_MODULE_STARTUP_SYNC || '1',
   }
 
   if (process.versions.electron) {
@@ -61,6 +66,89 @@ async function main() {
   }
 
   writeStdout(`Automation launcher started at http://${host}:${port}\n`)
+  await handleProtocolCommand(protocolUrl)
+}
+
+function extractProtocolUrl(args) {
+  if (!Array.isArray(args)) return ''
+  const explicitIndex = args.findIndex(value => value === '--protocol')
+  if (explicitIndex >= 0 && typeof args[explicitIndex + 1] === 'string') {
+    return args[explicitIndex + 1]
+  }
+  return args.find(value => typeof value === 'string' && value.startsWith('tos://')) || ''
+}
+
+async function handleProtocolCommand(rawUrl) {
+  if (!rawUrl) return false
+  let parsed
+  try {
+    parsed = new URL(rawUrl)
+  } catch (_error) {
+    return false
+  }
+  if (parsed.protocol !== 'tos:' || parsed.hostname !== 'automation') return false
+  if (parsed.pathname === '/launcher/start') return true
+  if (parsed.pathname !== '/modules/sync-all') return false
+
+  openLocalUrl(moduleUpdatePanelUrl)
+  await requestModuleSync(10 * 60 * 1000)
+  return true
+}
+
+function requestModuleSync(timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const requestBody = '{}'
+    const req = http.request({
+      host,
+      port,
+      path: '/api/modules/sync-all',
+      method: 'POST',
+      timeout: timeoutMs,
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(requestBody),
+      },
+    }, (res) => {
+      let body = ''
+      res.setEncoding('utf8')
+      res.on('data', chunk => { body += chunk })
+      res.on('end', () => {
+        if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(`Automation module sync failed with HTTP ${res.statusCode || 0}.`))
+          return
+        }
+        try {
+          const payload = body ? JSON.parse(body) : {}
+          if (payload && payload.ok === false) {
+            reject(new Error(payload.error || payload.message || 'Automation module sync failed.'))
+            return
+          }
+          resolve(payload)
+        } catch (error) {
+          reject(error)
+        }
+      })
+    })
+    req.on('error', reject)
+    req.on('timeout', () => req.destroy(new Error('Automation module sync timed out.')))
+    req.write(requestBody)
+    req.end()
+  })
+}
+
+function openLocalUrl(url) {
+  if (process.platform !== 'win32') return false
+  try {
+    const child = spawn('explorer.exe', [url], {
+      detached: true,
+      windowsHide: false,
+      stdio: 'ignore',
+    })
+    child.unref()
+    return true
+  } catch (_error) {
+    return false
+  }
 }
 
 function requestLauncherHealth(timeoutMs) {
@@ -112,7 +200,14 @@ function writeStdout(message) {
   }
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-  process.exitCode = 1
-})
+if (require.main === module) {
+  main().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 1
+  })
+}
+
+module.exports = {
+  extractProtocolUrl,
+  handleProtocolCommand,
+}

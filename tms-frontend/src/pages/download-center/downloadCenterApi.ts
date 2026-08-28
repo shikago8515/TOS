@@ -75,6 +75,10 @@ export interface DownloadCenterFile {
   activityName: string
   status: DownloadCenterStatus
   statusLabel: string
+  activityStatus?: DownloadCenterStatus
+  activityStatusLabel?: string
+  fileStatus?: DownloadCenterStatus
+  fileStatusLabel?: string
   message: string
   fileRole: string
   fileRoleLabel: string

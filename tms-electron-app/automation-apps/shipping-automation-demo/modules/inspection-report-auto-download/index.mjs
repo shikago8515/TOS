@@ -112,12 +112,12 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
       };
     }
     try {
-      const authorization = await tradeBeyondSessionManager.getRequestAuthorization({
+      let authorization = await tradeBeyondSessionManager.getRequestAuthorization({
         allowInteractiveFallback: false,
         credentials: { username: "", password: "" },
         forceBrowserRefresh: false,
       });
-      const options = await fetchTradeBeyondInspectionReportFilterOptions({
+      const readOptions = () => fetchTradeBeyondInspectionReportFilterOptions({
         authorization,
         baseUrl: tradeBeyondSessionManager.baseUrl,
         config,
@@ -127,6 +127,21 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
           await tradeBeyondSessionManager.updateRequestAuthorization?.(rotatedAuthorization);
         },
       });
+      let options;
+      try {
+        options = await readOptions();
+      } catch (error) {
+        if (error?.code !== "TRADEBEYOND_REQUEST_AUTH_EXPIRED") throw error;
+        log("TradeBeyond filter token expired after helper restart; refreshing the persistent session once.", {
+          moduleId: moduleDefinition.id,
+        });
+        authorization = await tradeBeyondSessionManager.getRequestAuthorization({
+          allowInteractiveFallback: false,
+          credentials: { username: "", password: "" },
+          forceBrowserRefresh: true,
+        });
+        options = await readOptions();
+      }
       return {
         statusCode: 200,
         body: { ok: true, ...options },
@@ -493,7 +508,7 @@ function normalizeResumeMode(value) {
   return ["new", "restart", "continue", "retry-failed"].includes(mode) ? mode : "new";
 }
 
-function normalizeCheckpointConfig(body, runId) {
+export function normalizeCheckpointConfig(body, runId) {
   const checkpoint = body?.checkpoint && typeof body.checkpoint === "object" ? body.checkpoint : null;
   const batchId = String(body?.batchId || checkpoint?.batchId || "").trim();
   const backendBaseUrl = String(body?.backendBaseUrl || checkpoint?.backendBaseUrl || "").trim();
@@ -510,6 +525,8 @@ function normalizeCheckpointConfig(body, runId) {
     batchId,
     attemptId: String(body?.attemptId || checkpoint?.attemptId || "").trim(),
     runId: String(body?.backendRunId || checkpoint?.runId || runId || "").trim(),
+    checkpointPath: String(body?.checkpointPath || checkpoint?.checkpointPath || "").trim(),
+    checkpointToken: String(body?.checkpointToken || checkpoint?.checkpointToken || "").trim(),
     mode: normalizeResumeMode(body?.resumeMode || checkpoint?.mode),
     snapshot: checkpoint?.snapshot && typeof checkpoint.snapshot === "object" ? checkpoint.snapshot : null,
   };

@@ -29,6 +29,7 @@ $EnableRunObserver = -not $DisableRunObserver
 . (Join-Path $PSScriptRoot "identity-minio.ps1")
 . (Join-Path $PSScriptRoot "local-settings.ps1")
 . (Join-Path $PSScriptRoot "run-observer-local.ps1")
+. (Join-Path $PSScriptRoot "automation-checkpoint-key.ps1")
 
 $script:RuntimeLogMaxBytes = 512KB
 $script:RuntimeRootName = ".tos-local"
@@ -493,6 +494,7 @@ function New-ServiceProcessStartInfo {
             $startInfo.Environment["TMS_BACKEND_DATA_DIR"] = (Join-Path $Root ".tos-local\data\backend")
             $startInfo.Environment["TOS_CREDENTIAL_KEY_FILE"] = (Join-Path $Root ".tos-local\backend\credential.key")
             $startInfo.Environment["TOS_CREDENTIAL_KEY_REQUIRED"] = "false"
+            $startInfo.Environment["TOS_AUTOMATION_CHECKPOINT_SIGNING_KEY"] = Get-OrCreate-TosLocalAutomationCheckpointSigningKey -RepoRoot $Root
             $startInfo.Environment["TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE"] = "true"
             $startInfo.Environment["TOS_PROCESS_HISTORY_ARCHIVE_URL"] = ""
             $startInfo.Environment["TOS_EXCEL_SMART_ARCHIVE_MODE"] = "local"

@@ -80,6 +80,20 @@ export function resolveInspectionReportPdfWorkerCount(options = {}) {
   );
 }
 
+export function createTradeBeyondBrowserAuthorizationWriteQueue() {
+  let operationChain = Promise.resolve();
+  return {
+    run(task) {
+      if (typeof task !== "function") {
+        throw new TypeError("TradeBeyond 浏览器授权写入任务必须是函数。");
+      }
+      const operation = operationChain.then(task, task);
+      operationChain = operation.catch(() => undefined);
+      return operation;
+    },
+  };
+}
+
 export function normalizeInspectionReportVersion(version, fallbackVersion = 2) {
   if (version !== undefined && version !== null && String(version).trim() !== "") {
     const value = Number(version);
@@ -845,6 +859,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
         filterFields: options.workbook.filterFields,
         log,
         onAuthorizationRotated: async (rotatedAuthorization) => {
+          authorization = rotatedAuthorization;
           await sessionManager.updateRequestAuthorization?.(rotatedAuthorization);
         },
       });
@@ -997,6 +1012,21 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
     };
 
     await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    // Working For switches rotate the refresh token. Re-read the helper's
+    // serialized authorization cache immediately before Chromium rendering so
+    // every worker starts from the latest valid refresh token rather than the
+    // token that entered the request/query phase.
+    authorization = await sessionManager.getRequestAuthorization({
+      allowInteractiveFallback: false,
+      credentials: options.credentials,
+      forceBrowserRefresh: false,
+    });
+    log("Resolved the current TradeBeyond authorization before PDF rendering.", {
+      factoryDomainId: String(authorization?.factoryDomainId || ""),
+      refreshTokenPresent: Boolean(readTradeBeyondAuthorizationRefreshToken(authorization)),
+      runId: activeRun?.runId || "",
+    });
 
     try {
       await renderPreparedInspectionReportGroups({
@@ -1552,12 +1582,27 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
     viewport: { width: 1440, height: 1100 },
   };
   const renderWorkers = [];
+  const authorizationWriteQueue = createTradeBeyondBrowserAuthorizationWriteQueue();
   try {
     await installTradeBeyondBearerRoute(browserSession.context, {
       authorization: options.authorization,
       authorizationByReportNo,
       baseUrl: options.baseUrl,
     });
+    const currentRefreshToken = readTradeBeyondAuthorizationRefreshToken(options.authorization);
+    if (currentRefreshToken) {
+      // Write the newest rotated authorization once on the parent context,
+      // then clone that storage state into every worker. This avoids six
+      // workers racing to write the same refresh token during startup.
+      await synchronizeTradeBeyondBrowserAuthorization(
+        browserSession.context,
+        options.authorization,
+        {
+          baseUrl: options.baseUrl,
+          log: options.log,
+        },
+      );
+    }
     if (!browserSession.browser || typeof browserSession.browser.newContext !== "function") {
       throw new Error("当前隐藏 Chromium 不支持隔离上下文，无法启动并发 PDF worker。");
     }
@@ -1648,6 +1693,8 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                 {
                   baseUrl: options.baseUrl,
                   log: options.log,
+                  refreshAuthorization: options.authorization,
+                  refreshWriteQueue: authorizationWriteQueue,
                   worker,
                 },
               );
@@ -1911,6 +1958,7 @@ async function createInspectionReportRenderWorker(options) {
       processedReportCount: 0,
       routeAuthorization,
       synchronizedAuthorization: options.authorization,
+      synchronizedRefreshToken: readTradeBeyondAuthorizationRefreshToken(options.authorization),
       workerIndex: options.workerIndex,
     };
   } catch (error) {
@@ -2029,6 +2077,7 @@ async function replaceInspectionReportRenderWorker(options) {
     options.worker.processedReportCount = 0;
     options.worker.routeAuthorization = replacement.routeAuthorization;
     options.worker.synchronizedAuthorization = replacement.synchronizedAuthorization;
+    options.worker.synchronizedRefreshToken = replacement.synchronizedRefreshToken;
     options.worker.available = true;
   } catch (replacementError) {
     options.worker.available = false;
@@ -2155,91 +2204,129 @@ export async function installTradeBeyondBearerRoute(context, options) {
 }
 
 export async function synchronizeTradeBeyondBrowserAuthorization(context, authorization, options = {}) {
-  if (options.worker?.synchronizedAuthorization === authorization) {
-    options.worker?.routeAuthorization?.setDefaultAuthorization(authorization);
-    return false;
-  }
   const bearerHeader = readAuthorizationHeader(authorization?.headers);
   const accessToken = bearerHeader.replace(/^Bearer\s+/i, "").trim();
-  const refreshToken = readTradeBeyondAuthorizationRefreshToken(authorization);
-  if (!accessToken || !refreshToken) {
+  const refreshAuthorization = options.refreshAuthorization || authorization;
+  const refreshToken = readTradeBeyondAuthorizationRefreshToken(refreshAuthorization);
+  const synchronizedBearerHeader = readAuthorizationHeader(
+    options.worker?.synchronizedAuthorization?.headers,
+  );
+  const accessAlreadySynchronized = Boolean(
+    synchronizedBearerHeader
+    && synchronizedBearerHeader === bearerHeader,
+  );
+  const refreshAlreadySynchronized = refreshToken
+    ? Boolean(
+      options.worker?.synchronizedRefreshToken
+      && options.worker.synchronizedRefreshToken === refreshToken,
+    )
+    : accessAlreadySynchronized;
+  if (!accessToken || (!refreshToken && !accessAlreadySynchronized)) {
     const error = new Error("隐藏 Chromium 缺少当前工厂的完整 access/refresh 会话。");
     error.code = "TRADEBEYOND_BROWSER_AUTH_INCOMPLETE";
     error.statusCode = 401;
     throw error;
+  }
+  if (accessAlreadySynchronized && refreshAlreadySynchronized) {
+    options.worker?.routeAuthorization?.setDefaultAuthorization(authorization);
+    return false;
   }
   const requestContext = context?.request;
   if (!requestContext || typeof requestContext.post !== "function") {
     throw new Error("当前隐藏 Chromium 不支持同步 TradeBeyond 浏览器会话。");
   }
   const baseUrl = normalizeTradeBeyondOrigin(options.baseUrl);
-  const refreshExpiresAtMs = resolveTradeBeyondJwtExpiryMilliseconds(refreshToken);
-  const refreshCreateResponse = await requestContext.post(
-    new URL(
-      `${AUTH_REFRESH_API_PATH}?action=CREATE&expireSeconds=${encodeURIComponent(String(refreshExpiresAtMs))}`,
-      baseUrl,
-    ).toString(),
-    {
-      data: refreshToken,
-      headers: {
-        Accept: "application/json, text/plain, */*",
-        "Content-Type": "text/plain",
-      },
-    },
-  );
-  const refreshCreateStatus = refreshCreateResponse.status();
-  await refreshCreateResponse.text().catch(() => "");
-  if (!refreshCreateResponse.ok()) {
-    const error = new Error(`TradeBeyond 浏览器 refresh 会话同步失败（HTTP ${refreshCreateStatus}）。`);
-    error.code = "TRADEBEYOND_BROWSER_REFRESH_SYNC_FAILED";
-    error.statusCode = refreshCreateStatus;
-    throw error;
+
+  const synchronize = async () => {
+    let refreshCreateStatus = 0;
+    let refreshVerified = refreshAlreadySynchronized;
+    if (!refreshAlreadySynchronized) {
+      const refreshExpiresAtMs = resolveTradeBeyondJwtExpiryMilliseconds(refreshToken);
+      const refreshCreateResponse = await requestContext.post(
+        new URL(
+          `${AUTH_REFRESH_API_PATH}?action=CREATE&expireSeconds=${encodeURIComponent(String(refreshExpiresAtMs))}`,
+          baseUrl,
+        ).toString(),
+        {
+          data: refreshToken,
+          headers: {
+            Accept: "application/json, text/plain, */*",
+            "Content-Type": "text/plain",
+          },
+        },
+      );
+      refreshCreateStatus = refreshCreateResponse.status();
+      await refreshCreateResponse.text().catch(() => "");
+      if (!refreshCreateResponse.ok()) {
+        const error = new Error(`TradeBeyond 浏览器 refresh 会话同步失败（HTTP ${refreshCreateStatus}）。`);
+        error.code = "TRADEBEYOND_BROWSER_REFRESH_SYNC_FAILED";
+        error.statusCode = refreshCreateStatus;
+        throw error;
+      }
+    }
+
+    let accessCreateStatus = 0;
+    if (!accessAlreadySynchronized) {
+      const accessCreateResponse = await requestContext.post(
+        new URL(`${AUTH_LOGIN_API_PATH}?action=CREATE`, baseUrl).toString(),
+        {
+          data: accessToken,
+          headers: {
+            Accept: "application/json, text/plain, */*",
+            "Content-Type": "text/plain",
+          },
+        },
+      );
+      accessCreateStatus = accessCreateResponse.status();
+      await accessCreateResponse.text().catch(() => "");
+      if (!accessCreateResponse.ok()) {
+        const error = new Error(`TradeBeyond 浏览器 access 会话同步失败（HTTP ${accessCreateStatus}）。`);
+        error.code = "TRADEBEYOND_BROWSER_ACCESS_SYNC_FAILED";
+        error.statusCode = accessCreateStatus;
+        throw error;
+      }
+    }
+
+    if (!refreshAlreadySynchronized) {
+      const verifyResponse = await requestContext.post(
+        new URL(`${AUTH_REFRESH_API_PATH}?action=GET&expireSeconds=0`, baseUrl).toString(),
+        {
+          data: "DUMMY-REFRESH-TOKEN",
+          headers: {
+            Accept: "application/json, text/plain, */*",
+            "Content-Type": "text/plain",
+          },
+        },
+      );
+      const verifyText = String(await verifyResponse.text().catch(() => "")).trim();
+      if (!verifyResponse.ok() || !verifyText) {
+        const status = verifyResponse.status();
+        const error = new Error(`TradeBeyond 浏览器 refresh 会话验证失败（HTTP ${status}）。`);
+        error.code = "TRADEBEYOND_BROWSER_REFRESH_VERIFY_FAILED";
+        error.statusCode = status;
+        throw error;
+      }
+      refreshVerified = true;
+    }
+
+    options.worker?.routeAuthorization?.setDefaultAuthorization(authorization);
+    if (options.worker) {
+      options.worker.synchronizedAuthorization = authorization;
+      options.worker.synchronizedRefreshToken = refreshToken;
+    }
+    options.log?.("Synchronized the selected TradeBeyond factory session into one PDF worker.", {
+      accessCreateStatus,
+      refreshCreateStatus,
+      refreshVerified,
+      worker: Number(options.worker?.workerIndex ?? -1) + 1,
+    });
+    return true;
+  };
+
+  if (!refreshAlreadySynchronized && typeof options.refreshWriteQueue?.run === "function") {
+    return options.refreshWriteQueue.run(synchronize);
   }
-  const accessCreateResponse = await requestContext.post(
-    new URL(`${AUTH_LOGIN_API_PATH}?action=CREATE`, baseUrl).toString(),
-    {
-      data: accessToken,
-      headers: {
-        Accept: "application/json, text/plain, */*",
-        "Content-Type": "text/plain",
-      },
-    },
-  );
-  const accessCreateStatus = accessCreateResponse.status();
-  await accessCreateResponse.text().catch(() => "");
-  if (!accessCreateResponse.ok()) {
-    const error = new Error(`TradeBeyond 浏览器 access 会话同步失败（HTTP ${accessCreateStatus}）。`);
-    error.code = "TRADEBEYOND_BROWSER_ACCESS_SYNC_FAILED";
-    error.statusCode = accessCreateStatus;
-    throw error;
-  }
-  const verifyResponse = await requestContext.post(
-    new URL(`${AUTH_REFRESH_API_PATH}?action=GET&expireSeconds=0`, baseUrl).toString(),
-    {
-      data: "DUMMY-REFRESH-TOKEN",
-      headers: {
-        Accept: "application/json, text/plain, */*",
-        "Content-Type": "text/plain",
-      },
-    },
-  );
-  const verifyText = String(await verifyResponse.text().catch(() => "")).trim();
-  if (!verifyResponse.ok() || !verifyText) {
-    const status = verifyResponse.status();
-    const error = new Error(`TradeBeyond 浏览器 refresh 会话验证失败（HTTP ${status}）。`);
-    error.code = "TRADEBEYOND_BROWSER_REFRESH_VERIFY_FAILED";
-    error.statusCode = status;
-    throw error;
-  }
-  options.worker?.routeAuthorization?.setDefaultAuthorization(authorization);
-  if (options.worker) options.worker.synchronizedAuthorization = authorization;
-  options.log?.("Synchronized the selected TradeBeyond factory session into one PDF worker.", {
-    accessCreateStatus,
-    refreshCreateStatus,
-    refreshVerified: true,
-    worker: Number(options.worker?.workerIndex ?? -1) + 1,
-  });
-  return true;
+  return synchronize();
 }
 
 function resolveTradeBeyondJwtExpiryMilliseconds(token) {

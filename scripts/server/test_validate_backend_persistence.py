@@ -141,6 +141,7 @@ class BackendPersistenceValidatorTests(unittest.TestCase):
                             "TOS_PROCESS_ARTIFACT_MIRROR_ENABLED": "true",
                             "TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL": "https://mirror.example.test",
                             "TOS_PROCESS_ARTIFACT_MIRROR_TOKEN": "private-token",
+                            "TOS_PROCESS_ARTIFACT_MIRROR_WRITER_ID": "beijing-site",
                         },
                         "volumes": [
                             {

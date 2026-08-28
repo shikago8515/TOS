@@ -5,6 +5,8 @@ import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { generateNotes } from '@semantic-release/release-notes-generator'
+
 const require = createRequire(import.meta.url)
 const config = require('../../release.config.cjs')
 const semver = require('semver')
@@ -52,11 +54,43 @@ test('semantic-release updates TOS version files before committing release asset
   for (const expectedAsset of expectedReleaseAssets) {
     assert(gitPlugin[1].assets.includes(expectedAsset), `${expectedAsset} must be committed by semantic-release`)
   }
+
+  assert.equal(
+    gitPlugin[1].message,
+    'chore(release): 发布 v${nextRelease.version} [skip ci]\n\n${nextRelease.notes}',
+  )
+})
+
+test('semantic-release generates Chinese release section titles', async () => {
+  const releaseNotesPlugin = config.plugins.find(
+    (plugin) => Array.isArray(plugin) && plugin[0] === '@semantic-release/release-notes-generator',
+  )
+  assert(releaseNotesPlugin)
+
+  const notes = await generateNotes(releaseNotesPlugin[1], {
+    commits: [
+      { hash: '1111111', message: 'feat(storage): 新增公司归档镜像' },
+      { hash: '2222222', message: 'fix: 修复历史结果下载' },
+      { hash: '3333333', message: 'perf: 优化文件校验速度' },
+    ],
+    lastRelease: { gitTag: 'v1.0.0-beta.3.1', gitHead: '0000000' },
+    nextRelease: { version: '1.0.0-beta.3.2', gitTag: 'v1.0.0-beta.3.2', gitHead: '4444444' },
+    options: { repositoryUrl: config.repositoryUrl },
+    cwd: repoRoot,
+  })
+
+  assert.match(notes, /### 新增功能/)
+  assert.match(notes, /### 问题修复/)
+  assert.match(notes, /### 性能优化/)
+  assert.doesNotMatch(notes, /Features|Bug Fixes|Performance Improvements/)
 })
 
 test('Gitea semantic-release skips stale main push runs', () => {
   const workflow = readFileSync(resolve(repoRoot, '.gitea', 'workflows', 'tos-check.yml'), 'utf8')
 
+  assert.match(workflow, /^name: TOS 检查$/m)
+  assert.match(workflow, /^\s+name: 全仓库检查$/m)
+  assert.match(workflow, /^\s+- name: 自动生成版本并发布$/m)
   assert.match(workflow, /latest_main_sha=.*git ls-remote .*refs\/heads\/main/)
   assert.match(workflow, /\[ "\$latest_main_sha" != "\$GITEA_SHA" \]/)
   assert.match(workflow, /Skip semantic-release: main has moved/)

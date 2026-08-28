@@ -4,7 +4,9 @@ import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +58,41 @@ class RunObserverPdfExclusionTests(unittest.IsolatedAsyncioTestCase):
         )
         load_preview.assert_not_called()
         ingest_events.assert_not_called()
+
+    async def test_optional_observer_event_is_disabled_without_503_noise(self) -> None:
+        payload = run_observer_api.PortalRunEvent(
+            runId="run-1",
+            moduleId="shipping",
+            instanceId="desktop-a",
+            sequence=1,
+            type="run.started",
+            occurredAt=datetime.now(timezone.utc),
+            payload={"message": "started"},
+        )
+        scope = DataScope(
+            tenant_id="tenant-a",
+            user_id="user-a",
+            username="User A",
+            permissions=(),
+            visibility="tenant",
+        )
+        with (
+            patch.object(run_observer_api, "_require_owned_run", return_value={"module_id": "shipping"}),
+            patch.object(
+                run_observer_api.bridge,
+                "ingest_events",
+                new=AsyncMock(side_effect=HTTPException(
+                    status_code=503,
+                    detail="运行监控服务尚未配置。",
+                )),
+            ),
+        ):
+            result = await run_observer_api.write_portal_event(payload, scope)
+
+        self.assertEqual(
+            {"ok": True, "enabled": False, "reason": "run_observer_not_configured"},
+            result,
+        )
 
 
 if __name__ == "__main__":
