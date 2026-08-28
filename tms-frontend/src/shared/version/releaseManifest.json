@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.190",
-  "tag": "v1.0.0-beta.3.190",
-  "gitSha": "be2df4162708383ce0cea1c1ee2d000fa3f81959",
+  "version": "1.0.0-beta.3.192",
+  "tag": "v1.0.0-beta.3.192",
+  "gitSha": "9c898b81c19ecac5fc2ebb94f4b9e419a372f9f7",
   "releaseDate": "2026-08-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.190",
+    "version": "1.0.0-beta.3.192",
     "date": "2026-08-28",
-    "noticeId": "2026-08-28-v1.0.0-beta.3.190",
+    "noticeId": "2026-08-28-v1.0.0-beta.3.192",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "绑定跨站归档写入身份"
+      "保留北京后端私有配置"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.190",
-    "version": "1.0.0-beta.3.190",
+    "noticeId": "v1.0.0-beta.3.192",
+    "version": "1.0.0-beta.3.192",
     "releaseDate": "2026-08-28",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "绑定跨站归档写入身份"
+          "保留北京后端私有配置"
         ]
       }
     ]

@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.190",
+  "version": "1.0.0-beta.3.192",
   "date": "2026-08-28",
-  "noticeId": "2026-08-28-v1.0.0-beta.3.190",
+  "noticeId": "2026-08-28-v1.0.0-beta.3.192",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "绑定跨站归档写入身份"
+    "保留北京后端私有配置"
   ],
   "modules": [],
   "sections": []

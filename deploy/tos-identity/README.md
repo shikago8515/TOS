@@ -79,7 +79,8 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    `true` 并先完成存量 `tenant_id` 回填。
 10. 公网跨站归档必须在私有 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 中按发送站分别配置
     writer id、token SHA-256、`tenantId`、`actorUserId` 和 `actorUsername`。两个 ID 使用 Java IAM
-    中真实、不可变的 UUID；请求体身份只允许与绑定一致，不能决定写入范围。若为兼容单一内部任务
+    中真实、不可变的 UUID；发送端不得转发当前终端用户身份，写入统一归属该 writer 的固定服务账号。
+    接收端只把旧客户端仍携带的请求体身份作为一致性断言，不能让它决定写入范围。若为兼容单一内部任务
     保留旧 `TOS_PROCESS_HISTORY_WRITE_TOKEN`，必须同时设置 `TOS_PROCESS_HISTORY_SERVICE_TENANT_ID`、
     `TOS_PROCESS_HISTORY_SERVICE_USER_ID` 和 `TOS_PROCESS_HISTORY_SERVICE_USERNAME`，迁移后移除旧共享 token。
 11. 头像由 Java 身份服务写入私有 MinIO 桶。服务器私有 `tos-identity.env` 必须配置
@@ -155,7 +156,9 @@ export TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1
 北京临时 HTTP 同源入口使用
 `scripts/server/configure-beijing-integrated-http-edge.sh`。脚本只有在显式传入
 `TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES` 时才执行，并为 Java 环境、Cloudreve SQLite、
-systemd 与 Nginx 创建回滚备份。验收不仅检查 capabilities GET，还会向登录路径发送一个
+systemd 与 Nginx 创建回滚备份。脚本更新 `private/tos-fastapi-identity.env` 时只替换
+`TOS_FASTAPI_IDENTITY_MODE` 和 `TOS_FASTAPI_PROXY_SECRET`，必须保留其他私有变量、注释与顺序；
+目标键重复时立即失败，禁止通过整文件重写清空后端扩展配置。验收不仅检查 capabilities GET，还会向登录路径发送一个
 不带 CSRF 的空 POST；必须得到 Java 的 `CSRF_TOKEN_INVALID` JSON 403，任何静态 Nginx
 HTML 405 都会让发布失败并回滚。
 
