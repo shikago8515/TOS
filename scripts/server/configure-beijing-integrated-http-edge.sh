@@ -246,6 +246,28 @@ def atomic_write(path, content):
             os.unlink(temporary)
 
 
+def update_env_preserving_unknown(path, updates):
+    lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+    result = []
+    seen = set()
+    for raw in lines:
+        stripped = raw.lstrip()
+        key = stripped.split("=", 1)[0].strip() if "=" in stripped and not stripped.startswith("#") else ""
+        if key in updates:
+            if key in seen:
+                raise SystemExit(f"Duplicate environment key: {key}")
+            result.append(f"{key}={updates[key]}")
+            seen.add(key)
+        else:
+            result.append(raw)
+    if result and result[-1] != "":
+        result.append("")
+    for key, value in updates.items():
+        if key not in seen:
+            result.append(f"{key}={value}")
+    atomic_write(path, "\n".join(result).rstrip("\n") + "\n")
+
+
 identity_path = pathlib.Path(sys.argv[1])
 cloud_path = pathlib.Path(sys.argv[2])
 fastapi_path = pathlib.Path(sys.argv[3])
@@ -275,10 +297,10 @@ atomic_write(cloud_path, "\n".join([
     "TOS_CLOUDREVE_PYTHON=/usr/bin/python3",
     "TOS_CLOUDREVE_MANAGE_LOCAL_RUNTIME=false",
 ]) + "\n")
-atomic_write(fastapi_path, "\n".join([
-    "TOS_FASTAPI_IDENTITY_MODE=server",
-    f"TOS_FASTAPI_PROXY_SECRET={proxy_secret}",
-]) + "\n")
+update_env_preserving_unknown(fastapi_path, {
+    "TOS_FASTAPI_IDENTITY_MODE": "server",
+    "TOS_FASTAPI_PROXY_SECRET": proxy_secret,
+})
 
 updates = {
     "TOS_IDENTITY_PORTAL_URL": f"{origin}/tos/",
