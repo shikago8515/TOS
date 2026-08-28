@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.192",
-  "tag": "v1.0.0-beta.3.192",
-  "gitSha": "9c898b81c19ecac5fc2ebb94f4b9e419a372f9f7",
+  "version": "1.0.0-beta.3.193",
+  "tag": "v1.0.0-beta.3.193",
+  "gitSha": "13f93f55ea15fef270981adddbadd23b0d13a9b3",
   "releaseDate": "2026-08-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.192",
+    "version": "1.0.0-beta.3.193",
     "date": "2026-08-28",
-    "noticeId": "2026-08-28-v1.0.0-beta.3.192",
+    "noticeId": "2026-08-28-v1.0.0-beta.3.193",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "保留北京后端私有配置"
+      "修复验货报告多工厂授权轮换"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.192",
-    "version": "1.0.0-beta.3.192",
+    "noticeId": "v1.0.0-beta.3.193",
+    "version": "1.0.0-beta.3.193",
     "releaseDate": "2026-08-28",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "保留北京后端私有配置"
+          "修复验货报告多工厂授权轮换"
         ]
       }
     ]
