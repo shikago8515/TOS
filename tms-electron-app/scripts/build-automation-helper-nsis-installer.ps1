@@ -152,6 +152,7 @@ internal static class Program
             string bootstrap = Path.Combine(appHome, "automation-launcher", "bootstrap.js");
             string appRoot = Path.Combine(appHome, "automation-apps");
             string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TOS-Automation-Helper");
+            string protocolUrl = FindProtocolUrl(args);
 
             if (!File.Exists(nodeExe))
             {
@@ -162,12 +163,21 @@ internal static class Program
                 throw new FileNotFoundException("Automation launcher bootstrap not found.", bootstrap);
             }
 
-            StopCompetingHelperProcesses(appHome);
+            if (string.IsNullOrWhiteSpace(protocolUrl))
+            {
+                StopCompetingHelperProcesses(appHome);
+            }
+
+            string bootstrapArguments = "\"" + bootstrap + "\"";
+            if (!string.IsNullOrWhiteSpace(protocolUrl))
+            {
+                bootstrapArguments += " --protocol \"" + protocolUrl.Replace("\"", string.Empty) + "\"";
+            }
 
             ProcessStartInfo startInfo = new ProcessStartInfo
             {
                 FileName = nodeExe,
-                Arguments = "\"" + bootstrap + "\"",
+                Arguments = bootstrapArguments,
                 WorkingDirectory = appHome,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -177,6 +187,8 @@ internal static class Program
             startInfo.EnvironmentVariables["TMS_AUTOMATION_APP_ROOT"] = appRoot;
             startInfo.EnvironmentVariables["TMS_AUTOMATION_LAUNCHER_DATA_DIR"] = dataDir;
             startInfo.EnvironmentVariables["TMS_AUTOMATION_APP_NAME"] = "TOS-Automation-Helper";
+            startInfo.EnvironmentVariables["TOS_AUTOMATION_MODULE_UPDATES"] = "1";
+            startInfo.EnvironmentVariables["TOS_AUTOMATION_MODULE_STARTUP_SYNC"] = "1";
 
             Process process = Process.Start(startInfo);
             if (process == null)
@@ -215,6 +227,23 @@ internal static class Program
             );
             return 1;
         }
+    }
+
+    private static string FindProtocolUrl(string[] args)
+    {
+        if (args == null)
+        {
+            return string.Empty;
+        }
+        foreach (string rawArg in args)
+        {
+            string arg = (rawArg ?? string.Empty).Trim();
+            if (arg.StartsWith("tos://", StringComparison.OrdinalIgnoreCase))
+            {
+                return arg;
+            }
+        }
+        return string.Empty;
     }
 
     private static void StopCompetingHelperProcesses(string currentAppHome)

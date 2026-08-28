@@ -47,7 +47,7 @@ const automationModuleManifestUrl = process.env.TOS_AUTOMATION_MODULE_MANIFEST_U
   || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
   || DEFAULT_AUTOMATION_MODULE_MANIFEST_URL
 const enableModuleUpdates = process.env.TOS_AUTOMATION_MODULE_UPDATES !== '0'
-const enableStartupModuleSync = process.env.TOS_AUTOMATION_MODULE_STARTUP_SYNC === '1'
+const enableStartupModuleSync = process.env.TOS_AUTOMATION_MODULE_STARTUP_SYNC !== '0'
 const moduleSyncIntervalMs = Math.max(
   Number(process.env.TOS_AUTOMATION_MODULE_SYNC_INTERVAL_MS || 15 * 60 * 1000),
   60 * 1000,
@@ -113,6 +113,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && (requestUrl.pathname === '/' || requestUrl.pathname === '/update')) {
       sendHtml(res, 200, renderUpdatePanelHtml())
+      return
+    }
+
+    if (req.method === 'GET' && requestUrl.pathname === '/module-update') {
+      sendHtml(res, 200, renderModuleUpdatePanelHtml())
       return
     }
 
@@ -1521,6 +1526,85 @@ function renderUpdatePanelHtml() {
     checkButton.addEventListener('click', checkStatus)
     downloadButton.addEventListener('click', downloadUpdate)
     checkStatus()
+  </script>
+</body>
+</html>`
+}
+
+function renderModuleUpdatePanelHtml() {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TOS 功能模块热更新</title>
+  <style>
+    :root { color-scheme: light; font-family: "Microsoft YaHei", system-ui, sans-serif; color: #17324d; background: #f3f7f9; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+    main { width: min(620px, 100%); background: #fff; border: 1px solid #d9e6ea; border-radius: 16px; box-shadow: 0 18px 48px rgba(15, 78, 75, .12); overflow: hidden; }
+    header { padding: 24px 28px 18px; border-bottom: 1px solid #e7eff2; }
+    h1 { margin: 0; font-size: 23px; }
+    p { margin: 8px 0 0; color: #667b8d; line-height: 1.7; }
+    section { padding: 24px 28px 28px; }
+    .pill { display: inline-flex; padding: 7px 12px; border-radius: 999px; background: #e8f7f3; color: #087f6f; font-weight: 700; }
+    .pill.error { background: #fff0f0; color: #c53b3b; }
+    .bar { height: 9px; margin: 22px 0; border-radius: 999px; overflow: hidden; background: #e6eff1; }
+    .bar span { display: block; width: 35%; height: 100%; border-radius: inherit; background: #13a38e; animation: move 1.2s ease-in-out infinite alternate; }
+    .bar.done span { width: 100%; animation: none; }
+    .bar.error span { width: 100%; animation: none; background: #e65b5b; }
+    #detail { white-space: pre-wrap; word-break: break-word; color: #536a7b; line-height: 1.75; }
+    @keyframes move { from { transform: translateX(-25%); } to { transform: translateX(210%); } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>TOS 功能模块热更新</h1>
+      <p>更新由本机小助手执行，不依赖业务网页访问本机端口。此窗口可安全关闭，启动时仍会自动同步。</p>
+    </header>
+    <section>
+      <span id="status" class="pill">正在同步</span>
+      <div id="bar" class="bar"><span></span></div>
+      <div id="detail">正在读取服务器模块清单并核对本机版本…</div>
+    </section>
+  </main>
+  <script>
+    const status = document.getElementById('status')
+    const bar = document.getElementById('bar')
+    const detail = document.getElementById('detail')
+    let finished = false
+
+    function render(payload) {
+      if (!payload || payload.running) return
+      const result = payload.lastResult || payload
+      if (!result || (!result.finishedAt && !result.modules && result.ok !== false)) return
+      finished = true
+      if (result.ok === false) {
+        status.textContent = '同步失败'
+        status.className = 'pill error'
+        bar.className = 'bar error'
+        detail.textContent = result.error || result.message || '功能模块热更新失败，请查看小助手日志。'
+        return
+      }
+      const modules = Array.isArray(result.modules) ? result.modules : []
+      const updated = modules.filter(item => /installed|updated|restarted/.test(String(item.status || ''))).length
+      const pending = Number(result.pendingRestart || 0)
+      status.textContent = pending > 0 ? '更新完成，等待空闲切换' : '更新完成'
+      bar.className = 'bar done'
+      detail.textContent = '已检查 ' + modules.length + ' 个模块，更新 ' + updated + ' 个。' + (pending > 0 ? '\n有 ' + pending + ' 个运行中的模块将在任务结束后自动切换。' : '\n所有模块均已同步到可用状态。')
+    }
+
+    async function poll() {
+      if (finished) return
+      try {
+        const response = await fetch('/api/modules/sync-status', { cache: 'no-store' })
+        render(await response.json())
+      } catch (error) {
+        detail.textContent = error && error.message ? error.message : String(error)
+      }
+      if (!finished) window.setTimeout(poll, 700)
+    }
+    poll()
   </script>
 </body>
 </html>`
