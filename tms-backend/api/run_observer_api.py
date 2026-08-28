@@ -739,7 +739,16 @@ async def write_portal_event(
         "payload": event_payload,
         "extensions": {},
     }
-    return await bridge.ingest_events([event])
+    try:
+        return await bridge.ingest_events([event])
+    except HTTPException as exc:
+        if exc.status_code == 503 and exc.detail == "运行监控服务尚未配置。":
+            return {
+                "ok": True,
+                "enabled": False,
+                "reason": "run_observer_not_configured",
+            }
+        raise
 
 
 @router.post("/run-observer/diagnostic-bundles")
@@ -836,7 +845,16 @@ async def write_portal_incident(
         "fingerprint": payload.fingerprint,
         "details": details,
     }
-    return await bridge.ingest_incidents([incident])
+    try:
+        return await bridge.ingest_incidents([incident])
+    except HTTPException as exc:
+        if exc.status_code == 503 and exc.detail == "运行监控服务尚未配置。":
+            return {
+                "ok": True,
+                "enabled": False,
+                "reason": "run_observer_not_configured",
+            }
+        raise
 
 
 @router.get("/admin/run-observer/model-config")

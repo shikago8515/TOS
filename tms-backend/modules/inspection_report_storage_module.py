@@ -567,6 +567,9 @@ def stored_file_payload(row: dict[str, Any]) -> dict[str, Any]:
         "bucket": row.get("bucket", ""),
         "objectKey": row.get("object_key", ""),
         "originalFilename": row.get("original_filename", ""),
+        "contentType": row.get("content_type", ""),
+        "fileSize": max(0, int(row.get("file_size") or 0)),
+        "sha256": row.get("sha256", ""),
         "downloadPath": f"/api/automation/run-files/{row['id']}/download" if row.get("id") else "",
     }
 

@@ -606,6 +606,27 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertEqual(pdf_reference["file_size"], 34)
         self.assertEqual(pdf_reference["content_type"], "application/pdf")
 
+    def test_artifact_reference_does_not_replace_real_metadata_with_empty_values(self) -> None:
+        cursor = MagicMock()
+
+        repository._insert_artifact_reference(
+            cursor,
+            "run-1",
+            {
+                "bucket": "tos-inspection-report-auto-download",
+                "object_key": "inspection-report-auto-download/run/0902769037.pdf",
+                "file_name": "0902769037.pdf",
+                "file_role": "inspection_report_pdf",
+                "content_type": "",
+                "file_size": 0,
+                "sha256": "",
+            },
+        )
+
+        query = cursor.execute.call_args.args[0]
+        self.assertIn("file_size = IF(VALUES(file_size) > 0", query)
+        self.assertIn("sha256 = IF(VALUES(sha256) <> ''", query)
+
     @patch("modules.download_center_service.retention.repository.finish_retention_run")
     @patch("modules.download_center_service.retention.repository.create_retention_run", return_value="run-dry")
     @patch("modules.download_center_service.retention.repository.read_retention_preview")

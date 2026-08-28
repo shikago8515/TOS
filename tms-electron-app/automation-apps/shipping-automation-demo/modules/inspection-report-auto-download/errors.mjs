@@ -3,6 +3,15 @@ export function formatInspectionReportAutoDownloadError(error) {
   const rawMessage = sanitizeInspectionReportAutomationErrorMessage(sourceMessage);
   const statusCode = Number(error?.statusCode || 500);
 
+  if (error?.noResults || error?.code === "TRADEBEYOND_REPORT_DATE_NO_RESULTS") {
+    return {
+      statusCode: 200,
+      stage: "TradeBeyond 筛选结果",
+      message: rawMessage || "当前筛选条件下没有验货报告。",
+      detail: "这属于业务空结果，不是小助手或服务器故障；请调整日期、验货人或工厂后重试。",
+    };
+  }
+
   if (/fileBase64|Excel|workbook|xlsx|xls|上传|文件/i.test(rawMessage)) {
     return {
       statusCode: statusCode >= 400 && statusCode < 500 ? statusCode : 400,
