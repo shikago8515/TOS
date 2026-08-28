@@ -1,3 +1,18 @@
+const releaseNoteTypes = [
+  { type: 'feat', section: '新增功能' },
+  { type: 'feature', section: '新增功能' },
+  { type: 'fix', section: '问题修复' },
+  { type: 'perf', section: '性能优化' },
+  { type: 'revert', section: '回退变更' },
+  { type: 'docs', section: '文档', hidden: true },
+  { type: 'style', section: '代码样式', hidden: true },
+  { type: 'chore', section: '维护', hidden: true },
+  { type: 'refactor', section: '代码重构', hidden: true },
+  { type: 'test', section: '测试', hidden: true },
+  { type: 'build', section: '构建调整', hidden: true },
+  { type: 'ci', section: '持续集成', hidden: true },
+]
+
 module.exports = {
   repositoryUrl: 'http://172.16.48.208:3001/luenthai-ai/TOS.git',
   tagFormat: 'v${version}',
@@ -31,6 +46,9 @@ module.exports = {
       '@semantic-release/release-notes-generator',
       {
         preset: 'conventionalcommits',
+        presetConfig: {
+          types: releaseNoteTypes,
+        },
       },
     ],
     [
@@ -63,7 +81,7 @@ module.exports = {
           'tms-electron-app/automation-apps/registry.json',
           'tms-electron-app/automation-apps/shipping-automation-demo/package.json',
         ],
-        message: 'chore(release): v${nextRelease.version} [skip ci]\n\n${nextRelease.notes}',
+        message: 'chore(release): 发布 v${nextRelease.version} [skip ci]\n\n${nextRelease.notes}',
       },
     ],
   ],

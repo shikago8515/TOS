@@ -47,6 +47,11 @@ npm run release:updates:push:dry-run
 - `perf:`、`refactor:`、`build:`、`ci:` 触发 patch 版本
 - `docs:`、`test:`、`chore:` 默认不触发产品版本
 
+类型与可选 scope 保留英文，冒号后的标题和正文使用中文，例如
+`feat(storage): 将处理文件镜像到公司归档存储`。创建合并提交时必须显式填写
+`chore(merge): 同步最新 Gitea main` 等中文标题，不使用 Git 自动生成的 `Merge ...` 英文标题。
+自动发布提交固定为 `chore(release): 发布 v...`，Release 和 CHANGELOG 分组使用中文。
+
 ```powershell
 git add <files>
 git commit -m "feat: 描述"

@@ -91,7 +91,7 @@ the frontend-specific implementation standard.
 
 ## Automation Helper Versioning
 
-- Every automation-helper capability change must be covered by a Conventional Commit so `semantic-release` can bump the shared product version in `app-version.json`, `tms-electron-app/package.json`, and `tms-backend/app_version.py` before release.
+- 每项 automation-helper 能力变更都必须使用标题为中文的 Conventional Commit，使 `semantic-release` 能在发布前递增 `app-version.json`、`tms-electron-app/package.json` 和 `tms-backend/app_version.py` 中的共享产品版本。
 - Installer artifacts must include the version in the filename, for example `TOS-Desktop-Setup.<version>.exe`, `TOS-Desktop-Full-Setup.<version>.exe`, and `TOS-Automation-Helper-Setup.<version>.exe`.
 - Browser pages that depend on local helper endpoints must compare the local helper version from `127.0.0.1:3210/health` with the expected frontend version.
 - If the local helper version is missing or behind, the page must show a user-facing update dialog with current version, expected version, and a download action.

@@ -92,6 +92,13 @@ npm run check:changed
 
 用户可见改动默认使用 Conventional Commits，由 Gitea `main` push 后的 `semantic-release` 自动递增版本；开发阶段可先预演：
 
+提交类型和可选 scope 为了兼容自动版本分析继续使用英文，冒号后的标题和正文必须使用中文，例如
+`feat(storage): 将处理文件镜像到公司归档存储`。创建合并提交时显式使用
+`chore(merge): 同步最新 Gitea main` 等中文标题，不接受 Git 自动生成的 `Merge ...` 英文标题。
+`semantic-release` 生成的 Gitea Release 与 `CHANGELOG.md` 使用“新增功能”“问题修复”“性能优化”
+和“回退变更”等中文分组，自动发布提交使用 `chore(release): 发布 v...`。历史 commit、release 和 tag
+保持不可变，不为语言统一改写。
+
 ```powershell
 npm run release:dry-run
 ```
@@ -156,6 +163,8 @@ tms-frontend/src/shared/version/releaseNotes.json
 - 普通用户可见改动通过 Conventional Commits 进入 `semantic-release`，由 Gitea `main` push 后自动生成版本号、`CHANGELOG.md`、Git tag 和当前版本 `releaseNotes.json`。
 - `semantic-release` 同时生成当前版本发布档案 `tms-frontend/src/shared/version/releaseManifest.json`，记录 version、tag、gitSha、releaseDate、channel、releaseNotes 和构建产物占位。
 - `feat:` 进入 `added`，`fix:` 进入 `fixed`，`perf:`、`refactor:`、`build:`、`ci:` 等进入 `improved`。
+- Conventional Commit 的类型和 scope 可保留英文，冒号后的描述必须使用中文；库名、API、字段名、版本号和错误原文可以保留英文。
+- Gitea Release 与 `CHANGELOG.md` 的分组标题必须由发布配置生成中文，不在发布后手工翻译；合并提交也必须显式填写中文标题。
 - 文档、测试和规则清理默认不手改 `releaseNotes.json`，也不运行 `version:bump`。
 - 本地需要指定版本时使用 `npm run version:set -- <version>`；指定后必须确认 `releaseNotes.json.version` 等于 `app-version.json`，且当前版本说明不带上一版本遗留条目。
 - 服务器发布包仍会校验 `releaseNotes.json` 至少有一个 `added`、`improved` 或 `fixed` 条目。

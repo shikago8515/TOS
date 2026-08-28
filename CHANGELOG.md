@@ -1,3 +1,21 @@
+## [1.0.0-beta.3.186](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.185...v1.0.0-beta.3.186) (2026-08-27)
+
+### 新增功能
+
+* **release:** 统一代码注释与发布中文规范 ([d17d1a7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d17d1a7b6088759d9c6d2997205009da9833ff7e))
+
+## [1.0.0-beta.3.185](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.184...v1.0.0-beta.3.185) (2026-08-27)
+
+### Features
+
+* **storage:** secure cross-site process archive edge ([66caddd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/66cadddda552d33b9f8cffc18923447b510d74ec))
+
+## [1.0.0-beta.3.184](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.183...v1.0.0-beta.3.184) (2026-08-27)
+
+### Bug Fixes
+
+* 修复验货报告断点能力透传 ([dcf4f7b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dcf4f7b8e614d84f018e17136912f79e796e3c7a))
+
 ## [1.0.0-beta.3.183](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.182...v1.0.0-beta.3.183) (2026-08-27)
 
 ### Features

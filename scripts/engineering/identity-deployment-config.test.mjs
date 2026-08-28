@@ -51,8 +51,8 @@ test('identity proxy locations explicitly disable inherited outer authentication
   const source = await readDeploymentFile('nginx-identity.locations.conf')
   const rateLimitSource = await readDeploymentFile('nginx-identity-rate-limit.http.conf')
 
-  assert.deepEqual(directiveValues(source, 'auth_request'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
-  assert.deepEqual(directiveValues(source, 'auth_basic'), ['off', 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'off'])
+  assert.deepEqual(directiveValues(source, 'auth_request'), Array(11).fill('off'))
+  assert.deepEqual(directiveValues(source, 'auth_basic'), Array(11).fill('off'))
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
   assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
   assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
@@ -199,6 +199,55 @@ test('automation helpers can anonymously read only the global manifest and exact
   assert.deepEqual(directiveValues(installerRoutes, 'proxy_set_header X-TOS-Workspace-Codes'), ['""'])
   assert.match(installerRoutes, /limit_except\s+GET\s*\{\s*deny\s+all;/)
   assert.doesNotMatch(installerRoutes, /location\s+\^~\s+\/tos\/desktop-api\/api\/system\/config\//)
+})
+
+test('cross-site process archives expose only token-protected exact POST routes', async () => {
+  const source = await readDeploymentFile('nginx-identity.locations.conf')
+  const routePairs = [
+    [
+      '/tos/desktop-api/api/process-history/source-files',
+      'http://127.0.0.1:18000/api/process-history/source-files',
+    ],
+    [
+      '/tos/desktop-api/api/process-history/result-files',
+      'http://127.0.0.1:18000/api/process-history/result-files',
+    ],
+  ]
+
+  for (const [publicPath, upstream] of routePairs) {
+    const body = locationBody(source, '=', publicPath)
+    assert.deepEqual(directiveValues(body, 'auth_request'), ['off'])
+    assert.deepEqual(directiveValues(body, 'auth_basic'), ['off'])
+    assert.deepEqual(directiveValues(body, 'client_max_body_size'), ['128m'])
+    assert.deepEqual(directiveValues(body, 'proxy_pass'), [upstream])
+    assert.deepEqual(directiveValues(body, 'proxy_set_header Authorization'), ['""'])
+    assert.deepEqual(directiveValues(body, 'proxy_set_header Cookie'), ['""'])
+    assert.deepEqual(
+      directiveValues(body, 'proxy_set_header X-TOS-History-Write-Token'),
+      ['$http_x_tos_history_write_token'],
+    )
+    assert.match(body, /limit_except\s+POST\s*\{\s*deny\s+all;/)
+
+    for (const header of [
+      'X-TOS-User-Id',
+      'X-TOS-Tenant-Id',
+      'X-TOS-Username',
+      'X-TOS-Roles',
+      'X-TOS-Permissions',
+      'X-TOS-Workspace-Codes',
+      'X-TOS-Proxy-Secret',
+      'X-TOS-Gateway-Secret',
+      'Remote-User',
+      'X-Forwarded-User',
+    ]) {
+      assert.deepEqual(directiveValues(body, `proxy_set_header ${header}`), ['""'])
+    }
+  }
+
+  assert.doesNotMatch(
+    activeConfiguration(source),
+    /location\s+\^~\s+\/tos\/desktop-api\/api\/process-history\//,
+  )
 })
 
 test('Shipping executor checkpoint writes use only a scoped capability boundary', async () => {

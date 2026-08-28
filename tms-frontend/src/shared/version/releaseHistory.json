@@ -290,6 +290,36 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.186",
+    "version": "1.0.0-beta.3.186",
+    "releaseDate": "2026-08-27",
+    "category": "improved",
+    "pageName": "版本发布",
+    "pagePath": "/release-updates",
+    "title": "发布 v1.0.0-beta.3.186",
+    "description": "发布 v1.0.0-beta.3.186；通道：beta.3；提交：d17d1a7b6088759d9c6d2997205009da9833ff7e；发布说明：统一代码注释与发布中文规范。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.185",
+    "version": "1.0.0-beta.3.185",
+    "releaseDate": "2026-08-27",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.185",
+    "description": "Release v1.0.0-beta.3.185. Channel: beta.3. Commit: 5bf23123727b6d08796c60b7cc60b5171d22951c. Release notes: secure cross-site process archive edge."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.184",
+    "version": "1.0.0-beta.3.184",
+    "releaseDate": "2026-08-27",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.184",
+    "description": "Release v1.0.0-beta.3.184. Channel: beta.3. Commit: 0a0d3474d2ae287fdebb3726cf02703dfb8ab0d2. Release notes: 修复验货报告断点能力透传."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.183",
     "version": "1.0.0-beta.3.183",
     "releaseDate": "2026-08-27",

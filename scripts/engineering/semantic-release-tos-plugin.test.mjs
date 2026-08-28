@@ -47,8 +47,8 @@ test('builds maintenance announcement without popup by default', () => {
     version: nextRelease.version,
     releaseDate: '2026-06-22',
     commits: [
-      { subject: 'fix: correct footer copy', message: 'fix: correct footer copy' },
-      { subject: 'perf: reduce API payload', message: 'perf: reduce API payload' },
+      { subject: 'fix: 修正页脚文案', message: 'fix: 修正页脚文案' },
+      { subject: 'perf: 减少 API 响应体积', message: 'perf: 减少 API 响应体积' },
     ],
   })
   const announcement = buildTosReleaseAnnouncement({
@@ -63,8 +63,8 @@ test('builds maintenance announcement without popup by default', () => {
   assert.equal(announcement.showPopup, false)
   assert.equal(announcement.level, 'maintenance')
   assert.deepEqual(announcement.groups, [
-    { title: '优化', icon: 'activity', items: ['reduce API payload'] },
-    { title: '修复', icon: 'check-circle', items: ['correct footer copy'] },
+    { title: '优化', icon: 'activity', items: ['减少 API 响应体积'] },
+    { title: '修复', icon: 'check-circle', items: ['修正页脚文案'] },
   ])
 })
 
@@ -73,7 +73,7 @@ test('allows release popup override for maintenance releases', () => {
     version: nextRelease.version,
     releaseDate: '2026-06-22',
     commits: [
-      { subject: 'fix: correct footer copy', message: 'fix: correct footer copy' },
+      { subject: 'fix: 修正页脚文案', message: 'fix: 修正页脚文案' },
     ],
     showPopupOverride: '1',
   })
@@ -196,10 +196,10 @@ test('prepare syncs TOS version files and current release notes', async () => {
     version: nextRelease.version,
     releaseDate: '2026-06-22',
     category: 'improved',
-    pageName: 'Version Release',
+    pageName: '版本发布',
     pagePath: '/release-updates',
-    title: 'Release v0.9.8-beta.3.29',
-    description: 'Release v0.9.8-beta.3.29. Channel: beta.3. Commit: abc123semanticrelease. Release notes: 添加自动发布链路；优化发布包生成；修复版本记录读取.',
+    title: '发布 v0.9.8-beta.3.29',
+    description: '发布 v0.9.8-beta.3.29；通道：beta.3；提交：abc123semanticrelease；发布说明：添加自动发布链路；优化发布包生成；修复版本记录读取。',
   })
 })
 

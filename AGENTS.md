@@ -60,7 +60,7 @@
 3. 新代码必须有清晰类型：TypeScript 禁止无理由 `any`；Python 新增函数必须写参数和返回值类型提示；API 请求、响应和文件处理结果不得用含糊结构绕过契约。
 4. 旧恢复源码中超长函数、CommonJS 或历史结构不要求一次性重写；只在触及相关逻辑时做局部、可验证的改善。
 5. 命名必须表达业务含义，避免 `temp`、`data2`、`handleThing` 这类无法说明职责的名称；已有历史命名只在触及相关逻辑且风险可控时局部改善。
-6. 复杂业务逻辑、边界条件、安全处理和非显然实现添加中文注释；自解释代码不加空洞注释。
+6. 新增或修改的业务代码注释、`TODO` / `FIXME`、边界条件、安全处理和非显然实现说明使用中文；自解释代码不加空洞注释。库名、API 名、协议字段、错误原文、引用的上游注释和自动生成内容可保留英文，不为统一语言批量翻译未触及的历史代码。
 7. 生产代码不要新增 `console.log()` 或 `print()`。Electron/Node 脚本可保留现有命令行输出风格；后端应使用项目已有日志或诊断返回方案。
 8. 文件、数据库连接、浏览器实例、临时目录、网络请求等资源必须及时释放，优先使用语言或项目已有的自动资源管理方式。
 9. 所有外部输入进入文件路径、命令、数据库、HTML、日志或下载响应前，必须按场景做校验、转义或脱敏；不得新增内部异常细节直出给用户。
@@ -226,6 +226,7 @@
 10. TOS 产品版本由 Gitea `main` 上的 `semantic-release` 基于最新 TOS `v*` tag 和 Conventional Commits 计算。功能分支显示旧版本通常表示分支基线落后，不表示需要在分支上自行递增版本。
 11. 手工对齐版本前必须取得可核验的 Gitea release/tag、commit、发布日期和 release notes；不得根据页面记录排序、模块版本或记忆猜测版本。手工对齐后必须检查 `version:set` 的完整 diff，避免把独立模块热更新版本误写成产品版本。
 12. 版本链路改动至少运行 `npm run test:version`、后端 app/release-updates 专项测试、`npm run release:updates:check-local` 和 `npm run server:package:dry-run`；重启本地后端后再运行 `npm run check:backend-version`，确认根接口与 `/api/release-updates` 都返回当前产品版本。
+13. Conventional Commit 的类型与可选 scope 保留机器可识别的英文，冒号后的标题和正文必须使用中文；`semantic-release` 生成的 Gitea Release、`CHANGELOG.md` 分组标题和自动发布提交说明也必须使用中文。技术标识、版本号和错误原文可保留英文，历史 release/tag 不回写。
 
 ## Electron、自动化和发布规则
 
@@ -346,7 +347,7 @@ node scripts/verify-release-package.js
 1. 默认从 `gitea/main` 更新主线，除非用户明确要求处理历史远端，否则不以其他远端作为主线。
 2. 新任务先执行 `git fetch gitea main --prune`，再从最新 `gitea/main` 创建 `codex/<topic>` 分支；继续已有分支时，在工作区 clean 的前提下 `git rebase gitea/main`。
 3. 新功能或项目规则改动使用 `codex/` 前缀分支，例如 `codex/update-tos-agents-rules`。
-4. 提交信息使用 `类型: 描述`，例如 `docs: 添加 TOS AI 协作规则`。
+4. 提交信息使用 Conventional Commits。类型和可选 scope 保留英文，冒号后的标题及正文使用中文，例如 `feat(storage): 将处理文件镜像到公司归档存储`、`docs: 添加 TOS AI 协作规则`。创建合并提交时必须显式填写中文标题，例如 `chore(merge): 同步最新 Gitea main`；不得直接采用 Git 自动生成的 `Merge ...` 英文标题。
 5. 每次提交只包含一个功能或一个明确规则改动。
 6. 未经用户明确要求，不执行 `git add`、`commit`、`pull`、`merge`、`rebase`、`reset`、`force push`、删除分支或发布操作。
 7. 推送 `main` 遇到远端更新或非 fast-forward 拒绝时，按“日常开发验证分层”的主线推送验证节流规则处理：先看新增提交影响面，再决定针对性补测、专项测试或是否需要升级到 `npm run check:quick`。
