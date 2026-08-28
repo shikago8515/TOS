@@ -2,7 +2,10 @@ import {
   isSampleAutomationRoute,
   moduleDefinition,
 } from "./module-definition.mjs";
-import { prepareSampleAutomationRequest } from "./request.mjs";
+import {
+  prepareSampleAutomationRequest,
+  prepareSampleAutomationWorkbook,
+} from "./request.mjs";
 import { runSampleModuleWorkflow } from "./workflow.mjs";
 
 export { isSampleAutomationRoute, moduleDefinition };
@@ -12,6 +15,18 @@ export function createSampleAutomation(deps) {
     moduleDefinition,
     async handleRequest(body) {
       try {
+        if (body?.preflightOnly === true) {
+          const workbook = prepareSampleAutomationWorkbook(body, deps);
+          return {
+            statusCode: 200,
+            body: {
+              ok: true,
+              preflightOnly: true,
+              message: `Excel 前置校验通过，共 ${workbook.validation.rowCount} 行业务数据。`,
+              validation: workbook.validation,
+            },
+          };
+        }
         const request = prepareSampleAutomationRequest(body, deps);
         const result = await runSampleModuleWorkflow(request, deps);
         return {
@@ -28,6 +43,7 @@ export function createSampleAutomation(deps) {
             inputMode: "sample-automation",
             generatedAt: new Date().toISOString(),
             message: error instanceof Error ? error.message : String(error || "样品自动化执行失败。"),
+            validation: error?.validation || null,
           },
         };
       }

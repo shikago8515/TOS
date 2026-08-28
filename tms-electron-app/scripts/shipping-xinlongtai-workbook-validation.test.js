@@ -57,3 +57,56 @@ test('Xinlongtai workbook validation reports row, column, current value, and exp
     },
   )
 })
+
+test('Shipping workbook preflight blocks missing equipment and invoice values before the browser starts', async () => {
+  const { assertValidShippingWorkbookRows } = await import(moduleUrl)
+
+  assert.throws(
+    () => assertValidShippingWorkbookRows([
+      {
+        rowIndex: 2,
+        changeEquipmentId: '1144',
+        poNo: '0902914688',
+        cartons: '1',
+        issueDate: '8/31/26',
+        invoiceNumber: '10-08-26-1144',
+      },
+      {
+        rowIndex: 3,
+        changeEquipmentId: '',
+        poNo: '0902914652',
+        cartons: '2',
+        issueDate: '8/31/26',
+        invoiceNumber: '',
+      },
+    ], { automationId: 'shipping-automation' }),
+    (error) => {
+      assert.equal(error.statusCode, 400)
+      assert.equal(error.code, 'SHIPPING_WORKBOOK_VALIDATION_FAILED')
+      assert.equal(error.validation.rowCount, 2)
+      assert.equal(error.validation.errorCount, 2)
+      assert.match(error.message, /第 3 行.*change equipment ID.*不能为空/)
+      assert.match(error.message, /第 3 行.*inv number.*不能为空/)
+      assert.match(error.message, /任务尚未启动/)
+      return true
+    },
+  )
+})
+
+test('Shipping workbook preflight accepts complete rows and returns a summary', async () => {
+  const { assertValidShippingWorkbookRows } = await import(moduleUrl)
+  const validation = assertValidShippingWorkbookRows([
+    {
+      rowIndex: 2,
+      changeEquipmentId: '1144',
+      poNo: '0902914688',
+      cartons: '1',
+      issueDate: '8/31/26',
+      invoiceNumber: '10-08-26-1144',
+    },
+  ], { automationId: 'shipping-automation' })
+
+  assert.equal(validation.ok, true)
+  assert.equal(validation.rowCount, 1)
+  assert.equal(validation.errorCount, 0)
+})

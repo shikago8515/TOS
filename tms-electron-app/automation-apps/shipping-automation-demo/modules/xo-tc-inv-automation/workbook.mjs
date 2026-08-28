@@ -97,6 +97,12 @@ export function parseTcInvWorkbookPayload(body, deps) {
 
   const factories = collectFactories(normalizedRows);
   const poddDatesByInvoice = collectPoddDatesByInvoice(normalizedRows);
+  const validation = assertXoTcInvWorkbookCompleteness({
+    headerInfo,
+    invoiceNumbers,
+    normalizedRows,
+    poddDatesByInvoice,
+  });
   const firstPoddDate = invoiceNumbers.length > 0 ? poddDatesByInvoice[invoiceNumbers[0]] || "" : "";
 
   return {
@@ -110,8 +116,90 @@ export function parseTcInvWorkbookPayload(body, deps) {
     rowCount: normalizedRows.length,
     rows: normalizedRows,
     sheetName,
+    validation,
     warnings: buildWorkbookWarnings(factories, invoiceNumbers, normalizedRows),
   };
+}
+
+export function validateXoTcInvWorkbookCompleteness({
+  headerInfo,
+  invoiceNumbers,
+  normalizedRows,
+  poddDatesByInvoice,
+}) {
+  const errors = [];
+  if (Number(headerInfo?.poddColumn ?? -1) < 0) {
+    errors.push(createValidationError(Number(headerInfo?.rowIndex || 1), "Submission/PODD", "", "缺少必需表头"));
+  }
+  if (Number(headerInfo?.poColumn ?? -1) < 0) {
+    errors.push(createValidationError(Number(headerInfo?.rowIndex || 1), "PO no.", "", "缺少必需表头"));
+  }
+
+  for (const invoiceNumber of invoiceNumbers) {
+    const invoiceRows = normalizedRows.filter((row) => row.groupInvoiceNumber === invoiceNumber || row.invoiceNumber === invoiceNumber);
+    const firstRow = invoiceRows[0];
+    if (!poddDatesByInvoice[invoiceNumber]) {
+      const rawPodd = firstRow?.poddSourceHeader
+        ? String(firstRow.originalRow?.[firstRow.poddSourceHeader] ?? "").trim()
+        : "";
+      errors.push(createValidationError(
+        Number(firstRow?.rowIndex || 0),
+        firstRow?.poddSourceHeader || "Submission/PODD",
+        rawPodd,
+        rawPodd ? "不是有效日期" : `发票 ${invoiceNumber} 的交期不能为空`,
+      ));
+    }
+    if (!invoiceRows.some((row) => row.poNumber)) {
+      errors.push(createValidationError(
+        Number(firstRow?.rowIndex || 0),
+        headerInfo?.headers?.[headerInfo.poColumn] || "PO no.",
+        "",
+        `发票 ${invoiceNumber} 至少需要一个 PO`,
+      ));
+    }
+  }
+
+  for (const row of normalizedRows) {
+    if (row.upchargeRawValue && !isValidCurrencyInput(row.upchargeRawValue)) {
+      errors.push(createValidationError(row.rowIndex, row.upchargeSourceHeader, row.upchargeRawValue, "必须是有效金额"));
+    } else if (SUPPORTED_CHARGE_CODES.has(row.effectiveChargeCode) && !row.upchargeRawValue) {
+      errors.push(createValidationError(
+        row.rowIndex,
+        row.upchargeSourceHeader || "upcharge $ total",
+        "",
+        `费用类型 ${row.effectiveChargeCode} 的金额不能为空；无费用时请同时留空费用类型`,
+      ));
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    automationId: "xo-tc-inv-automation",
+    rowCount: normalizedRows.length,
+    invoiceCount: invoiceNumbers.length,
+    errorCount: errors.length,
+    requiredFields: ["Inv No", "Submission/PODD", "PO no.", "Charge Code", "upcharge $ total"],
+    errors,
+  };
+}
+
+export function assertXoTcInvWorkbookCompleteness(input) {
+  const validation = validateXoTcInvWorkbookCompleteness(input);
+  if (validation.ok) return validation;
+  const visibleErrors = validation.errors.slice(0, 8).map((item) => {
+    const location = item.rowIndex ? `第 ${item.rowIndex} 行` : "Excel";
+    const valueText = item.value ? `当前值“${truncateValidationValue(item.value)}”${item.reason}` : item.reason;
+    return `${location}“${item.column}”${valueText}`;
+  });
+  const remaining = Math.max(0, validation.errorCount - visibleErrors.length);
+  const error = new Error(
+    `XO TC INV Excel 前置校验未通过：${visibleErrors.join("；")}${remaining ? `；另有 ${remaining} 处错误` : ""}。`
+    + "请补齐发票号、Submission/PODD、PO 和费用字段后重试。任务尚未启动，Infor Nexus 未执行。",
+  );
+  error.statusCode = 400;
+  error.code = "XO_TC_INV_WORKBOOK_VALIDATION_FAILED";
+  error.validation = validation;
+  throw error;
 }
 
 function assertWorkbookPayload(body) {
@@ -286,6 +374,7 @@ function normalizeSorRow(rowValues, headerInfo, rowIndex) {
     rowIndex,
     upchargeAmount,
     upchargeInputValue: formatCurrencyAmount(upchargeAmount),
+    upchargeRawValue: amountText,
     upchargeSourceHeader: headerInfo.headers[headerInfo.amountColumn] || "",
     zaddAmount: isZaddCharge ? upchargeAmount : 0,
     zdocAmount: isZdocCharge ? upchargeAmount : 0,
@@ -499,6 +588,33 @@ function normalizeAmount(value) {
   const parsed = Number(numericText);
   if (!Number.isFinite(parsed)) return 0;
   return roundCurrency(isParenthesizedNegative ? -Math.abs(parsed) : parsed);
+}
+
+function isValidCurrencyInput(value) {
+  const text = normalizeCellValue(value);
+  if (!text) return true;
+  const negative = /^\(.*\)$/.test(text);
+  const normalized = text
+    .replace(/\b(?:USD|RMB|CNY|HKD)\b/gi, "")
+    .replace(/[,$￥¥\s]/g, "")
+    .replace(/[()]/g, "");
+  if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) return false;
+  const parsed = Number(normalized);
+  return Number.isFinite(negative ? -Math.abs(parsed) : parsed);
+}
+
+function createValidationError(rowIndex, column, value, reason) {
+  return {
+    rowIndex: Number(rowIndex || 0),
+    column: String(column || "").trim(),
+    value: String(value ?? "").trim(),
+    reason,
+  };
+}
+
+function truncateValidationValue(value) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  return text.length > 40 ? `${text.slice(0, 37)}...` : text;
 }
 
 function roundCurrency(value) {

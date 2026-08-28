@@ -48,7 +48,11 @@ test("PDF summary request keeps its own input mode and local checkpoint context"
     createShippingPreviewPdfRunDirectory: () => "",
     extractPoRowsFromWorkbookPayload: () => [{
       poNo: "0902806223",
+      changeEquipmentId: "1111",
       cartons: "",
+      issueDate: "2026-07-23",
+      invoiceNumber: "INV-1111",
+      rowIndex: 2,
       originalRow: { "No. of Carton": "3" },
     }],
     normalizeUploadFileName: () => "summary.xlsx",

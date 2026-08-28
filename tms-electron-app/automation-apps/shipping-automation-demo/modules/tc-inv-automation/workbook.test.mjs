@@ -58,6 +58,7 @@ test("recognizes qualified ZADD headers and prefers the non-empty matching colum
       ZADD: "",
       "ZADD Amount (USD)": "1,234.56 USD",
       "Other Cost (USD)": "10.00",
+      PODD: "2026-07-15",
     },
     {
       "Invoice#": "Grand Total:",
@@ -76,7 +77,7 @@ test("recognizes qualified ZADD headers and prefers the non-empty matching colum
 
 test("uses a Grand Total row once instead of adding detail and total together", () => {
   const result = parseRows([
-    { "Invoice#": "10-07-26-0903", "ZADD USD": "20.00" },
+    { "Invoice#": "10-07-26-0903", "ZADD USD": "20.00", PODD: "2026-07-15" },
     { "Invoice#": "", "ZADD USD": "30.00" },
     { "Invoice#": "Grand Total", "ZADD USD": "50.00" },
   ]);
@@ -88,9 +89,9 @@ test("uses a Grand Total row once instead of adding detail and total together", 
 
 test("keeps ZADD, ZDOC and ZEQS totals isolated across adjacent invoices", () => {
   const result = parseRows([
-    { "Invoice#": "10-07-26-0904", ZADD: "10", ZDOC: "", ZEQS: "" },
+    { "Invoice#": "10-07-26-0904", ZADD: "10", ZDOC: "", ZEQS: "", PODD: "2026-07-15" },
     { "Invoice#": "TOTAL", ZADD: "10", ZDOC: "", ZEQS: "" },
-    { "Invoice#": "10-07-26-0905", ZADD: "", ZDOC: "20", ZEQS: "30" },
+    { "Invoice#": "10-07-26-0905", ZADD: "", ZDOC: "20", ZEQS: "30", PODD: "2026-07-16" },
     { "Invoice#": "TOTAL", ZADD: "", ZDOC: "20", ZEQS: "30" },
   ]);
 
@@ -120,4 +121,19 @@ test("parses 500 invoices with qualified amount headers", () => {
     assert.equal(adjustment.zdocInputValue, "2.00");
     assert.equal(adjustment.zeqsInputValue, "3.25");
   }
+});
+
+test("blocks an invoice whose PODD is missing before automation starts", () => {
+  assert.throws(
+    () => parseRows([
+      { "Invoice#": "10-07-26-0999", ZADD: "10", PODD: "" },
+    ]),
+    (error) => {
+      assert.equal(error.statusCode, 400);
+      assert.equal(error.code, "TC_INV_WORKBOOK_VALIDATION_FAILED");
+      assert.match(error.message, /发票 10-07-26-0999 的交期不能为空/);
+      assert.match(error.message, /任务尚未启动/);
+      return true;
+    },
+  );
 });

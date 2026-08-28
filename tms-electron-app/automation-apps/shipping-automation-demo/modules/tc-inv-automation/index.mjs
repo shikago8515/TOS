@@ -37,8 +37,19 @@ export function createTcInvAutomation(deps) {
 
   async function handleRequest(body) {
     const requestMode = body?.executionMode === "request";
-    const credentials = resolveCredentials(body);
     const workbook = parseTcInvWorkbookPayload(body, deps);
+    if (body?.preflightOnly === true) {
+      return {
+        statusCode: 200,
+        body: {
+          ok: true,
+          preflightOnly: true,
+          message: `Excel 前置校验通过，共 ${workbook.validation.invoiceCount} 张发票、${workbook.validation.rowCount} 行数据。`,
+          validation: workbook.validation,
+        },
+      };
+    }
+    const credentials = resolveCredentials(body);
     const inputFileName = normalizeUploadFileName(body);
     const headless = resolveRunHeadless(body, config);
     const downloadPreviewPdf = resolveDownloadPreviewPdf(body);

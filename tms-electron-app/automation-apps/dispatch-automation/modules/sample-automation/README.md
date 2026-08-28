@@ -8,6 +8,8 @@
 - Shipping Order PDF 批量识别：先在独立 Python 后端提取 `Purchase Order` 与 `No. of Carton`，由用户在弹窗按批次补齐 `PODD DATE` 和 `inv number` 并确认；确认时将 `Purchase Order` 映射为 `PO NUMBER`、将 `No. of Carton` 映射为 `cartons`，最终按参考模板顺序生成并存档 `change equipment ID`、`PO NUMBER`、`cartons`、`PODD DATE`、`inv number` 五列 Excel。模板中的 `QTY` 等缺失字段不生成。
 - PDF 确认 Excel 按 `YYYY-MM-DD-样品自动化.xlsx` 命名；同一天重复生成时依次追加 `-1`、`-2`。
 
+开始执行前，前端先用同一执行路由发送 `preflightOnly=true`。执行器逐行校验 `change equipment ID`、`PO NUMBER`、`PODD DATE`、`inv number`，并校验已填写的 `cartons` 必须为正整数；正式执行入口会再次校验，未通过时不会注册 active run 或启动 Infor Nexus。
+
 PDF 分批规则：每份 PDF 内，任何非空 `No. of Carton` 都开始一个新批次，空白行沿用上一批。设备号从 `1111` 开始，在全部上传 PDF 中连续递增；切换 PDF 后必须先遇到非空箱数，不能继承上一份 PDF 的批次。
 
 ## 独立边界

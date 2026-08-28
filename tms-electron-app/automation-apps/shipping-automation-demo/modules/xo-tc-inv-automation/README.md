@@ -15,6 +15,8 @@
 
 ## 当前实现
 
+前端在创建运行记录前先用同一执行路由发送 `preflightOnly=true`。执行器会按发票校验 Invoice、Submission/PODD、PO、费用类型和金额格式；正式执行入口会再次执行相同校验，未通过时不会注册 active run 或启动 Infor Nexus。费用类型和金额同时为空仍保留现有 no-charge 分支。
+
 1. 接收前端上传的 XO TC INV Excel，优先读取 `SOR` Sheet，否则自动寻找表头。
 2. 识别 Invoice、Charge Code、Amount、PODD 和 PO；按 Invoice 分别聚合 ZADD、ZDOC、ZEQS 金额。
 3. 复用 Shipping 执行器的 Infor Nexus 登录逻辑，进入 Invoices 后逐票搜索并打开精确 Invoice。

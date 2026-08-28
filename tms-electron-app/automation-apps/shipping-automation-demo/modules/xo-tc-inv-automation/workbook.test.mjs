@@ -121,10 +121,10 @@ test("recognizes the uploaded SOR ZDOC amount instead of treating it as no-charg
 
 test("aggregates ZADD ZDOC and ZEQS separately for one invoice", () => {
   const rows = [
-    ["Inv No", "Charge Code", "upcharge $ total", "PO no."],
-    ["INV-MULTI-001", "ZADD", 25.5, "PO-1"],
-    ["", "ZDOC", 100, "PO-2"],
-    ["", "ZEQS", 300.25, "PO-3"],
+    ["Inv No", "Charge Code", "upcharge $ total", "PO no.", "Submission"],
+    ["INV-MULTI-001", "ZADD", 25.5, "PO-1", "2026-07-20"],
+    ["", "ZDOC", 100, "PO-2", "2026-07-20"],
+    ["", "ZEQS", 300.25, "PO-3", "2026-07-20"],
   ];
 
   const result = parseTcInvWorkbookPayload(
@@ -159,5 +159,29 @@ test("stops before browser automation when a non-empty unsupported charge is pre
       { xlsx: createFakeXlsx(rows) },
     ),
     /未支持的费用类型：ZEQT.*避免漏加金额/,
+  );
+});
+
+test("stops before browser automation when an invoice PODD is missing", () => {
+  const rows = [
+    ["Inv No", "Charge Code", "upcharge $ total", "PO no.", "Submission"],
+    ["INV-MISSING-DATE-001", "ZEQS", 20, "PO-1", ""],
+  ];
+
+  assert.throws(
+    () => parseTcInvWorkbookPayload(
+      {
+        fileBase64: Buffer.from("fake workbook").toString("base64"),
+        fileName: "missing-podd.xlsx",
+      },
+      { xlsx: createFakeXlsx(rows) },
+    ),
+    (error) => {
+      assert.equal(error.statusCode, 400);
+      assert.equal(error.code, "XO_TC_INV_WORKBOOK_VALIDATION_FAILED");
+      assert.match(error.message, /发票 INV-MISSING-DATE-001 的交期不能为空/);
+      assert.match(error.message, /任务尚未启动/);
+      return true;
+    },
   );
 });

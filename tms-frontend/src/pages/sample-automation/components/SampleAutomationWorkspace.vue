@@ -456,6 +456,7 @@ import {
   getAutomationHelperUpdateMessage,
   getLocalAutomationBackendBaseUrl,
   hasElectronAutomationSupport, isLocalExecutorBusy, launchAutomationConsole, openAutomationHelperDownload,
+  preflightAutomationWorkbook,
   primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth,
   recordWebAutomationEvent, stopAutomationConsole,
 } from '../../web-automation/webAutomationApi'
@@ -1549,7 +1550,11 @@ async function runShipping(): Promise<void> {
   persistPreviewPdfDirectory()
   const file = selectedFile.value as File; sending.value = true; beginStartupProgress('business'); startActiveRunStatePolling(); statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; shippingArtifactLinks.value = null; previewPdfSavedPaths.value = []; previewPdfResults.value = []; previewPdfResultMessage.value = ''; lastRawResponse.value = ''; message.value = ''
   try {
-    const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload()
+    const fb64 = await fileToBase64(file)
+    statusLabel.value = '校验中'; statusText.value = '正在校验设备号、PO、PODD、发票号和箱数格式...'
+    await preflightAutomationWorkbook({ automationId: currentEntry.id, executorUrl: shippingExecutorRunUrl.value, fileBase64: fb64, fileName: file.name, token: currentEntry.localExecutorToken })
+    statusLabel.value = '校验通过'; statusText.value = 'Excel 前置校验通过，正在创建自动化任务。'
+    const rr = await createBackendRunRecord(file); const cp = await resolveRunCredentialsPayload()
     const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, shipmentScanAction: 'assign-equipment-id', downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }) })
     const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); updateShippingArtifactLinks(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
     await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), executorMessage, j)
@@ -1569,7 +1574,12 @@ async function runShipping(): Promise<void> {
       statusLabel.value = '成功'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return
     }
     statusLabel.value = '未完成'; statusText.value = executorMessage || '未确认完成。'; lastResult.value = { ok: false, message: executorMessage || undefined }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。')
-  } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m }
+  } catch (e) {
+    const isPreflightFailure = statusLabel.value === '校验中'
+    const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), isPreflightFailure ? 'Excel 前置校验未通过。' : '自动化执行异常。')
+    statusLabel.value = isPreflightFailure ? '校验未通过' : '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = isPreflightFailure ? 'warning' : 'error'; message.value = m
+    if (isPreflightFailure) void showAppAlert(m, { tone: 'warning', title: 'Excel 前置校验未通过' })
+  }
   finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) }
 }
 

@@ -42,6 +42,27 @@ const localLauncherStartTimeoutMs = 90000
 const automationTemplateBackendTarget = 'local'
 export const minimumAutomationHelperVersion = '1.0.0-beta.3.4'
 
+export interface AutomationWorkbookPreflightResult {
+  ok: boolean
+  preflightOnly?: boolean
+  message?: string
+  validation?: {
+    automationId?: string
+    errorCount?: number
+    invoiceCount?: number
+    rowCount?: number
+    requiredFields?: string[]
+  }
+}
+
+export interface AutomationWorkbookPreflightInput {
+  automationId: string
+  executorUrl: string
+  fileBase64: string
+  fileName: string
+  token: string
+}
+
 export interface InfornexusAutoAddManualSessionSummary {
   manualSessionId: string
   startedAt?: string
@@ -950,6 +971,30 @@ export async function createPackingListAutoDownloadBatch(input: {
   backendBaseUrl?: string
 }): Promise<PackingListBatchRecord> {
   return createAutomationCheckpointBatch('packing-list-auto-download', input)
+}
+
+export async function preflightAutomationWorkbook(
+  input: AutomationWorkbookPreflightInput,
+): Promise<AutomationWorkbookPreflightResult> {
+  const executorUrl = new URL(input.executorUrl)
+  const payload = await requestExecutorJson<AutomationWorkbookPreflightResult>(
+    'POST',
+    executorUrl.origin,
+    `${executorUrl.pathname}${executorUrl.search}`,
+    {
+      automationId: input.automationId,
+      fileBase64: input.fileBase64,
+      fileName: input.fileName,
+      preflightOnly: true,
+      token: input.token,
+    },
+    input.token,
+    30000,
+  )
+  if (payload.ok !== true) {
+    throw new Error(payload.message || 'Excel 前置校验未通过。')
+  }
+  return payload
 }
 
 export async function createAutomationCheckpointBatch(automationId: string, input: {

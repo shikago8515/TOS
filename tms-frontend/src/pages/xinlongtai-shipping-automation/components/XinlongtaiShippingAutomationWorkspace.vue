@@ -372,6 +372,7 @@ import {
   getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
   hasElectronAutomationSupport, isLocalExecutorBusy, launchAutomationConsole, openAutomationHelperDownload,
+  preflightAutomationWorkbook,
   primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth,
   recordWebAutomationEvent, stopAutomationConsole,
 } from '../../web-automation/webAutomationApi'
@@ -1295,6 +1296,31 @@ async function executeShippingBatch(
   let rr: AutomationRunRecord | null = null
   let storageBackendBaseUrl = ''
   try {
+    if (!isResumeRun && file) {
+      statusLabel.value = '校验中'
+      statusText.value = '正在执行 Excel 完整性前置校验，校验通过后才会创建任务。'
+      try {
+        const preflightFileBase64 = await fileToBase64(file)
+        const preflight = await preflightAutomationWorkbook({
+          automationId: currentEntry.id,
+          executorUrl: shippingExecutorRunUrl.value,
+          fileBase64: preflightFileBase64,
+          fileName: file.name,
+          token: currentEntry.localExecutorToken,
+        })
+        statusLabel.value = '校验通过'
+        statusText.value = preflight.message || 'Excel 前置校验通过，正在创建自动化任务。'
+      } catch (error) {
+        const preflightMessage = readErrorMessage(error, 'Excel 前置校验未通过。')
+        statusLabel.value = '校验未通过'
+        statusText.value = preflightMessage
+        lastResult.value = { ok: false, message: preflightMessage }
+        messageTone.value = 'warning'
+        message.value = preflightMessage
+        void showAppAlert(preflightMessage, { tone: 'warning', title: 'Excel 前置校验未通过' })
+        return
+      }
+    }
     storageBackendBaseUrl = await batchResume.resolveStorageBackendBaseUrl()
     rr = isResumeRun && batchToResume?.runId
       ? createRunRecordReference(batchToResume)

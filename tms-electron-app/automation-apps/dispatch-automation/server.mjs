@@ -10229,12 +10229,12 @@ function extractPoRowsFromWorkbookPayload(body, options = {}) {
   const worksheet = workbook.Sheets[sheetName];
   const isXinlongtaiWorkbook = Boolean(options?.isXinlongtaiWorkbook);
   const rows = xlsx.utils.sheet_to_json(worksheet, {
+    blankrows: true,
     defval: "",
     raw: false,
   });
 
-  const poRows = rows
-    .map((row, index) => ({
+  const mappedRows = rows.map((row, index) => ({
       rowIndex: index + 2,
       poNo: extractPoNoValue(row, { isXinlongtaiWorkbook }),
       changeEquipmentId: extractChangeEquipmentIdValue(row),
@@ -10243,8 +10243,10 @@ function extractPoRowsFromWorkbookPayload(body, options = {}) {
       invoiceNumber: extractInvoiceNumberValue(row, { isXinlongtaiWorkbook }),
       originDeclarationRemark: extractOriginDeclarationRemarkValue(row),
       originalRow: row,
-    }))
-    .filter((row) => row.poNo);
+    }));
+  const poRows = mappedRows.filter((row) => options?.includeIncompleteRows
+    ? hasShippingBusinessData(row)
+    : row.poNo);
 
   if (poRows.length === 0) {
     const error = new Error("Uploaded workbook must contain at least one non-empty PO No value.");
@@ -10253,6 +10255,16 @@ function extractPoRowsFromWorkbookPayload(body, options = {}) {
   }
 
   return poRows;
+}
+
+function hasShippingBusinessData(row) {
+  return [
+    row?.poNo,
+    row?.changeEquipmentId,
+    row?.cartons,
+    row?.issueDate,
+    row?.invoiceNumber,
+  ].some((value) => String(value ?? "").trim());
 }
 
 function resolveWorksheetName(workbook, preferredSheetName) {

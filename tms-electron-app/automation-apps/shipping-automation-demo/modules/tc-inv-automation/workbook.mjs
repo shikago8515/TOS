@@ -82,6 +82,7 @@ export function parseTcInvWorkbookPayload(body, deps) {
 
   const worksheet = workbook.Sheets[sheetName];
   const rawRows = xlsx.utils.sheet_to_json(worksheet, {
+    blankrows: true,
     defval: "",
     raw: false,
   });
@@ -103,6 +104,13 @@ export function parseTcInvWorkbookPayload(body, deps) {
   const factories = collectFactories(normalizedRows);
   const poddDatesByInvoice = collectPoddDatesByInvoice(normalizedRows);
   const adjustmentsByInvoice = collectAdjustmentsByInvoice(normalizedRows);
+  const validation = assertTcInvWorkbookCompleteness({
+    adjustmentsByInvoice,
+    invoiceNumbers,
+    normalizedRows,
+    poddDatesByInvoice,
+    rawRows,
+  });
   const firstPoddDate = invoiceNumbers.length > 0 ? poddDatesByInvoice[invoiceNumbers[0]] || "" : "";
   return {
     adjustmentsByInvoice,
@@ -114,11 +122,142 @@ export function parseTcInvWorkbookPayload(body, deps) {
     rowCount: normalizedRows.length,
     rows: normalizedRows,
     sheetName,
+    validation,
     warnings: [
       ...buildWorkbookWarnings(factories, invoiceNumbers),
       ...buildAdjustmentHeaderWarnings(rawRows),
     ],
   };
+}
+
+export function validateTcInvWorkbookCompleteness({
+  invoiceNumbers,
+  normalizedRows,
+  poddDatesByInvoice,
+  rawRows,
+}) {
+  const errors = [];
+  const headerNames = collectWorkbookHeaders(rawRows);
+  if (!headerNames.some((header) => INVOICE_HEADER_ALIASES.has(normalizeHeaderLabel(header)))) {
+    errors.push(createValidationError(1, "Invoice#", "", "缺少必需表头"));
+  }
+  if (!headerNames.some((header) => PODD_HEADER_ALIASES.has(normalizeHeaderLabel(header)))) {
+    errors.push(createValidationError(1, "PODD", "", "缺少必需表头"));
+  }
+  const hasAdjustmentHeader = headerNames.some((header) => [
+    ZADD_HEADER_ALIASES,
+    ZDOC_HEADER_ALIASES,
+    ZEQS_HEADER_ALIASES,
+    OTHER_COST_HEADER_ALIASES,
+  ].some((aliases) => matchesAmountHeader(header, aliases)));
+  if (!hasAdjustmentHeader) {
+    errors.push(createValidationError(1, "ZADD/ZDOC/ZEQS/Other", "", "至少需要一个费用表头"));
+  }
+
+  for (const invoiceNumber of invoiceNumbers) {
+    if (poddDatesByInvoice[invoiceNumber]) continue;
+    const sourceRow = normalizedRows.find((row) => row.groupInvoiceNumber === invoiceNumber || row.invoiceNumber === invoiceNumber);
+    const rawPodd = sourceRow?.poddSourceHeader
+      ? String(sourceRow.originalRow?.[sourceRow.poddSourceHeader] ?? "").trim()
+      : "";
+    errors.push(createValidationError(
+      Number(sourceRow?.rowIndex || 0),
+      sourceRow?.poddSourceHeader || "PODD",
+      rawPodd,
+      rawPodd ? "不是有效日期" : `发票 ${invoiceNumber} 的交期不能为空`,
+    ));
+  }
+
+  collectInvalidAmountErrors(normalizedRows, errors);
+  return {
+    ok: errors.length === 0,
+    automationId: "tc-inv-automation",
+    rowCount: normalizedRows.length,
+    invoiceCount: invoiceNumbers.length,
+    errorCount: errors.length,
+    requiredFields: ["Invoice#", "PODD", "ZADD/ZDOC/ZEQS/Other"],
+    errors,
+  };
+}
+
+export function assertTcInvWorkbookCompleteness(input) {
+  const validation = validateTcInvWorkbookCompleteness(input);
+  if (validation.ok) return validation;
+  throw createTcInvValidationError(validation);
+}
+
+function collectWorkbookHeaders(rawRows) {
+  const headers = new Set();
+  for (const row of Array.isArray(rawRows) ? rawRows : []) {
+    Object.keys(row || {}).forEach((header) => {
+      if (String(header || "").trim()) headers.add(String(header).trim());
+    });
+  }
+  return Array.from(headers);
+}
+
+function collectInvalidAmountErrors(rows, errors) {
+  const aliasesByLabel = [
+    ["ZADD", ZADD_HEADER_ALIASES],
+    ["ZDOC", ZDOC_HEADER_ALIASES],
+    ["ZEQS", ZEQS_HEADER_ALIASES],
+    ["Other", OTHER_COST_HEADER_ALIASES],
+  ];
+  const seen = new Set();
+  for (const row of rows) {
+    for (const [label, aliases] of aliasesByLabel) {
+      const cell = findAmountCell(row.originalRow, aliases);
+      const rawValue = normalizeCellValue(cell.value);
+      const key = `${row.rowIndex}:${cell.header}`;
+      if (!cell.found || !rawValue || seen.has(key) || isValidCurrencyInput(rawValue)) continue;
+      seen.add(key);
+      errors.push(createValidationError(row.rowIndex, cell.header || label, rawValue, "必须是有效金额"));
+    }
+  }
+}
+
+function isValidCurrencyInput(value) {
+  const text = normalizeCellValue(value);
+  if (!text) return true;
+  const negative = /^\(.*\)$/.test(text);
+  const normalized = text
+    .replace(/\b(?:USD|RMB|CNY|HKD)\b/gi, "")
+    .replace(/[,$￥¥€£\s]/g, "")
+    .replace(/[()]/g, "");
+  if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) return false;
+  const parsed = Number(normalized);
+  return Number.isFinite(negative ? -Math.abs(parsed) : parsed);
+}
+
+function createValidationError(rowIndex, column, value, reason) {
+  return {
+    rowIndex: Number(rowIndex || 0),
+    column: String(column || "").trim(),
+    value: String(value ?? "").trim(),
+    reason,
+  };
+}
+
+function createTcInvValidationError(validation) {
+  const visibleErrors = validation.errors.slice(0, 8).map((item) => {
+    const location = item.rowIndex ? `第 ${item.rowIndex} 行` : "Excel";
+    const valueText = item.value ? `当前值“${truncateValidationValue(item.value)}”${item.reason}` : item.reason;
+    return `${location}“${item.column}”${valueText}`;
+  });
+  const remaining = Math.max(0, validation.errorCount - visibleErrors.length);
+  const error = new Error(
+    `TC INV Excel 前置校验未通过：${visibleErrors.join("；")}${remaining ? `；另有 ${remaining} 处错误` : ""}。`
+    + "请补齐发票号、PODD 交期和费用字段后重试。任务尚未启动，Infor Nexus 未执行。",
+  );
+  error.statusCode = 400;
+  error.code = "TC_INV_WORKBOOK_VALIDATION_FAILED";
+  error.validation = validation;
+  return error;
+}
+
+function truncateValidationValue(value) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  return text.length > 40 ? `${text.slice(0, 37)}...` : text;
 }
 
 function assertWorkbookPayload(body) {

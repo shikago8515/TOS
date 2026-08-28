@@ -3,14 +3,13 @@ import {
   SAMPLE_AUTOMATION_INPUT_MODE,
 } from "./module-definition.mjs";
 import { normalizeSampleCheckpointConfig } from "./checkpoint.mjs";
+import { assertValidSampleAutomationWorkbookRows } from "./workbook.mjs";
 
 export function prepareSampleAutomationRequest(body, deps) {
+  const workbook = prepareSampleAutomationWorkbook(body, deps);
   const credentials = deps.resolveCredentials(body);
   const headless = deps.resolveRunHeadless(body);
   const inputFileName = deps.normalizeUploadFileName(body);
-  const poRows = normalizeSamplePdfPoRows(deps.extractPoRowsFromWorkbookPayload(body, {
-    isXinlongtaiWorkbook: false,
-  }));
   const downloadPreviewPdf = deps.shouldDownloadPreviewPdf(body);
   const previewPdfDownloadRootDirectory = downloadPreviewPdf
     ? deps.resolveShippingPreviewPdfDownloadDirectory(body, "VENT")
@@ -29,10 +28,20 @@ export function prepareSampleAutomationRequest(body, deps) {
     inputMode: String(body?.inputMode || "").trim() === "pdf-summary"
       ? "pdf-summary"
       : SAMPLE_AUTOMATION_INPUT_MODE,
-    poRows,
+    poRows: workbook.poRows,
     previewPdfDownloadDirectory,
     previewPdfDownloadRootDirectory,
+    validation: workbook.validation,
   };
+}
+
+export function prepareSampleAutomationWorkbook(body, deps) {
+  const poRows = normalizeSamplePdfPoRows(deps.extractPoRowsFromWorkbookPayload(body, {
+    includeIncompleteRows: true,
+    isXinlongtaiWorkbook: false,
+  }));
+  const validation = assertValidSampleAutomationWorkbookRows(poRows);
+  return { poRows, validation };
 }
 
 export function normalizeSamplePdfPoRows(rows) {
