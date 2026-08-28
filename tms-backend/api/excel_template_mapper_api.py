@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, NoReturn, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -45,6 +45,7 @@ from modules.excel_smart_dispatch.archive_outbox import (
 from modules.excel_smart_dispatch.archive_uploader import ExcelSmartArchiveUploader
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
+from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import (
     ExcelUploadBackupContext,
     store_excel_upload_backup,
@@ -457,6 +458,7 @@ async def process_excel_template_mapper_files(
     template_id: Optional[int] = Form(None),
     config_json: str = Form(...),
     output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     request_id = uuid4().hex
     work_dir = os.path.join(UPLOAD_DIR, f"excel_template_mapper_{request_id}")
@@ -517,6 +519,7 @@ async def process_excel_template_mapper_files(
                 module_id=MODULE_ID,
                 request_id=request_id,
                 output_filename=output_filename,
+                data_scope=scope,
             ),
         }
     except HTTPException:

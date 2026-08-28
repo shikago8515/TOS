@@ -10,7 +10,7 @@ import shutil
 from typing import Any, NoReturn, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.iplex_dual_table_compare_schemas import (
@@ -23,6 +23,7 @@ from modules.iplex_dual_table_compare_module import (
 )
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
+from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
@@ -139,6 +140,7 @@ async def process_iplex_dual_table_compare(
     lookup_file: UploadFile = File(...),
     config_json: str = Form(...),
     output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     request_id = uuid4().hex
     work_dir = os.path.join(UPLOAD_DIR, f"iplex_dual_table_compare_{request_id}")
@@ -202,6 +204,7 @@ async def process_iplex_dual_table_compare(
                 module_id=MODULE_ID,
                 request_id=request_id,
                 output_filename=output_filename,
+                data_scope=scope,
             ),
         }
     except HTTPException:

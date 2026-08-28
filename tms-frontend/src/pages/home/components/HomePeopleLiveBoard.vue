@@ -6,8 +6,8 @@
           <el-icon><UserFilled /></el-icon>
         </div>
         <div class="hd-people-live-header__text">
-          <h2 id="home-people-live-title">{{ t('peopleActivityTitle') }}</h2>
-          <p>{{ t('peopleActivitySubtitle') }}</p>
+          <h2 id="home-people-live-title">{{ t('peopleActivityTitle', { range: rangeLabel }) }}</h2>
+          <p>{{ t('peopleActivitySubtitle', { range: rangeLabel }) }}</p>
         </div>
       </div>
       <div class="hd-people-live-badge">
@@ -52,7 +52,7 @@
               </span>
             </div>
             <div v-else class="hd-person-card__idle-text">
-              <span>{{ t('peopleIdle') }} · {{ t('availableModulesCount', { count: person.availableModules }) }}</span>
+              <span>{{ t('peopleIdle', { range: rangeLabel }) }} · {{ t('availableModulesCount', { count: person.availableModules }) }}</span>
             </div>
           </div>
         </div>
@@ -121,6 +121,7 @@ import { useHomeCopy } from '../homeCopy'
 defineProps<{
   people: PersonDashboardRow[]
   activeCount: number
+  rangeLabel: string
   formatTime: (value?: string) => string
 }>()
 

@@ -52,6 +52,10 @@ describe('homeModel', () => {
   it('resolves process history module ids to the owning home person and catalog route', () => {
     const cases = [
       ['pdf-draft-packing-compare', '/draft-packing-compare', 'Jessica'],
+      ['jessca-tc-inv-template', '/jessca/tc-inv-template', 'Jessica'],
+      ['jessca-packing-goods-description-check', '/jessca/packing-goods-description-check', 'Jessica'],
+      ['shipping-pdf-reconciliation', '/web-automation/scenarios/shipping-automation', 'Jessica'],
+      ['excel-jane-finished-goods-merge', '/jane/finished-goods-merge', 'Jane'],
       ['excel-jane-bom-compare', '/jane-bom-compare', 'Jane'],
       ['excel-sophia-tina', '/sophia-tina', 'Sophia'],
       ['excel-tms-finance-work-sales', '/tms-finance-work-sales', 'Lucia'],
@@ -68,6 +72,10 @@ describe('homeModel', () => {
     const historyModuleIds = homeDashboardHistoryModules.map((module) => module.id)
 
     expect(historyModuleIds).toContain('pdf-draft-packing-compare')
+    expect(historyModuleIds).toContain('jessca-tc-inv-template')
+    expect(historyModuleIds).toContain('jessca-packing-goods-description-check')
+    expect(historyModuleIds).toContain('shipping-pdf-reconciliation')
+    expect(historyModuleIds).toContain('excel-jane-finished-goods-merge')
     expect(historyModuleIds).toContain('excel-jane-bom-compare')
     expect(historyModuleIds).toContain('excel-sophia-tina')
     expect(historyModuleIds).toContain('excel-tms-finance-work-sales')
@@ -87,6 +95,8 @@ describe('homeModel', () => {
       'draft-packing-compare',
       'excel-jane',
       'jane',
+      'excel-jane-finished-goods-merge',
+      'jane-finished-goods-merge',
       'excel-jane-bom-summary',
       'jane-bom-summary',
       'excel-sophia-tina',
@@ -94,6 +104,9 @@ describe('homeModel', () => {
       'jason-result-set-excel',
       'excel-tms-finance-work-sales',
       'tms-finance-work-sales',
+      'jessca-tc-inv-template',
+      'jessca-packing-goods-description-check',
+      'shipping-pdf-reconciliation',
     ]))
   })
 

@@ -25,11 +25,11 @@
 6. 服务器返回 `history_id`、`result_file_id`、`result_download_path`、`result_file` 和 `result_download_backend_target='remote'`。
 7. 前端把记录合并到本机最近 20 条缓存；有远程下载路径时，顶部“下载历史结果”走服务器后端下载。
 
-跨站镜像是独立的第二条链路：源文件落盘或结果生成后先写入持久 Outbox，后台 Worker 再调用目标服务器的 `source-files` / `result-files` 接口。主站的 MinIO/MySQL 归档、当前结果下载和历史下载均不切换到镜像站。
+跨站镜像是独立的第二条链路：源文件落盘或结果生成后先写入持久 Outbox，后台 Worker 再调用目标服务器的 `source-files` / `result-files` 接口。主站的 MinIO/MySQL 归档、当前结果下载和历史下载均不切换到镜像站。没有结果文件的受控失败通过同级 `failures` 接口写入，并沿用相同 writer binding。
 
 当接收端位于需要浏览器登录的公网 TOS 入口后方时，Nginx 只允许精确的
-`POST /tos/desktop-api/api/process-history/source-files` 与 `result-files` 跳过 Java 浏览器会话鉴权。
-这两个 location 必须清空 Cookie、Authorization 和全部可信身份头，只转发
+`POST /tos/desktop-api/api/process-history/source-files`、`result-files` 与 `failures` 跳过 Java 浏览器会话鉴权。
+这三个 location 必须清空 Cookie、Authorization 和全部可信身份头，只转发
 `X-TOS-History-Writer-Id` 与 `X-TOS-History-Write-Token`。Nginx 先通过内部
 `/_tos_process_history_archive_auth` 子请求验证凭据，再读取和转发最大 `128m` 的 multipart body；
 归档路由还必须使用独立的请求速率与并发连接限制。FastAPI 在真正写入前再次校验凭据，且租户/用户
@@ -65,6 +65,17 @@ Content-Type: multipart/form-data
 - `summary`
 - `createdAt`
 - `contentType`
+
+无结果文件的失败记录接口：
+
+```text
+POST /api/process-history/failures
+Header: X-TOS-History-Writer-Id: <deployment writer id>
+Header: X-TOS-History-Write-Token: <server write token>
+Content-Type: application/x-www-form-urlencoded
+```
+
+必填字段为 `moduleId`、`requestId`；可选字段为 `message`、`durationMs`。发送端不得提交租户或用户字段，接收端只使用 writer binding 决定写入范围。
 
 历史下载接口：
 
@@ -125,7 +136,7 @@ TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES=10737418240
 - 不要提交 `settings.yaml`、`.env.server`、MinIO 密钥、MySQL 密码或归档 token。
 - 不要把 token 写入命令历史、remote URL、日志或提交信息。
 - `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE` 只用于本地测试隔离；服务器真实归档仍应使用远程归档接口或服务器侧受控 MinIO/MySQL 配置。
-- 服务端页面直接处理 Excel 时，身份中间件会把当前可信租户/用户范围传给共享归档函数，所有复用该函数的模块自动继承。
+- 服务端页面直接处理 Excel/PDF 时，业务端点必须注入当前可信 `DataScope` 并显式传给共享归档函数；后台线程和 Agent 工具不得依赖隐式请求上下文。
 - 通用 Excel 智能处理的后台归档队列只持久化租户 ID、用户 ID 和用户名快照，不写权限、Cookie、Token 或代理密钥；该范围供本站 local 归档使用，writer-authenticated remote 上传会忽略它。
 - 远程 writer 代表部署级服务身份，发送端不得转发当前终端用户的上述三项归属字段；这样同一业务站点的多个用户都统一落到接收端绑定的服务账号。接收端仍兼容旧客户端的三项完整声明，但只把它们作为一致性断言；任何与 binding 不一致的声明返回 `403`，且发生在 MinIO/MySQL 写入前。
 - 服务器发布前置检查要求 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；若启用跨站镜像，还会要求 base URL、writer id 与 token 同时存在，避免不完整配置导致静默停备份。
@@ -144,6 +155,7 @@ TOS_PROCESS_ARTIFACT_MIRROR_OUTBOX_MAX_BYTES=10737418240
 - 本地/CI 设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true` 且未配置远程归档：不尝试连接本机 MinIO，返回 `history_warnings`。
 - 服务器侧本地归档依赖受控 MinIO/MySQL 配置；不可用时返回 `history_warnings`，不要求普通开发机模拟该环境。
 - 服务器归档接口未部署、token 不匹配、服务器 MinIO/MySQL 不可用：当前处理不失败，当前结果仍可通过旧“下载结果”下载；镜像任务保留并按退避策略重试。
+- 源文件镜像以 `running` 状态补建记录时必须使用 preserve 模式；若同一 `requestId` 已是 `success`、`failed`、`error` 或 `dead`，不得被异步到达的源文件回退为运行中。
 - 旧记录不会自动补历史结果文件；需要功能上线并配置服务器归档后重新处理一次，才会生成可下载历史 Excel。
 - 跨站镜像不等于可直接训练。镜像 bucket 是原始隔离区；进入训练集前仍需授权、脱敏、去重、质量筛选、数据版本和删除追踪。
 

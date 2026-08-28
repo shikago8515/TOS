@@ -49,6 +49,7 @@ from modules.tos_agent.store import (  # noqa: E402
     ThreadNotFoundError,
     ToolCallNotFoundError,
 )
+from utils.request_identity import DataScope  # noqa: E402
 
 
 _NOW = "2026-08-14T00:00:00+00:00"
@@ -121,6 +122,7 @@ class _FakeService:
         self.processed_run_ids: list[str] = []
         self.confirmed_requests: list[ConfirmRunRequest] = []
         self.executed_run_ids: list[str] = []
+        self.executed_data_scopes: list[DataScope | None] = []
         self.event_cursors: list[int] = []
         self.events: tuple[PublicAgentEvent, ...] = ()
         self.recovery_calls = 0
@@ -171,8 +173,13 @@ class _FakeService:
         self.confirmed_requests.append(request)
         return _accepted()
 
-    def execute_confirmed_run(self, run_id: str) -> None:
+    def execute_confirmed_run(
+        self,
+        run_id: str,
+        data_scope: DataScope | None = None,
+    ) -> None:
         self.executed_run_ids.append(run_id)
+        self.executed_data_scopes.append(data_scope)
 
     def cancel_run(self, _run_id: str) -> PublicTaskRun:
         self._raise_if_configured()
@@ -361,6 +368,9 @@ class TosAgentApiTests(unittest.TestCase):
         self.assertEqual(202, response.status_code)
         self.assertEqual(1, len(created_services))
         self.assertEqual(["run-1"], created_services[0].executed_run_ids)
+        self.assertEqual(1, len(created_services[0].executed_data_scopes))
+        self.assertIsInstance(created_services[0].executed_data_scopes[0], DataScope)
+        self.assertTrue(created_services[0].executed_data_scopes[0].is_legacy_all)
 
     def test_uploads_close_after_success_business_failure_and_unknown_failure(self) -> None:
         scenarios: tuple[Exception | None, int | None] = (

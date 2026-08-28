@@ -10,7 +10,7 @@ import shutil
 from typing import NoReturn, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -34,6 +34,7 @@ from utils.file_utils import (
     sanitize_output_reference,
     validate_upload_filename,
 )
+from utils.request_identity import DataScope, require_portal_data_scope
 
 
 router = APIRouter(prefix="/jane", tags=["Jane"])
@@ -97,12 +98,17 @@ def _backup_context(
     )
 
 
-def _archive_result_history(output_filename: str, request_id: str) -> dict[str, object]:
+def _archive_result_history(
+    output_filename: str,
+    request_id: str,
+    scope: DataScope,
+) -> dict[str, object]:
     payload = archive_excel_result_history(
         file_path=os.path.join(UPLOAD_DIR, output_filename),
         module_id=MODULE_ID,
         request_id=request_id,
         original_filename=output_filename,
+        data_scope=scope,
     )
     return process_history_response_fields(request_id, payload)
 
@@ -110,7 +116,8 @@ def _archive_result_history(output_filename: str, request_id: str) -> dict[str, 
 @router.post("/test")
 async def test_jane(
     tms_file: UploadFile = File(...),
-    country_file: UploadFile = File(...)
+    country_file: UploadFile = File(...),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """
     Jane 测试验证
@@ -161,7 +168,7 @@ async def test_jane(
                 "logs": sanitize_output_logs(result.get("logs", []), output_path, output_filename),
                 "output_path": output_filename,
                 "output_file": output_filename,
-                **_archive_result_history(output_filename, request_id),
+                **_archive_result_history(output_filename, request_id, scope),
             }
         return result
     except HTTPException:
@@ -177,7 +184,8 @@ async def process_jane(
     tms_file: UploadFile = File(...),
     country_file: UploadFile = File(...),
     working_filters: Optional[str] = Form(None),
-    output_dir: Optional[str] = Form(None)
+    output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """
     处理 Jane 成品表生成
@@ -232,7 +240,7 @@ async def process_jane(
                 "logs": sanitize_output_logs(result['logs'], output_path, output_filename),
                 "working_count": result['working_count'],
                 "output_file": output_filename,
-                **_archive_result_history(output_filename, request_id),
+                **_archive_result_history(output_filename, request_id, scope),
             }
         else:
             return {

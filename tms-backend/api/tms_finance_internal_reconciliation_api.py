@@ -11,7 +11,7 @@ import shutil
 from typing import List, NoReturn, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.tms_finance_schemas import TmsFinanceInternalReconciliationProcessResponse
@@ -20,6 +20,7 @@ from modules.tms_finance_internal_reconciliation_module import (
 )
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
+from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
@@ -101,6 +102,7 @@ async def process_internal_reconciliation(
     sample_file: Optional[UploadFile] = File(None),
     bulk_file: Optional[UploadFile] = File(None),
     output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """处理内销对账表数据提取。"""
 
@@ -185,6 +187,7 @@ async def process_internal_reconciliation(
                 module_id=MODULE_ID,
                 request_id=request_id,
                 output_filename=output_filename,
+                data_scope=scope,
             ),
         }
     except HTTPException:

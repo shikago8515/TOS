@@ -73,13 +73,23 @@ class ProcessHistoryApiTests(unittest.TestCase):
                 return_value={"record_id": record["record_id"]},
             ),
         ):
-            saved = mysql_store.upsert_process_history_record(record, scope=scope)
+            saved = mysql_store.upsert_process_history_record(
+                record,
+                preserve_existing_details=True,
+                scope=scope,
+            )
 
         self.assertEqual(saved["record_id"], record["record_id"])
         self.assertTrue(connection.committed)
         self.assertEqual(len(cursor.queries), 2)
         self.assertIn("SELECT tenant_id, actor_user_id", cursor.queries[0][0])
         self.assertNotIn("activity_type = 'automation'", cursor.queries[0][0])
+        upsert_sql, upsert_params = cursor.queries[1]
+        self.assertIn(
+            "LOWER(status) IN ('success', 'failed', 'error', 'dead')",
+            upsert_sql,
+        )
+        self.assertEqual(tuple(upsert_params[-7:]), (True,) * 7)
 
     def test_save_process_history_record_persists_frontend_payload_with_canonical_module_id(self):
         row = build_history_row()
@@ -297,7 +307,46 @@ class ProcessHistoryApiTests(unittest.TestCase):
     def test_process_history_owner_lookup_supports_canonical_module_aliases(self):
         self.assertEqual(mysql_store._owner_key_for_module("excel-jessca"), "jessica")
         self.assertEqual(mysql_store._owner_key_for_module("excel-jane"), "jane")
+        self.assertEqual(
+            mysql_store._owner_key_for_module("excel-jane-finished-goods-merge"),
+            "jane",
+        )
         self.assertEqual(mysql_store._owner_key_for_module("jason-result-set-excel"), "jason")
+
+    def test_default_module_catalog_contains_excel_history_owners_and_paths(self):
+        modules = {
+            str(module["module_id"]): module
+            for module in mysql_store.DEFAULT_TOS_MODULES
+        }
+        expected = {
+            "jessca-tc-inv-template": (
+                "jessica",
+                "TC INV 生成 TMS Invoice",
+                "/jessca/tc-inv-template",
+            ),
+            "jessca-packing-goods-description-check": (
+                "jessica",
+                "Packing List Goods Description 检测",
+                "/jessca/packing-goods-description-check",
+            ),
+            "jane-finished-goods-merge": (
+                "jane",
+                "成品表合并",
+                "/jane/finished-goods-merge",
+            ),
+            "shipping-pdf-reconciliation": (
+                "jessica",
+                "Shipping PDF 结果核对",
+                "/web-automation/scenarios/shipping-automation",
+            ),
+        }
+
+        for module_id, (owner_key, module_name, page_path) in expected.items():
+            with self.subTest(module_id=module_id):
+                module = modules[module_id]
+                self.assertEqual(module["owner_key"], owner_key)
+                self.assertEqual(module["module_name"], module_name)
+                self.assertEqual(module["page_path"], page_path)
 
     def test_download_process_history_result_file_streams_minio_object(self):
         row = {
@@ -499,6 +548,55 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(scope.user_id, user_id)
         self.assertEqual(scope.username, "jane")
         self.assertEqual(scope.visibility, "tenant")
+
+    def test_save_failure_uses_scope_bound_to_archive_writer(self):
+        tenant_id = "61e7980c-6616-47ec-a8fc-83d44d33ae67"
+        user_id = "9b37e26f-c98a-4f6e-850a-e2a21078306b"
+        writer_token = "writer-token"
+        bindings = json.dumps([{
+            "id": "beijing-site",
+            "tokenSha256": hashlib.sha256(writer_token.encode("utf-8")).hexdigest(),
+            "tenantId": tenant_id,
+            "actorUserId": user_id,
+            "actorUsername": "jane",
+        }])
+        row = build_history_row({
+            "record_id": "req-failed",
+            "module_id": "shipping-pdf-reconciliation",
+            "status": "error",
+            "message": "PDF 核对失败。",
+            "result_file_id": None,
+        })
+
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON": bindings,
+            "TOS_FASTAPI_IDENTITY_MODE": "server",
+        }, clear=True), patch.object(
+            process_history_api,
+            "store_process_history_failure",
+            return_value=row,
+        ) as store_failure:
+            response = process_history_api.save_process_history_failure(
+                moduleId="shipping-pdf-reconciliation",
+                requestId="req-failed",
+                message="PDF 核对失败。",
+                durationMs=250,
+                history_writer_id="beijing-site",
+                history_write_token=writer_token,
+            )
+
+        failure_kwargs = store_failure.call_args.kwargs
+        self.assertEqual(failure_kwargs["module_id"], "shipping-pdf-reconciliation")
+        self.assertEqual(failure_kwargs["request_id"], "req-failed")
+        self.assertEqual(failure_kwargs["message"], "PDF 核对失败。")
+        self.assertEqual(failure_kwargs["duration_ms"], 250)
+        scope = failure_kwargs["data_scope"]
+        self.assertEqual(scope.tenant_id, tenant_id)
+        self.assertEqual(scope.user_id, user_id)
+        self.assertEqual(scope.username, "jane")
+        self.assertEqual(scope.visibility, "tenant")
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["record"]["status"], "error")
 
     def test_bound_archive_writer_cannot_claim_another_tenant(self):
         upload = FakeUpload("result.xlsx", b"server result")

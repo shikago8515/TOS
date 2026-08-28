@@ -7,6 +7,7 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Callable
+from unittest.mock import patch
 
 import openpyxl
 from fastapi.testclient import TestClient
@@ -14,6 +15,8 @@ from reportlab.pdfgen import canvas
 
 import main
 from api import shipping_pdf_reconciliation_api as api
+from modules.shipping_pdf_reconciliation_module import ShippingPdfReconciliationError
+from utils.request_identity import DataScope
 
 
 class ShippingPdfReconciliationApiTests(unittest.TestCase):
@@ -198,6 +201,47 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 413)
         self.assertIn("50 MB", response.json()["detail"])
+
+    def test_processing_failure_is_persisted_with_request_scope(self) -> None:
+        with patch.object(
+            api.shipping_pdf_reconciliation_module,
+            "process",
+            side_effect=ShippingPdfReconciliationError("Packing List 内容无法核对。"),
+        ), patch.object(api, "record_process_history_failure") as record_failure:
+            response = self.client.post(
+                "/api/shipping-pdf-reconciliation/process",
+                files=[
+                    (
+                        "excel_file",
+                        (
+                            "source.xlsx",
+                            self._source_workbook_bytes(),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                    ),
+                    (
+                        "pdf_files",
+                        (
+                            "preview.pdf",
+                            self._preview_pdf_bytes(shipment_number="572716323177"),
+                            "application/pdf",
+                        ),
+                    ),
+                ],
+                data={
+                    "source_module_id": "shipping-automation",
+                    "trigger_mode": "manual",
+                },
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Packing List 内容无法核对。")
+        record_failure.assert_called_once()
+        failure_kwargs = record_failure.call_args.kwargs
+        self.assertEqual(failure_kwargs["module_id"], "shipping-pdf-reconciliation")
+        self.assertEqual(failure_kwargs["message"], "Packing List 内容无法核对。")
+        self.assertTrue(failure_kwargs["request_id"])
+        self.assertIsInstance(failure_kwargs["data_scope"], DataScope)
 
     def _patch(self, name: str, value: object) -> None:
         original = getattr(api, name)

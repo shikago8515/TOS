@@ -104,6 +104,7 @@ class HomeInsightQueryServiceTest {
         InsightRecords.QueryScope scope = scopeCaptor.getValue();
         assertEquals(TENANT_ID, scope.tenantId());
         assertTrue(scope.tenantIsolationEnabled());
+        assertFalse(scope.includeLegacyUnscoped());
         assertEquals(NOW.minus(Duration.ofDays(7)), scope.rangeStart());
         assertEquals(NOW, scope.rangeEnd());
         assertEquals("jessica", scope.personId());
@@ -118,6 +119,51 @@ class HomeInsightQueryServiceTest {
         assertEquals("failure-invoice-check", response.recommendations().getFirst().key());
         assertEquals(1, response.exportActivities().size());
         assertTrue(response.exportTruncated());
+    }
+
+    @Test
+    void canonicalizesLegacyModuleFilterAndLimitsUnscopedCompatibilityToPlatformAdmins() {
+        when(mapper.selectCatalogPeople()).thenReturn(List.of(
+                new InsightRecords.CatalogPerson("jessica", "Jessica", "Jessica", 1, "/jessca")
+        ));
+        when(mapper.selectCatalogModules()).thenReturn(List.of(
+                new InsightRecords.CatalogModule(
+                        "jessca", "jessica", "Invoice 核对", "Invoice compare", "/jessca"
+                )
+        ));
+        when(mapper.selectSummary(any())).thenReturn(new InsightRecords.Summary(2, 1, 1, 0, 0, 1, 1));
+        when(mapper.selectModuleAggregates(any())).thenReturn(List.of(new InsightRecords.ModuleAggregate(
+                "jessca", "Invoice 核对", "Invoice compare", "jessica", "Jessica", "Jessica",
+                "/jessca", 2, 1, 1, 0, 0, 1000L, NOW.minusSeconds(30)
+        )));
+        when(mapper.selectPersonAggregates(any())).thenReturn(List.of(new InsightRecords.PersonAggregate(
+                "jessica", 2, 1, 1, 0, 0, 1, 1000L
+        )));
+        when(mapper.selectDailyAggregates(any())).thenReturn(List.of());
+        when(mapper.selectExportActivities(any(), any(Integer.class))).thenReturn(List.of(
+                new InsightRecords.ExportActivity(
+                        "activity-1", "jessca", "Invoice 核对", "Invoice compare", "jessica",
+                        "Jessica", "Jessica", "/jessca", "local", "success",
+                        NOW.minusSeconds(30), 1000L
+                )
+        ));
+
+        HomeDashboardResponse response = service.query(
+                principal(TENANT_ID, List.of("tos.portal.use", "iam.user.manage")),
+                new HomeDashboardRequest(30, null, "excel-jessca")
+        );
+
+        ArgumentCaptor<InsightRecords.QueryScope> scopeCaptor =
+                ArgumentCaptor.forClass(InsightRecords.QueryScope.class);
+        verify(mapper).selectSummary(scopeCaptor.capture());
+        InsightRecords.QueryScope scope = scopeCaptor.getValue();
+        assertEquals("jessca", scope.moduleId());
+        assertTrue(scope.includeLegacyUnscoped());
+        assertEquals("jessca", response.moduleOptions().getFirst().id());
+        assertEquals(1, response.coverage().configured());
+        assertEquals(1, response.coverage().active());
+        assertEquals("jessca", response.modules().getFirst().moduleId());
+        assertEquals("jessca", response.exportActivities().getFirst().moduleId());
     }
 
     @Test
@@ -174,9 +220,13 @@ class HomeInsightQueryServiceTest {
     }
 
     private IdentityPrincipal principal(String tenantId) {
+        return principal(tenantId, List.of("tos.portal.use"));
+    }
+
+    private IdentityPrincipal principal(String tenantId, List<String> permissions) {
         return new IdentityPrincipal(
                 "11111111-1111-1111-1111-111111111111", "jessica", tenantId, "HEADQUARTERS",
-                List.of("TOS_BUSINESS"), List.of("tos.portal.use"), false
+                List.of("TOS_BUSINESS"), permissions, false
         );
     }
 }

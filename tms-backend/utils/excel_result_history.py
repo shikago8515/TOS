@@ -345,6 +345,107 @@ def archive_process_output_history(
     return process_history_response_fields(request_id, payload)
 
 
+def record_process_history_failure(
+    *,
+    module_id: str,
+    request_id: str,
+    message: str,
+    duration_ms: int = 0,
+    data_scope: DataScope | None = None,
+) -> dict[str, Any]:
+    """按与结果文件一致的本地/远程归档配置持久化失败执行。"""
+
+    effective_data_scope = data_scope or current_request_data_scope()
+    remote_url = os.environ.get(REMOTE_ARCHIVE_URL_ENV, "").strip()
+    remote_token = os.environ.get(REMOTE_ARCHIVE_TOKEN_ENV, "").strip()
+    remote_writer_id = os.environ.get(REMOTE_ARCHIVE_WRITER_ID_ENV, "").strip()
+    if remote_url and remote_token and remote_writer_id:
+        return archive_process_history_failure_remotely(
+            module_id=module_id,
+            request_id=request_id,
+            message=message,
+            duration_ms=duration_ms,
+            archive_url=remote_url,
+            archive_token=remote_token,
+            archive_writer_id=remote_writer_id,
+        )
+    if _local_archive_disabled():
+        return {}
+    return store_process_history_failure(
+        module_id=module_id,
+        request_id=request_id,
+        message=message,
+        duration_ms=duration_ms,
+        data_scope=effective_data_scope,
+    )
+
+
+def store_process_history_failure(
+    *,
+    module_id: str,
+    request_id: str,
+    message: str,
+    duration_ms: int = 0,
+    data_scope: DataScope | None = None,
+) -> dict[str, Any]:
+    """在当前站点直接写入没有结果文件的失败执行。"""
+
+    return upsert_process_history_record(
+        {
+            "record_id": request_id,
+            "module_id": normalize_process_history_module_id(module_id),
+            "status": "error",
+            "duration_ms": max(0, int(duration_ms)),
+            "message": str(message or "").strip(),
+            "input_files": [],
+            "output_file": "",
+            "summary": [],
+            "created_at": datetime.now(UTC).replace(tzinfo=None),
+            "source_system": "backend.process-history",
+        },
+        scope=data_scope,
+    )
+
+
+def archive_process_history_failure_remotely(
+    *,
+    module_id: str,
+    request_id: str,
+    message: str,
+    duration_ms: int,
+    archive_url: str,
+    archive_token: str,
+    archive_writer_id: str,
+) -> dict[str, Any]:
+    """通过接收端 writer binding 写入失败记录，不转发终端用户身份。"""
+
+    response = httpx.post(
+        _remote_failure_archive_url(archive_url),
+        headers={
+            "X-TOS-History-Writer-Id": archive_writer_id,
+            "X-TOS-History-Write-Token": archive_token,
+        },
+        data={
+            "moduleId": normalize_process_history_module_id(module_id),
+            "requestId": str(request_id or "").strip(),
+            "message": str(message or "").strip(),
+            "durationMs": max(0, int(duration_ms)),
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    return payload if isinstance(payload, dict) else {}
+
+
+def _remote_failure_archive_url(result_archive_url: str) -> str:
+    normalized_url = str(result_archive_url or "").strip().rstrip("/")
+    suffix = "/result-files"
+    if not normalized_url.endswith(suffix):
+        raise ValueError("处理历史远程归档地址必须指向 result-files 接口。")
+    return f"{normalized_url[:-len(suffix)]}/failures"
+
+
 def build_excel_result_history_object_key(
     file_path: str | Path,
     context: ExcelResultHistoryContext,

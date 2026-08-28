@@ -9,13 +9,14 @@ import shutil
 from typing import Optional, Set
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.eric_schemas import EricProcessResponse
 from modules.eric_module import EricModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
+from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import copy_upload_to_path
 
@@ -101,7 +102,8 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 @router.post("/process", response_model=EricProcessResponse, response_model_exclude_none=True)
 async def process_eric(
     excel_file: UploadFile = File(...),
-    output_dir: Optional[str] = Form(None)
+    output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """Process one Eric source workbook and return a normalized Final_Data workbook."""
 
@@ -142,6 +144,7 @@ async def process_eric(
                     module_id=MODULE_ID,
                     request_id=request_id,
                     output_filename=output_filename,
+                    data_scope=scope,
                 ),
             }
         return {
@@ -160,7 +163,8 @@ async def process_eric(
 async def reconcile_eric(
     pack_file: UploadFile = File(...),
     ytic_file: UploadFile = File(...),
-    output_dir: Optional[str] = Form(None)
+    output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """Generate Final_Data, parse the YTIC check workbook, and return a reconciliation package."""
 
@@ -225,6 +229,7 @@ async def reconcile_eric(
                     module_id=MODULE_ID,
                     request_id=request_id,
                     output_filename=output_filename,
+                    data_scope=scope,
                 ),
             }
 

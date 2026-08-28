@@ -35,14 +35,16 @@
         :baseline-as-of="valueBaselineAsOf"
         :activity-summary="activitySummary"
         :total-people="personRows.length"
+        :range-label="rangeLabel"
         :format-hours="formatHours"
         :format-rate="formatHomeRate"
       />
 
-      <!-- 3. Personnel Today Live Board (人员今日动态实况看板) -->
+      <!-- 3. 人员动态看板 -->
       <HomePeopleLiveBoard
         :people="personRows"
         :active-count="activePeopleCount"
+        :range-label="rangeLabel"
         :format-time="formatTime"
       />
 

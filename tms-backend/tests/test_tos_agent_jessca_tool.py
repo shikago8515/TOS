@@ -25,6 +25,7 @@ from modules.tos_agent.tool_registry import (
     ToolContext,
     ToolExecutionError,
 )
+from utils.request_identity import DataScope
 
 
 class TosAgentJesscaToolTests(unittest.TestCase):
@@ -62,15 +63,29 @@ class TosAgentJesscaToolTests(unittest.TestCase):
                 "packing_list",
             ),
         }
+        self.data_scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="jessica",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
         self.context = ToolContext(
             run_id="run-safe-1",
             attachments=self.attachments,
             classifications=self.classifications,
             inputs_dir=self.inputs_dir,
             output_dir=self.output_dir,
+            data_scope=self.data_scope,
         )
         self.execution_service = Mock(spec=JesscaExecutionService)
         self.adapter = JesscaToolAdapter(self.execution_service)
+        failure_history_patcher = patch.object(
+            jessca_tool_module,
+            "record_process_history_failure",
+        )
+        self.failure_history = failure_history_patcher.start()
+        self.addCleanup(failure_history_patcher.stop)
 
     def _attachment(self, attachment_id: str, filename: str) -> StoredAttachment:
         path = self.inputs_dir / filename
@@ -196,6 +211,7 @@ class TosAgentJesscaToolTests(unittest.TestCase):
         self.assertEqual((str(self.tc_invoice.stored_path.resolve()),), called_request.tc_invoice_paths)
         self.assertEqual(str(self.output_dir.resolve()), called_request.output_dir)
         self.assertEqual(self.context.run_id, called_request.request_id)
+        self.assertIs(self.data_scope, called_request.data_scope)
         self.assertEqual("execute_jessca_invoice_check", observation.tool_name)
 
     def test_adapter_maps_service_exception_and_failure_to_fixed_public_error(self) -> None:
@@ -221,6 +237,11 @@ class TosAgentJesscaToolTests(unittest.TestCase):
                     self.adapter.execute(self.context, self._valid_request())
                 self.assertNotIn(secret, str(raised.exception))
                 self.assertNotIn("processor", str(raised.exception).lower())
+                failure_kwargs = self.failure_history.call_args.kwargs
+                self.assertEqual(failure_kwargs["module_id"], "jessca")
+                self.assertEqual(failure_kwargs["request_id"], self.context.run_id)
+                self.assertEqual(failure_kwargs["message"], JESSCA_EXECUTION_ERROR_MESSAGE)
+                self.assertIs(failure_kwargs["data_scope"], self.data_scope)
 
     def test_adapter_rejects_malicious_missing_or_wrong_extension_output(self) -> None:
         absolute_output = self.output_dir / "absolute.xlsx"

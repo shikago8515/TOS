@@ -59,11 +59,43 @@ describe('processHistoryPeople', () => {
     })
   })
 
+  it('assigns the newer Jessica reconciliation histories to Jessica', () => {
+    const cases = [
+      ['jessca-tc-inv-template', '/jessca/tc-inv-template'],
+      ['jessca-packing-goods-description-check', '/jessca/packing-goods-description-check'],
+      ['shipping-pdf-reconciliation', '/web-automation/scenarios/shipping-automation'],
+    ] as const
+
+    for (const [moduleId, path] of cases) {
+      expect(findProcessHistoryPersonByModuleId(moduleId)?.id).toBe('jessica')
+      expect(findProcessHistoryModuleByModuleId(moduleId)?.path).toBe(path)
+      expect(buildProcessHistoryPersonRoute(moduleId)).toEqual({
+        path: '/process-history/jessica',
+        query: { moduleId },
+      })
+    }
+  })
+
+  it('maps Jane finished-goods merge archive ids to the Jane catalog module', () => {
+    expect(findProcessHistoryPersonByModuleId('excel-jane-finished-goods-merge')?.id).toBe('jane')
+    expect(findProcessHistoryModuleByModuleId('excel-jane-finished-goods-merge')?.path)
+      .toBe('/jane/finished-goods-merge')
+    expect(buildProcessHistoryPersonRoute('jane-finished-goods-merge')).toEqual({
+      path: '/process-history/jane',
+      query: { moduleId: 'excel-jane-finished-goods-merge' },
+    })
+    expect(getProcessHistoryModuleIdsForQuery('excel-jane-finished-goods-merge')).toEqual([
+      'excel-jane-finished-goods-merge',
+      'jane-finished-goods-merge',
+    ])
+  })
+
   it('queries mapped result history by canonical ids and legacy archive ids', () => {
     const cases = [
       ['excel-jessca', 'jessca'],
       ['pdf-draft-packing-compare', 'draft-packing-compare'],
       ['excel-jane', 'jane'],
+      ['excel-jane-finished-goods-merge', 'jane-finished-goods-merge'],
       ['excel-jane-bom-summary', 'jane-bom-summary'],
       ['excel-jane-bom-compare', 'jane-bom-compare'],
       ['excel-jane-outbound-compare', 'jane-outbound-compare'],
@@ -91,6 +123,7 @@ describe('processHistoryPeople', () => {
       ['excel-jessca', '/jessca'],
       ['excel-sophia-tina', '/sophia-tina'],
       ['excel-jane', '/jane'],
+      ['excel-jane-finished-goods-merge', '/jane/finished-goods-merge'],
       ['excel-jane-bom-summary', '/jane-bom-summary'],
       ['excel-jane-bom-compare', '/jane-bom-compare'],
       ['excel-jane-outbound-compare', '/jane-outbound-compare'],
@@ -101,6 +134,9 @@ describe('processHistoryPeople', () => {
       ['jason-result-set-excel', '/jason/result-set-excel'],
       ['excel-template-mapper-test', '/excel-template-mapper-test'],
       ['pdf-draft-packing-compare', '/draft-packing-compare'],
+      ['jessca-tc-inv-template', '/jessca/tc-inv-template'],
+      ['jessca-packing-goods-description-check', '/jessca/packing-goods-description-check'],
+      ['shipping-pdf-reconciliation', '/web-automation/scenarios/shipping-automation'],
     ] as const
 
     for (const [historyModuleId, path] of cases) {

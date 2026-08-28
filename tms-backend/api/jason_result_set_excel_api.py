@@ -9,7 +9,7 @@ from datetime import date
 from typing import NoReturn, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.jason_result_set_excel_schemas import JasonResultSetExcelProcessResponse
@@ -24,6 +24,7 @@ from utils.file_utils import (
     sanitize_output_reference,
     validate_upload_filename,
 )
+from utils.request_identity import DataScope, require_portal_data_scope
 
 
 router = APIRouter(prefix="/jason/result-set-excel", tags=["Jason Result Set Excel"])
@@ -84,12 +85,17 @@ def _backup_context(
     )
 
 
-def _archive_result_history(output_filename: str, request_id: str) -> dict[str, object]:
+def _archive_result_history(
+    output_filename: str,
+    request_id: str,
+    scope: DataScope,
+) -> dict[str, object]:
     history_fields = archive_process_output_history(
         upload_dir=UPLOAD_DIR,
         module_id=MODULE_ID,
         request_id=request_id,
         output_filename=output_filename,
+        data_scope=scope,
     )
     result_download_path = history_fields.get("result_download_path") or (
         f"/api/jason/result-set-excel/download/{output_filename}"
@@ -205,6 +211,7 @@ async def process_jason_result_set_excel(
     date_to: Optional[str] = Form(None),
     order_type_filter: Optional[str] = Form("bulk"),
     output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """根据 adidas Result Set 导出表生成 Jason test 风格目标表。"""
 
@@ -256,7 +263,7 @@ async def process_jason_result_set_excel(
             "partial_row_count": result.get("partial_row_count", 0),
             "unknown_lookup_count": result.get("unknown_lookup_count", 0),
             "warnings": result.get("warnings", []),
-            **_archive_result_history(output_filename, request_id),
+            **_archive_result_history(output_filename, request_id, scope),
         }
     except HTTPException:
         raise

@@ -81,9 +81,22 @@ class HomeInsightMapperIntegrationTest {
                 INSERT INTO tos_modules(module_id, person_id, module_name, module_name_en, page_path, sort_order)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, "invoice-check", "jessica", "Invoice 核对", "Invoice check", "/jessica/invoice", 1);
+        jdbc.update("""
+                INSERT INTO tos_modules(module_id, person_id, module_name, module_name_en, page_path, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, "jessca", "jessica", "Invoice 核对", "Invoice compare", "/jessca", 2);
         insertActivity(jdbc, "activity-a-success", TENANT_A, "success", "automation", "2026-08-11 03:00:00");
         insertActivity(jdbc, "activity-a-failed", TENANT_A, "error", "excel", "2026-08-11 04:00:00");
         insertActivity(jdbc, "activity-b-success", TENANT_B, "success", "automation", "2026-08-11 05:00:00");
+        insertActivity(jdbc, "activity-legacy", null, "success", "excel", "2026-08-11 06:00:00");
+        insertActivity(
+                jdbc, "activity-jessca-canonical", TENANT_A, "jessca", "jessica",
+                "success", "excel", "2026-08-15 03:00:00"
+        );
+        insertActivity(
+                jdbc, "activity-jessca-alias", TENANT_A, "excel-jessca", "general-tools",
+                "failed", "excel", "2026-08-15 04:00:00"
+        );
         mapper = new HomeInsightMapper(new NamedParameterJdbcTemplate(dataSource));
     }
 
@@ -92,6 +105,7 @@ class HomeInsightMapperIntegrationTest {
         InsightRecords.QueryScope scope = new InsightRecords.QueryScope(
                 TENANT_A,
                 true,
+                false,
                 Instant.parse("2026-08-10T00:00:00Z"),
                 Instant.parse("2026-08-12T00:00:00Z"),
                 null,
@@ -117,6 +131,7 @@ class HomeInsightMapperIntegrationTest {
         InsightRecords.QueryScope scope = new InsightRecords.QueryScope(
                 TENANT_A,
                 true,
+                false,
                 Instant.parse("2026-08-10T00:00:00Z"),
                 Instant.parse("2026-08-12T00:00:00Z"),
                 null,
@@ -124,6 +139,65 @@ class HomeInsightMapperIntegrationTest {
         );
 
         assertEquals(0, mapper.selectSummary(scope).total());
+    }
+
+    @Test
+    void canonicalizesHistoryAliasesAcrossFiltersAggregatesAndExports() {
+        InsightRecords.QueryScope scope = new InsightRecords.QueryScope(
+                TENANT_A,
+                true,
+                false,
+                Instant.parse("2026-08-14T00:00:00Z"),
+                Instant.parse("2026-08-16T00:00:00Z"),
+                "jessica",
+                "jessca"
+        );
+
+        InsightRecords.Summary summary = mapper.selectSummary(scope);
+        List<InsightRecords.ModuleAggregate> modules = mapper.selectModuleAggregates(scope);
+        List<InsightRecords.ExportActivity> activities = mapper.selectExportActivities(scope, 1000);
+
+        assertEquals(2, summary.total());
+        assertEquals(1, summary.activePeople());
+        assertEquals(1, summary.activeModules());
+        assertEquals(1, modules.size());
+        assertEquals("jessca", modules.getFirst().moduleId());
+        assertEquals("jessica", modules.getFirst().personId());
+        assertEquals(2, modules.getFirst().total());
+        assertEquals(List.of("jessca", "jessca"), activities.stream()
+                .map(InsightRecords.ExportActivity::moduleId).toList());
+        assertEquals(List.of("jessica", "jessica"), activities.stream()
+                .map(InsightRecords.ExportActivity::personId).toList());
+
+        InsightRecords.QueryScope aliasFilter = new InsightRecords.QueryScope(
+                TENANT_A,
+                true,
+                false,
+                scope.rangeStart(),
+                scope.rangeEnd(),
+                null,
+                "excel-jessca"
+        );
+        assertEquals(2, mapper.selectSummary(aliasFilter).total());
+    }
+
+    @Test
+    void platformAdminScopeIncludesOnlyCurrentTenantAndLegacyUnscopedRows() {
+        InsightRecords.QueryScope scope = new InsightRecords.QueryScope(
+                TENANT_A,
+                true,
+                true,
+                Instant.parse("2026-08-10T00:00:00Z"),
+                Instant.parse("2026-08-12T00:00:00Z"),
+                null,
+                null
+        );
+
+        InsightRecords.Summary summary = mapper.selectSummary(scope);
+
+        assertEquals(3, summary.total());
+        assertEquals(2, summary.success());
+        assertEquals(1, summary.failed());
     }
 
     private static void insertActivity(
@@ -140,5 +214,24 @@ class HomeInsightMapperIntegrationTest {
                   status, duration_ms, started_at, finished_at, created_at
                 ) VALUES (?, ?, 'invoice-check', 'jessica', ?, 'Invoice 核对', ?, 1200, ?, ?, ?)
                 """, activityId, tenantId, activityType, status, createdAt, createdAt, createdAt);
+    }
+
+    private static void insertActivity(
+            JdbcTemplate jdbc,
+            String activityId,
+            String tenantId,
+            String moduleId,
+            String personId,
+            String status,
+            String activityType,
+            String createdAt
+    ) {
+        jdbc.update("""
+                INSERT INTO tos_activity_records(
+                  activity_id, tenant_id, module_id, person_id, activity_type, activity_name,
+                  status, duration_ms, started_at, finished_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'Invoice 核对', ?, 1200, ?, ?, ?)
+                """, activityId, tenantId, moduleId, personId, activityType, status,
+                createdAt, createdAt, createdAt);
     }
 }

@@ -40,6 +40,7 @@ from modules.tos_agent.schemas import (
     ToolName,
     ToolSideEffect,
 )
+from utils.request_identity import DataScope
 
 
 UNKNOWN_TOOL_MESSAGE = "工具不存在或不可用。"
@@ -294,6 +295,7 @@ class ToolContext:
     classifications: Mapping[str, AttachmentClassification]
     inputs_dir: Path
     output_dir: Path
+    data_scope: DataScope | None = None
 
     def __post_init__(self) -> None:
         inputs_dir = _resolve_controlled_directory(self.inputs_dir, INVALID_ATTACHMENT_MESSAGE)

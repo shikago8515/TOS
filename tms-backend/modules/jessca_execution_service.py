@@ -11,6 +11,7 @@ from utils.file_utils import (
     copy_output_to_directory,
     sanitize_output_reference,
 )
+from utils.request_identity import DataScope
 
 
 MODULE_ID = "jessca"
@@ -38,6 +39,7 @@ class JesscaExecutionRequest:
     tc_invoice_paths: tuple[str, ...]
     output_dir: str
     request_id: str
+    data_scope: DataScope | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,7 @@ class JesscaExecutionService:
                 module_id=MODULE_ID,
                 request_id=request.request_id,
                 output_filename=output_filename,
+                data_scope=request.data_scope,
             )
         )
         return JesscaExecutionResult(

@@ -1,5 +1,6 @@
 package com.luenthai.tos.identity.insight.mapper;
 
+import com.luenthai.tos.identity.insight.model.HomeModuleIdAliases;
 import com.luenthai.tos.identity.insight.model.InsightRecords;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -19,6 +20,14 @@ public class HomeInsightMapper {
 
     private static final String ACTIVITY_TIME = "COALESCE(ar.finished_at, ar.started_at, ar.created_at)";
     private static final String FAILED_STATUSES = "'failed', 'error', 'dead'";
+    private static final String CANONICAL_MODULE_ID = HomeModuleIdAliases.sqlExpression("ar.module_id");
+    private static final String EFFECTIVE_PERSON_ID =
+            "COALESCE(NULLIF(tm.person_id, ''), ar.person_id)";
+    private static final String ACTIVITY_FROM = """
+            FROM tos_activity_records ar
+            LEFT JOIN tos_modules tm
+              ON tm.module_id = %s
+            """.formatted(CANONICAL_MODULE_ID);
 
     private final NamedParameterJdbcOperations jdbc;
 
@@ -47,11 +56,19 @@ public class HomeInsightMapper {
                              OR LOWER(ar.status) = 'running'
                            THEN 0 ELSE 1 END), 0) AS pending,
                        COUNT(DISTINCT CASE
-                           WHEN ar.person_id <> 'general-tools' THEN ar.person_id ELSE NULL END) AS active_people,
-                       COUNT(DISTINCT ar.module_id) AS active_modules
-                FROM tos_activity_records ar
+                           WHEN %s <> 'general-tools' THEN %s ELSE NULL END) AS active_people,
+                       COUNT(DISTINCT %s) AS active_modules
                 %s
-                """.formatted(FAILED_STATUSES, FAILED_STATUSES, query.whereClause());
+                %s
+                """.formatted(
+                FAILED_STATUSES,
+                FAILED_STATUSES,
+                EFFECTIVE_PERSON_ID,
+                EFFECTIVE_PERSON_ID,
+                CANONICAL_MODULE_ID,
+                ACTIVITY_FROM,
+                query.whereClause()
+        );
         return jdbc.queryForObject(sql, query.parameters(), (resultSet, rowNumber) -> new InsightRecords.Summary(
                 resultSet.getLong("total"),
                 resultSet.getLong("success"),
@@ -77,11 +94,11 @@ public class HomeInsightMapper {
                        COALESCE(SUM(CASE WHEN LOWER(ar.status) = 'success' THEN 1 ELSE 0 END), 0) AS success,
                        COALESCE(SUM(CASE WHEN LOWER(ar.status) IN (%s) THEN 1 ELSE 0 END), 0) AS failed,
                        COALESCE(SUM(CASE WHEN LOWER(ar.status) <> 'success' THEN 1 ELSE 0 END), 0) AS attention
-                FROM tos_activity_records ar
+                %s
                 %s
                 GROUP BY activity_day
                 ORDER BY activity_day ASC
-                """.formatted(ACTIVITY_TIME, FAILED_STATUSES, query.whereClause());
+                """.formatted(ACTIVITY_TIME, FAILED_STATUSES, ACTIVITY_FROM, query.whereClause());
         return jdbc.query(sql, query.parameters(), (resultSet, rowNumber) -> new InsightRecords.DailyAggregate(
                 resultSet.getDate("activity_day").toLocalDate(),
                 resultSet.getLong("total"),
@@ -100,14 +117,14 @@ public class HomeInsightMapper {
     public List<InsightRecords.ModuleAggregate> selectModuleAggregates(InsightRecords.QueryScope scope) {
         Query query = scopedQuery(scope);
         String sql = """
-                SELECT ar.module_id,
-                       COALESCE(NULLIF(MAX(tm.module_name), ''), NULLIF(MAX(ar.activity_name), ''), ar.module_id)
+                SELECT %s AS module_id,
+                       COALESCE(NULLIF(MAX(tm.module_name), ''), NULLIF(MAX(ar.activity_name), ''), MAX(%s))
                            AS module_name,
                        COALESCE(NULLIF(MAX(tm.module_name_en), ''), NULLIF(MAX(tm.module_name), ''),
-                                NULLIF(MAX(ar.activity_name), ''), ar.module_id) AS module_name_en,
-                       ar.person_id,
-                       COALESCE(NULLIF(MAX(tp.person_name), ''), ar.person_id) AS person_name,
-                       COALESCE(NULLIF(MAX(tp.person_name_en), ''), NULLIF(MAX(tp.person_name), ''), ar.person_id)
+                                NULLIF(MAX(ar.activity_name), ''), MAX(%s)) AS module_name_en,
+                       %s AS person_id,
+                       COALESCE(NULLIF(MAX(tp.person_name), ''), MAX(%s)) AS person_name,
+                       COALESCE(NULLIF(MAX(tp.person_name_en), ''), NULLIF(MAX(tp.person_name), ''), MAX(%s))
                            AS person_name_en,
                        COALESCE(NULLIF(MAX(tm.page_path), ''), '/') AS page_path,
                        COUNT(1) AS total,
@@ -121,13 +138,27 @@ public class HomeInsightMapper {
                            THEN 0 ELSE 1 END), 0) AS pending,
                        ROUND(AVG(ar.duration_ms)) AS average_duration_ms,
                        MAX(%s) AS last_created_at
-                FROM tos_activity_records ar
-                LEFT JOIN tos_modules tm ON tm.module_id = ar.module_id
-                LEFT JOIN tos_people tp ON tp.person_id = ar.person_id
                 %s
-                GROUP BY ar.module_id, ar.person_id
-                ORDER BY total DESC, failed DESC, last_created_at DESC, ar.module_id ASC
-                """.formatted(FAILED_STATUSES, FAILED_STATUSES, ACTIVITY_TIME, query.whereClause());
+                LEFT JOIN tos_people tp ON tp.person_id = %s
+                %s
+                GROUP BY %s, %s
+                ORDER BY total DESC, failed DESC, last_created_at DESC, module_id ASC
+                """.formatted(
+                CANONICAL_MODULE_ID,
+                CANONICAL_MODULE_ID,
+                CANONICAL_MODULE_ID,
+                EFFECTIVE_PERSON_ID,
+                EFFECTIVE_PERSON_ID,
+                EFFECTIVE_PERSON_ID,
+                FAILED_STATUSES,
+                FAILED_STATUSES,
+                ACTIVITY_TIME,
+                ACTIVITY_FROM,
+                EFFECTIVE_PERSON_ID,
+                query.whereClause(),
+                CANONICAL_MODULE_ID,
+                EFFECTIVE_PERSON_ID
+        );
         return jdbc.query(sql, query.parameters(), (resultSet, rowNumber) -> new InsightRecords.ModuleAggregate(
                 resultSet.getString("module_id"),
                 resultSet.getString("module_name"),
@@ -155,7 +186,7 @@ public class HomeInsightMapper {
     public List<InsightRecords.PersonAggregate> selectPersonAggregates(InsightRecords.QueryScope scope) {
         Query query = scopedQuery(scope);
         String sql = """
-                SELECT ar.person_id,
+                SELECT %s AS person_id,
                        COUNT(1) AS total,
                        COALESCE(SUM(CASE WHEN LOWER(ar.status) = 'success' THEN 1 ELSE 0 END), 0) AS success,
                        COALESCE(SUM(CASE WHEN LOWER(ar.status) IN (%s) THEN 1 ELSE 0 END), 0) AS failed,
@@ -167,11 +198,19 @@ public class HomeInsightMapper {
                            THEN 0 ELSE 1 END), 0) AS pending,
                        COUNT(DISTINCT DATE(DATE_ADD(%s, INTERVAL 8 HOUR))) AS active_days,
                        ROUND(AVG(ar.duration_ms)) AS average_duration_ms
-                FROM tos_activity_records ar
                 %s
-                GROUP BY ar.person_id
-                ORDER BY total DESC, ar.person_id ASC
-                """.formatted(FAILED_STATUSES, FAILED_STATUSES, ACTIVITY_TIME, query.whereClause());
+                %s
+                GROUP BY %s
+                ORDER BY total DESC, person_id ASC
+                """.formatted(
+                EFFECTIVE_PERSON_ID,
+                FAILED_STATUSES,
+                FAILED_STATUSES,
+                ACTIVITY_TIME,
+                ACTIVITY_FROM,
+                query.whereClause(),
+                EFFECTIVE_PERSON_ID
+        );
         return jdbc.query(sql, query.parameters(), (resultSet, rowNumber) -> new InsightRecords.PersonAggregate(
                 resultSet.getString("person_id"),
                 resultSet.getLong("total"),
@@ -254,14 +293,14 @@ public class HomeInsightMapper {
         query.parameters().addValue("limit", Math.max(1, Math.min(limit, 1000)));
         String sql = """
                 SELECT ar.activity_id,
-                       ar.module_id,
-                       COALESCE(NULLIF(tm.module_name, ''), NULLIF(ar.activity_name, ''), ar.module_id)
+                       %s AS module_id,
+                       COALESCE(NULLIF(tm.module_name, ''), NULLIF(ar.activity_name, ''), %s)
                            AS module_name,
                        COALESCE(NULLIF(tm.module_name_en, ''), NULLIF(tm.module_name, ''),
-                                NULLIF(ar.activity_name, ''), ar.module_id) AS module_name_en,
-                       ar.person_id,
-                       COALESCE(NULLIF(tp.person_name, ''), ar.person_id) AS person_name,
-                       COALESCE(NULLIF(tp.person_name_en, ''), NULLIF(tp.person_name, ''), ar.person_id)
+                                NULLIF(ar.activity_name, ''), %s) AS module_name_en,
+                       %s AS person_id,
+                       COALESCE(NULLIF(tp.person_name, ''), %s) AS person_name,
+                       COALESCE(NULLIF(tp.person_name_en, ''), NULLIF(tp.person_name, ''), %s)
                            AS person_name_en,
                        COALESCE(NULLIF(tm.page_path, ''), '/') AS page_path,
                        CASE WHEN LOWER(ar.activity_type) = 'automation' THEN 'automation' ELSE 'local' END AS source,
@@ -273,13 +312,24 @@ public class HomeInsightMapper {
                        END AS normalized_status,
                        %s AS created_at,
                        ar.duration_ms
-                FROM tos_activity_records ar
-                LEFT JOIN tos_modules tm ON tm.module_id = ar.module_id
-                LEFT JOIN tos_people tp ON tp.person_id = ar.person_id
+                %s
+                LEFT JOIN tos_people tp ON tp.person_id = %s
                 %s
                 ORDER BY created_at DESC, ar.id DESC
                 LIMIT :limit
-                """.formatted(FAILED_STATUSES, ACTIVITY_TIME, query.whereClause());
+                """.formatted(
+                CANONICAL_MODULE_ID,
+                CANONICAL_MODULE_ID,
+                CANONICAL_MODULE_ID,
+                EFFECTIVE_PERSON_ID,
+                EFFECTIVE_PERSON_ID,
+                EFFECTIVE_PERSON_ID,
+                FAILED_STATUSES,
+                ACTIVITY_TIME,
+                ACTIVITY_FROM,
+                EFFECTIVE_PERSON_ID,
+                query.whereClause()
+        );
         return jdbc.query(sql, query.parameters(), (resultSet, rowNumber) ->
                 new InsightRecords.ExportActivity(
                         resultSet.getString("activity_id"),
@@ -305,16 +355,20 @@ public class HomeInsightMapper {
                 .append("WHERE ").append(ACTIVITY_TIME).append(" >= :rangeStart ")
                 .append("AND ").append(ACTIVITY_TIME).append(" < :rangeEnd ");
         if (scope.tenantIsolationEnabled()) {
-            where.append("AND ar.tenant_id = :tenantId ");
+            if (scope.includeLegacyUnscoped()) {
+                where.append("AND (ar.tenant_id = :tenantId OR ar.tenant_id IS NULL) ");
+            } else {
+                where.append("AND ar.tenant_id = :tenantId ");
+            }
             parameters.addValue("tenantId", scope.tenantId());
         }
         if (scope.personId() != null) {
-            where.append("AND ar.person_id = :personId ");
+            where.append("AND ").append(EFFECTIVE_PERSON_ID).append(" = :personId ");
             parameters.addValue("personId", scope.personId());
         }
         if (scope.moduleId() != null) {
-            where.append("AND ar.module_id = :moduleId ");
-            parameters.addValue("moduleId", scope.moduleId());
+            where.append("AND ").append(CANONICAL_MODULE_ID).append(" = :moduleId ");
+            parameters.addValue("moduleId", HomeModuleIdAliases.canonicalize(scope.moduleId()));
         }
         return new Query(where.toString(), parameters);
     }
