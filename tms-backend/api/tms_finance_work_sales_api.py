@@ -11,13 +11,14 @@ import shutil
 from typing import NoReturn, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.tms_finance_schemas import TmsFinanceWorkSalesProcessResponse
 from modules.tms_finance_work_sales_module import TmsFinanceWorkSalesModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
+from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
@@ -104,6 +105,7 @@ async def process_work_sales(
     turnover_file: UploadFile = File(...),
     iplix_file: Optional[UploadFile] = File(None),
     output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """处理 Work Sales 数据写入。"""
 
@@ -185,6 +187,7 @@ async def process_work_sales(
                 module_id=MODULE_ID,
                 request_id=request_id,
                 output_filename=output_filename,
+                data_scope=scope,
             ),
         }
     except HTTPException:

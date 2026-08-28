@@ -7,8 +7,8 @@
             <el-icon><UserFilled /></el-icon>
           </div>
           <div class="hd-panel-head__text">
-            <h2>{{ text('人员今日动态') }}</h2>
-            <p>{{ text('谁今天使用了系统、处理了哪些内容。') }}</p>
+            <h2>{{ t('peopleActivityTitle', { range: rangeLabel }) }}</h2>
+            <p>{{ t('peopleActivitySubtitle', { range: rangeLabel }) }}</p>
           </div>
         </div>
         <el-tag class="hd-panel-badge" type="primary" effect="plain">
@@ -49,7 +49,7 @@
             </span>
           </template>
           <small v-else>
-            {{ text('今日暂无处理') }} · {{ text('可用模块') }} {{ person.availableModules }}
+            {{ t('peopleIdle', { range: rangeLabel }) }} · {{ text('可用模块') }} {{ person.availableModules }}
           </small>
         </span>
         <span class="hd-person-row__modules">
@@ -88,14 +88,17 @@ import { CircleCheckFilled, Clock, UserFilled, WarningFilled } from '@element-pl
 
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import type { PersonDashboardRow } from '../composables/useHomeDashboard'
+import { useHomeCopy } from '../homeCopy'
 
 defineProps<{
   people: PersonDashboardRow[]
   activeCount: number
+  rangeLabel: string
   formatTime: (value?: string) => string
 }>()
 
 const { text } = useAppLanguage()
+const { t } = useHomeCopy()
 
 function getAvatarStyle(name: string) {
   let hash = 0

@@ -6,6 +6,10 @@ function readDashboardSource(): string {
   return readFileSync(new URL('./composables/useHomeDashboard.ts', import.meta.url), 'utf8')
 }
 
+function readHomeSource(path: string): string {
+  return readFileSync(new URL(path, import.meta.url), 'utf8')
+}
+
 describe('useHomeDashboard source', () => {
   it('loads the complete dashboard from the Java insight API only', () => {
     const source = readDashboardSource()
@@ -31,5 +35,18 @@ describe('useHomeDashboard source', () => {
     expect(source).toContain('watch([rangeDays, personFilter, moduleFilter]')
     expect(source).toContain('personId: personFilter.value')
     expect(source).toContain('moduleId: moduleFilter.value')
+  })
+
+  it('passes the selected period into KPI and personnel copy', () => {
+    const pageSource = readHomeSource('./HomePage.vue')
+    const kpiSource = readHomeSource('./components/KpiSummary.vue')
+    const peopleSource = readHomeSource('./components/HomePeopleLiveBoard.vue')
+
+    expect(pageSource.match(/:range-label="rangeLabel"/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(kpiSource).toContain("t('periodRuns', { range: rangeLabel })")
+    expect(kpiSource).toContain("t('periodSuccess', { range: rangeLabel })")
+    expect(kpiSource).toContain("t('periodFailed', { range: rangeLabel })")
+    expect(peopleSource).toContain("t('peopleActivityTitle', { range: rangeLabel })")
+    expect(peopleSource).toContain("t('peopleIdle', { range: rangeLabel })")
   })
 })

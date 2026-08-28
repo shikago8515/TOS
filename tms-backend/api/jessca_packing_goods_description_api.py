@@ -6,12 +6,13 @@ import shutil
 from typing import List, NoReturn, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.jessca_schemas import JesscaPackingGoodsDescriptionResponse
 from modules.jessca_packing_goods_description_module import JesscaPackingGoodsDescriptionModule
 from utils.excel_result_history import archive_process_output_history
+from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
@@ -94,6 +95,7 @@ def _save_packing_uploads(
 @router.post("/process", response_model=JesscaPackingGoodsDescriptionResponse)
 async def process_jessca_packing_goods_description_check(
     packing_file: List[UploadFile] = File(...),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     request_id = uuid4().hex
     work_dir = os.path.join(UPLOAD_DIR, f"jessca_packing_goods_description_{request_id}")
@@ -126,6 +128,7 @@ async def process_jessca_packing_goods_description_check(
                 module_id=MODULE_ID,
                 request_id=request_id,
                 output_filename=output_filename,
+                data_scope=scope,
             ),
         }
     except HTTPException:

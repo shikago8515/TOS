@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from api.jason_pdf_reorder_schemas import (
@@ -26,15 +26,21 @@ from modules.it_invoice_pdf_reorder_module import (
     parse_invoice_pdf,
     parse_po_pdf_pages,
 )
-from utils.excel_result_history import archive_excel_result_history
+from utils.excel_result_history import (
+    archive_excel_result_history,
+    record_process_history_failure,
+)
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import backup_saved_upload_path
+from utils.request_identity import DataScope, require_portal_data_scope
 
 
 router = APIRouter(prefix="/jason/pdf-reorder", tags=["Jason PDF Reorder"])
 compat_router = APIRouter(prefix="/it-invoice-pdf-reorder", tags=["Jason PDF Reorder Legacy Prefix"])
 legacy_router = APIRouter(tags=["Jason PDF Reorder Legacy"])
 logger = logging.getLogger(__name__)
+MODULE_ID = "jason-pdf-reorder"
+PROCESSING_ERROR_MESSAGE = "PDF 重排失败，请稍后重试。"
 
 DATA_ROOT = Path(
     os.environ.get("TMS_BACKEND_DATA_DIR", Path(__file__).resolve().parents[1])
@@ -43,6 +49,28 @@ RUNTIME_DIR = DATA_ROOT / "runtime"
 JOBS_DIR = RUNTIME_DIR / "jobs"
 PREVIEWS_DIR = RUNTIME_DIR / "previews"
 EXTRACTS_DIR = RUNTIME_DIR / "extracts"
+
+
+def _record_failed_process(
+    *,
+    request_id: str,
+    message: str,
+    scope: DataScope,
+) -> None:
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=message,
+            data_scope=scope,
+        )
+    except Exception:
+        # 统计写入失败不能覆盖 PDF 处理原始错误。
+        logger.warning(
+            "Jason PDF reorder failure history could not be saved: request_id=%s",
+            request_id,
+            exc_info=True,
+        )
 
 
 @router.get("/health", response_model=JasonPdfReorderHealthResponse)
@@ -219,6 +247,7 @@ async def process_pdfs(
     print_current_only: str = Form("true"),
     print_next_page: str = Form("true"),
     include_not_found: str = Form("false"),
+    scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, Any]:
     ensure_pdf(po_pdf, "PO PDF")
     if invoice_pdf is not None:
@@ -280,13 +309,19 @@ async def process_pdfs(
             logs.append("PO PDF中有但发票未包含，已跳过：" + ", ".join(result.extra_po_numbers))
         archive_excel_result_history(
             file_path=output_path,
-            module_id="jason-pdf-reorder",
+            module_id=MODULE_ID,
             request_id=job_id,
             original_filename=output_path.name,
             content_type="application/pdf",
+            data_scope=scope,
         )
     except Exception as exc:
         shutil.rmtree(job_dir, ignore_errors=True)
+        _record_failed_process(
+            request_id=job_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         logs.append("处理失败：" + str(exc))
         logger.exception("PDF reorder failed")
         raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc

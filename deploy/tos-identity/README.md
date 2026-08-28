@@ -11,7 +11,7 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
   `/tos/desktop-api/api/run-observer/v1/source-agents/**` 与
   `/tos/desktop-api/api/run-observer/v1/source-investigations/**`：它们只供本机 LuenThai Source Agent
   使用，并由 FastAPI 独立校验 `RUN_OBSERVER_SOURCE_AGENT_TOKEN` Bearer token；以及跨站文件镜像使用的
-  精确 `POST /tos/desktop-api/api/process-history/source-files`、`result-files`。Nginx 先通过内部预鉴权
+  精确 `POST /tos/desktop-api/api/process-history/source-files`、`result-files`、`failures`。Nginx 先通过内部预鉴权
   校验 `X-TOS-History-Writer-Id` 与 `X-TOS-History-Write-Token`，FastAPI 写入前再次校验并使用
   服务器 writer 绑定的固定租户/账号；不得放宽为整个 `process-history` 前缀。
 - `/tos/cloudreve/`：可通过受控 SSO bridge 与 TOS 同源部署。用户先由 Java 校验 TOS
@@ -212,10 +212,10 @@ Compose 只把该值作为 `Dockerfile.prebuilt` 的 `FROM` build arg，不在�
    `installer-versions`、`automation-helper`、`tos-desktop` 与 `tos-desktop-full` 精确安装包/热更新
    payload 读取路径。这些只读入口不携带浏览器 Cookie，必须跳过 Java 会话鉴权，但 Nginx 必须
    清空 Authorization、Cookie 与全部可信身份头，并用 `limit_except GET` 拒绝写方法；不得放宽到
-   其他 `/api/system/config/**` 路径。跨站归档只允许精确 `source-files`、`result-files` POST，必须清空
+   其他 `/api/system/config/**` 路径。跨站归档只允许精确 `source-files`、`result-files`、`failures` POST，必须清空
    浏览器 Cookie、Authorization 和可信身份头，只转发 `X-TOS-History-Writer-Id` 与
    `X-TOS-History-Write-Token`。模板通过内部 `/_tos_process_history_archive_auth` 在读取大请求体前
-   完成凭据预鉴权，并对两个精确路由设置 `128m` body 上限、独立 IP 速率和并发连接限制；FastAPI
+   完成凭据预鉴权，并对三个精确路由设置 `128m` body 上限、独立 IP 速率和并发连接限制；FastAPI
    对 writer 凭据以及服务器绑定的租户、用户范围做第二次校验。
 5. 将模板中的 `__TOS_IDENTITY_GATEWAY_SECRET__` 替换为服务器私有值；替换后的文件
    不回传仓库。

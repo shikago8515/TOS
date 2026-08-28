@@ -13,6 +13,7 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Body,
+    Depends,
     File,
     Form,
     Header,
@@ -54,6 +55,7 @@ from modules.tos_agent.store import (
     ThreadNotFoundError,
     ToolCallNotFoundError,
 )
+from utils.request_identity import DataScope, require_portal_data_scope
 
 
 router = APIRouter(prefix="/agent", tags=["TOS Agent"])
@@ -248,10 +250,11 @@ def confirm_run(
     run_id: str,
     request: ConfirmRunRequest,
     background_tasks: BackgroundTasks,
+    scope: DataScope = Depends(require_portal_data_scope),
 ) -> AcceptedAgentRun:
     service = _get_service()
     accepted = _invoke(service, lambda: service.confirm_run(run_id, request))
-    background_tasks.add_task(service.execute_confirmed_run, accepted.run_id)
+    background_tasks.add_task(service.execute_confirmed_run, accepted.run_id, scope)
     return accepted
 
 

@@ -22,6 +22,7 @@ from utils.excel_result_history import (
     expand_process_history_module_ids,
     normalize_process_history_module_id,
     process_history_response_fields,
+    store_process_history_failure,
     store_uploaded_process_result_file,
 )
 from utils.excel_upload_backup import (
@@ -276,6 +277,49 @@ def save_process_history_result_file(
     return {
         "ok": True,
         **process_history_response_fields(request_id, archive_payload),
+    }
+
+
+@router.post("/failures")
+def save_process_history_failure(
+    request: Request = None,  # type: ignore[assignment]
+    moduleId: str = Form(...),
+    requestId: str = Form(...),
+    message: str = Form(""),
+    durationMs: int = Form(0),
+    history_writer_id: str | None = Header(None, alias="X-TOS-History-Writer-Id"),
+    history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
+) -> dict[str, Any]:
+    """接收没有结果文件的失败记录，写入范围仅由可信 writer binding 决定。"""
+
+    writer_scope = _authorize_history_writer(history_writer_id, history_write_token)
+    data_scope = _resolve_history_write_scope(request, writer_scope=writer_scope)
+    module_id = normalize_process_history_module_id(_required_form_value(moduleId, "moduleId"))
+    request_id = _required_form_value(requestId, "requestId")
+    public_message = str(message or "").strip()[:2000]
+    try:
+        row = store_process_history_failure(
+            module_id=module_id,
+            request_id=request_id,
+            message=public_message,
+            duration_ms=max(0, int(durationMs or 0)),
+            data_scope=data_scope,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "Failed to save process history failure: module_id=%s request_id=%s",
+            module_id,
+            request_id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="处理失败记录暂时无法保存，请稍后重试。",
+        ) from exc
+    return {
+        "ok": True,
+        "record": _record_payload(row),
     }
 
 

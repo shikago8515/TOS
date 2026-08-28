@@ -15,6 +15,7 @@ public final class InsightRecords {
     public record QueryScope(
             String tenantId,
             boolean tenantIsolationEnabled,
+            boolean includeLegacyUnscoped,
             Instant rangeStart,
             Instant rangeEnd,
             String personId,

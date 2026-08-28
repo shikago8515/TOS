@@ -9,7 +9,7 @@ import shutil
 from typing import NoReturn
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -26,6 +26,7 @@ from utils.file_utils import (
     sanitize_output_reference,
     validate_upload_filename,
 )
+from utils.request_identity import DataScope, require_portal_data_scope
 
 
 router = APIRouter(prefix="/jane-finished-goods-merge", tags=["Jane 成品表合并"])
@@ -87,12 +88,17 @@ def _backup_context(
     )
 
 
-def _archive_result_history(output_filename: str, request_id: str) -> dict[str, object]:
+def _archive_result_history(
+    output_filename: str,
+    request_id: str,
+    scope: DataScope,
+) -> dict[str, object]:
     return archive_process_output_history(
         upload_dir=UPLOAD_DIR,
         module_id=MODULE_ID,
         request_id=request_id,
         output_filename=output_filename,
+        data_scope=scope,
     )
 
 
@@ -105,6 +111,7 @@ async def process_jane_finished_goods_merge(
     original_file: UploadFile = File(...),
     new_order_file: UploadFile = File(...),
     order_date: str | None = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """合并 Jane 成品表和新下单部分。"""
 
@@ -160,7 +167,7 @@ async def process_jane_finished_goods_merge(
                 "duplicate_po_count": result.get("duplicate_po_count"),
                 "error_count": result.get("error_count"),
                 "output_file": output_filename,
-                **_archive_result_history(output_filename, request_id),
+                **_archive_result_history(output_filename, request_id, scope),
             }
 
         return {

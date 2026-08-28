@@ -5,12 +5,14 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
 import main
 from api import it_invoice_pdf_reorder_api as api
 from modules.it_invoice_pdf_reorder_module import InvoiceEntry, ParseResult
+from utils.request_identity import DataScope
 
 
 class JasonPdfReorderApiContractTests(unittest.TestCase):
@@ -28,6 +30,8 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
         self._patch("parse_po_pdf_pages", lambda _path: {"4501749160": [1, 2]})
         self._patch("extract_pdf_pages_text", lambda _path: ["Invoice 090123 and PO 4501749160"])
         self._patch("build_reordered_pdf", self._fake_build_reordered_pdf)
+        self.record_failure = Mock()
+        self._patch("record_process_history_failure", self.record_failure)
         main.app.openapi_schema = None
 
     def tearDown(self) -> None:
@@ -169,6 +173,21 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("PO", response.text)
+
+    def test_processing_failure_is_persisted_with_request_scope(self) -> None:
+        def fail_with_internal_error(*_args: object, **_kwargs: object) -> ParseResult:
+            raise RuntimeError("expected processing failure")
+
+        self._patch("build_reordered_pdf", fail_with_internal_error)
+        response = self._post_process("/api/jason/pdf-reorder/process")
+
+        self.assertEqual(response.status_code, 400)
+        self.record_failure.assert_called_once()
+        failure_kwargs = self.record_failure.call_args.kwargs
+        self.assertEqual(failure_kwargs["module_id"], "jason-pdf-reorder")
+        self.assertEqual(failure_kwargs["message"], api.PROCESSING_ERROR_MESSAGE)
+        self.assertTrue(failure_kwargs["request_id"])
+        self.assertIsInstance(failure_kwargs["data_scope"], DataScope)
 
     def test_openapi_exposes_canonical_and_compat_response_schemas(self) -> None:
         paths = main.app.openapi()["paths"]

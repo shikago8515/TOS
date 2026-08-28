@@ -9,13 +9,14 @@ import shutil
 from typing import Optional, Set
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.jane_schemas import JaneOutboundCompareProcessResponse
 from modules.jane_outbound_compare_module import JaneOutboundCompareModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
+from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import copy_upload_to_path
 
@@ -104,6 +105,7 @@ async def process_jane_outbound_compare(
     outbound_file: UploadFile = File(...),
     tms_file: UploadFile = File(...),
     output_dir: Optional[str] = Form(None),
+    scope: DataScope = Depends(require_portal_data_scope),
 ):
     """处理 Jane-OUTBOUND 核对。"""
 
@@ -170,6 +172,7 @@ async def process_jane_outbound_compare(
                     module_id=MODULE_ID,
                     request_id=request_id,
                     output_filename=output_filename,
+                    data_scope=scope,
                 ),
             }
 

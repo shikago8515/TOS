@@ -1,6 +1,7 @@
+import ast
+import asyncio
 import importlib
 import importlib.util
-import asyncio
 import io
 import os
 import tempfile
@@ -24,6 +25,37 @@ class FakeUpload:
 
 
 class ExcelResultHistoryTests(unittest.TestCase):
+    def test_all_production_archive_calls_pass_explicit_data_scope(self) -> None:
+        backend_root = Path(__file__).resolve().parents[1]
+        missing_scope: list[str] = []
+
+        for source_root in (backend_root / "api", backend_root / "modules"):
+            for source_path in source_root.rglob("*.py"):
+                tree = ast.parse(source_path.read_text(encoding="utf-8"))
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    if isinstance(node.func, ast.Name):
+                        call_name = node.func.id
+                    elif isinstance(node.func, ast.Attribute):
+                        call_name = node.func.attr
+                    else:
+                        continue
+                    if call_name not in {
+                        "archive_excel_result_history",
+                        "archive_process_output_history",
+                    }:
+                        continue
+                    if not any(keyword.arg == "data_scope" for keyword in node.keywords):
+                        relative_path = source_path.relative_to(backend_root).as_posix()
+                        missing_scope.append(f"{relative_path}:{node.lineno}")
+
+        self.assertEqual(
+            missing_scope,
+            [],
+            "结果历史归档必须显式携带当前请求的数据范围。",
+        )
+
     def test_normalizes_legacy_catalog_module_ids_to_history_module_ids(self) -> None:
         history = self._load_history_module()
         cases = {
@@ -222,6 +254,83 @@ class ExcelResultHistoryTests(unittest.TestCase):
                 )
 
         self.assertIs(store_history.call_args.kwargs["data_scope"], scope)
+
+    def test_failure_record_is_normalized_and_bound_to_explicit_scope(self) -> None:
+        history = self._load_history_module()
+        scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="jessica",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(
+                history,
+                "upsert_process_history_record",
+                return_value={"record_id": "req-failed"},
+            ) as upsert_history,
+        ):
+            result = history.record_process_history_failure(
+                module_id="jane-finished-goods-merge",
+                request_id="req-failed",
+                message="处理失败，请检查输入文件。",
+                duration_ms=-1,
+                data_scope=scope,
+            )
+
+        record = upsert_history.call_args.args[0]
+        self.assertEqual(record["record_id"], "req-failed")
+        self.assertEqual(record["module_id"], "excel-jane-finished-goods-merge")
+        self.assertEqual(record["status"], "error")
+        self.assertEqual(record["duration_ms"], 0)
+        self.assertEqual(record["message"], "处理失败，请检查输入文件。")
+        self.assertEqual(record["source_system"], "backend.process-history")
+        self.assertIs(upsert_history.call_args.kwargs["scope"], scope)
+        self.assertEqual(result, {"record_id": "req-failed"})
+
+    def test_failure_record_uses_remote_writer_binding_without_forwarding_user_scope(self) -> None:
+        history = self._load_history_module()
+        scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="jessica",
+            permissions=("tos.portal.use",),
+            visibility="tenant",
+        )
+        remote_response = FakeHttpResponse({"ok": True, "record": {"id": "req-failed"}})
+
+        with patch.dict(os.environ, {
+            "TOS_PROCESS_HISTORY_ARCHIVE_URL": (
+                "https://site.example/desktop-api/api/process-history/result-files"
+            ),
+            "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN": "archive-token",
+            "TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID": "beijing-site",
+        }, clear=True), patch.object(history.httpx, "post", return_value=remote_response) as post:
+            result = history.record_process_history_failure(
+                module_id="shipping-pdf-reconciliation",
+                request_id="req-failed",
+                message="PDF 核对失败。",
+                duration_ms=321,
+                data_scope=scope,
+            )
+
+        self.assertEqual(
+            post.call_args.args[0],
+            "https://site.example/desktop-api/api/process-history/failures",
+        )
+        post_kwargs = post.call_args.kwargs
+        self.assertEqual(post_kwargs["headers"]["X-TOS-History-Writer-Id"], "beijing-site")
+        self.assertEqual(post_kwargs["headers"]["X-TOS-History-Write-Token"], "archive-token")
+        self.assertEqual(post_kwargs["data"]["moduleId"], "shipping-pdf-reconciliation")
+        self.assertEqual(post_kwargs["data"]["requestId"], "req-failed")
+        self.assertEqual(post_kwargs["data"]["durationMs"], 321)
+        self.assertNotIn("tenantId", post_kwargs["data"])
+        self.assertNotIn("actorUserId", post_kwargs["data"])
+        self.assertNotIn("actorUsername", post_kwargs["data"])
+        self.assertTrue(result["ok"])
 
     def test_archive_helper_can_disable_local_archive_attempt_for_tests(self) -> None:
         history = self._load_history_module()

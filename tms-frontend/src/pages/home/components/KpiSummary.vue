@@ -36,13 +36,13 @@
       </div>
     </article>
 
-    <!-- 2. Today Runs -->
+    <!-- 2. 当前范围处理次数 -->
     <article class="hd-kpi-card hd-kpi-card--mini" data-tone="primary">
       <div class="hd-kpi-card__mini-head">
         <div class="hd-kpi-card__mini-icon">
           <el-icon><Calendar /></el-icon>
         </div>
-        <span class="hd-kpi-card__mini-label">{{ t('todayRuns') }}</span>
+        <span class="hd-kpi-card__mini-label">{{ t('periodRuns', { range: rangeLabel }) }}</span>
       </div>
       <div class="hd-kpi-card__mini-body">
         <strong class="hd-kpi-card__mini-val">{{ activitySummary.total }}</strong>
@@ -51,13 +51,13 @@
       <span class="hd-kpi-card__mini-sub">{{ t('fromHistoryDesc') }}</span>
     </article>
 
-    <!-- 3. Today Success -->
+    <!-- 3. 当前范围成功次数 -->
     <article class="hd-kpi-card hd-kpi-card--mini" data-tone="success">
       <div class="hd-kpi-card__mini-head">
         <div class="hd-kpi-card__mini-icon">
           <el-icon><CircleCheckFilled /></el-icon>
         </div>
-        <span class="hd-kpi-card__mini-label">{{ t('todaySuccess') }}</span>
+        <span class="hd-kpi-card__mini-label">{{ t('periodSuccess', { range: rangeLabel }) }}</span>
       </div>
       <div class="hd-kpi-card__mini-body">
         <strong class="hd-kpi-card__mini-val is-success">{{ activitySummary.success }}</strong>
@@ -66,7 +66,7 @@
       <span class="hd-kpi-card__mini-sub">{{ t('completedRunsDesc') }}</span>
     </article>
 
-    <!-- 4. Today Failed (Clickable Deep Link) -->
+    <!-- 4. 当前范围失败次数，可跳转查看明细 -->
     <RouterLink
       to="/download-center"
       class="hd-kpi-card hd-kpi-card--mini is-clickable"
@@ -76,7 +76,7 @@
         <div class="hd-kpi-card__mini-icon">
           <el-icon><WarningFilled /></el-icon>
         </div>
-        <span class="hd-kpi-card__mini-label">{{ t('todayFailed') }}</span>
+        <span class="hd-kpi-card__mini-label">{{ t('periodFailed', { range: rangeLabel }) }}</span>
       </div>
       <div class="hd-kpi-card__mini-body">
         <strong class="hd-kpi-card__mini-val" :class="{ 'is-danger': activitySummary.failed > 0 }">
@@ -93,13 +93,13 @@
         <div class="hd-kpi-card__mini-icon">
           <el-icon><UserFilled /></el-icon>
         </div>
-        <span class="hd-kpi-card__mini-label">{{ t('todayPeople') }}</span>
+        <span class="hd-kpi-card__mini-label">{{ t('periodPeople', { range: rangeLabel }) }}</span>
       </div>
       <div class="hd-kpi-card__mini-body">
         <strong class="hd-kpi-card__mini-val">{{ activitySummary.activePeople }}/{{ totalPeople }}</strong>
         <span class="hd-kpi-card__mini-unit">{{ t('peopleUnit') }}</span>
       </div>
-      <span class="hd-kpi-card__mini-sub">{{ t('peopleActiveDesc') }}</span>
+      <span class="hd-kpi-card__mini-sub">{{ t('peopleActiveDesc', { range: rangeLabel }) }}</span>
     </article>
   </section>
 </template>
@@ -133,6 +133,7 @@ const props = defineProps<{
     activeModules: number
   }
   totalPeople: number
+  rangeLabel: string
   formatHours: (hours: number) => string
   formatRate: (rate: number | null) => string
 }>()

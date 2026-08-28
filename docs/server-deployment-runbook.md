@@ -461,7 +461,7 @@ mc ilm rule add ALIAS/tos-upload-backups --expire-days 180
 mc ilm rule ls ALIAS/tos-upload-backups
 ```
 
-Excel 处理结果历史文件保存到 `tos-results` bucket，MySQL 索引写入 `tos_activity_files`，`file_role='result_file'`。本地后端只调用服务器归档接口 `/api/process-history/result-files`，不得直连本机 MinIO 或在前端保存服务器写入 token。服务器应为结果历史预留 180 天清理策略：
+Excel 处理结果历史文件保存到 `tos-results` bucket，MySQL 索引写入 `tos_activity_files`，`file_role='result_file'`。本地后端只调用服务器归档接口 `/api/process-history/result-files`，无结果文件的受控失败写入同级 `/api/process-history/failures`；两者都不得直连本机 MinIO 或在前端保存服务器写入 token。服务器应为结果历史预留 180 天清理策略：
 
 ```bash
 mc ilm rule add ALIAS/tos-results --expire-days 180 --prefix process-results/

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,10 +21,12 @@ from modules.tos_agent.tool_registry import (
     ToolExecutionError,
     ToolObservation,
 )
+from utils.excel_result_history import record_process_history_failure
 
 
 JESSCA_EXECUTION_ERROR_MESSAGE = "Jessca 发票核对失败，请稍后重试。"
 _ALLOWED_OUTPUT_EXTENSIONS = frozenset({".xlsx", ".xlsm"})
+logger = logging.getLogger(__name__)
 
 
 class JesscaExecutionArguments(BaseModel):
@@ -81,16 +84,13 @@ class JesscaToolAdapter:
             tc_invoice_paths=tuple(str(path) for path in tc_invoice_paths),
             output_dir=str(context.output_dir),
             request_id=context.run_id,
+            data_scope=context.data_scope,
         )
 
         try:
             result = self._execution_service.execute(execution_request)
-        except Exception:
-            raise ToolExecutionError(JESSCA_EXECUTION_ERROR_MESSAGE) from None
-        if not isinstance(result, JesscaExecutionResult) or not result.success:
-            raise ToolExecutionError(JESSCA_EXECUTION_ERROR_MESSAGE)
-
-        try:
+            if not isinstance(result, JesscaExecutionResult) or not result.success:
+                raise ToolExecutionError(JESSCA_EXECUTION_ERROR_MESSAGE)
             output_path = _resolve_result_file(result.output_filename, context.output_dir)
             artifact = ToolArtifact(
                 safe_name=output_path.name,
@@ -98,8 +98,10 @@ class JesscaToolAdapter:
                 size_bytes=output_path.stat().st_size,
             )
         except ToolExecutionError:
+            self._record_failure(context)
             raise
         except Exception:
+            self._record_failure(context)
             raise ToolExecutionError(JESSCA_EXECUTION_ERROR_MESSAGE) from None
         return ToolObservation(
             tool_name="execute_jessca_invoice_check",
@@ -107,6 +109,25 @@ class JesscaToolAdapter:
             details={"artifact_count": 1},
             artifacts=(artifact,),
         )
+
+    @staticmethod
+    def _record_failure(context: ToolContext) -> None:
+        if context.data_scope is None:
+            return
+        try:
+            record_process_history_failure(
+                module_id="jessca",
+                request_id=context.run_id,
+                message=JESSCA_EXECUTION_ERROR_MESSAGE,
+                data_scope=context.data_scope,
+            )
+        except Exception:
+            # 首页统计写入失败不能改变 Agent 已受控的业务错误响应。
+            logger.warning(
+                "TOS Agent Jessca failure history could not be saved: run_id=%s",
+                context.run_id,
+                exc_info=True,
+            )
 
 
 def _resolve_result_file(output_filename: object, output_dir: Path) -> Path:

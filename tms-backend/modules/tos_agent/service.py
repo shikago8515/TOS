@@ -62,6 +62,7 @@ from modules.tos_agent.tool_registry import (
     ToolRegistry,
     build_registry,
 )
+from utils.request_identity import DataScope
 
 
 logger = logging.getLogger(__name__)
@@ -571,7 +572,11 @@ class TosAgentService:
             status=run.status,
         )
 
-    def execute_confirmed_run(self, run_id: str) -> None:
+    def execute_confirmed_run(
+        self,
+        run_id: str,
+        data_scope: DataScope | None = None,
+    ) -> None:
         self._require_enabled()
         run_lock = self._acquire_run_lock(run_id)
         if run_lock is None:
@@ -591,7 +596,7 @@ class TosAgentService:
             validated_arguments = definition.input_model.model_validate(
                 dict(plan.normalized_arguments),
             )
-            tool_context = self._tool_context_for_persisted_run(run)
+            tool_context = self._tool_context_for_persisted_run(run, data_scope)
             pending = self._store.append_tool_call(
                 run_id,
                 plan.tool_name,
@@ -1137,6 +1142,7 @@ class TosAgentService:
         run: TaskRun,
         attachments: Mapping[str, StoredAttachment],
         classifications: Mapping[str, AttachmentClassification],
+        data_scope: DataScope | None = None,
     ) -> ToolContext:
         return ToolContext(
             run_id=run.run_id,
@@ -1144,9 +1150,14 @@ class TosAgentService:
             classifications=classifications,
             inputs_dir=self._run_inputs_dir(run.run_id),
             output_dir=self._run_output_dir(run.run_id),
+            data_scope=data_scope,
         )
 
-    def _tool_context_for_persisted_run(self, run: TaskRun) -> ToolContext:
+    def _tool_context_for_persisted_run(
+        self,
+        run: TaskRun,
+        data_scope: DataScope | None = None,
+    ) -> ToolContext:
         assert self._store is not None
         stored_attachments = tuple(
             self._store.get_attachment(attachment_id)
@@ -1167,7 +1178,7 @@ class TosAgentService:
             )
             for attachment_id, attachment in attachments.items()
         }
-        return self._build_tool_context(run, attachments, classifications)
+        return self._build_tool_context(run, attachments, classifications, data_scope)
 
     def _public_thread(self, thread: AgentThread) -> PublicAgentThread:
         assert self._store is not None

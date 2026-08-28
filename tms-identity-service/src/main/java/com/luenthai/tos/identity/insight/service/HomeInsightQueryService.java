@@ -2,12 +2,14 @@ package com.luenthai.tos.identity.insight.service;
 
 import com.luenthai.tos.identity.common.error.BusinessException;
 import com.luenthai.tos.identity.common.error.ErrorCode;
+import com.luenthai.tos.identity.common.model.PermissionCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
 import com.luenthai.tos.identity.insight.config.InsightDataSourceProperties;
 import com.luenthai.tos.identity.insight.config.InsightReadTransactionExecutor;
 import com.luenthai.tos.identity.insight.dto.HomeDashboardRequest;
 import com.luenthai.tos.identity.insight.dto.HomeDashboardResponse;
 import com.luenthai.tos.identity.insight.mapper.HomeInsightMapper;
+import com.luenthai.tos.identity.insight.model.HomeModuleIdAliases;
 import com.luenthai.tos.identity.insight.model.InsightRecords;
 import java.time.Clock;
 import java.time.Duration;
@@ -69,7 +71,7 @@ public class HomeInsightQueryService {
     public HomeDashboardResponse query(IdentityPrincipal principal, HomeDashboardRequest request) {
         int rangeDays = requireRange(request.rangeDays());
         String personId = normalizeFilter(request.personId(), "负责人");
-        String moduleId = normalizeFilter(request.moduleId(), "模块");
+        String moduleId = HomeModuleIdAliases.canonicalize(normalizeFilter(request.moduleId(), "模块"));
         if (properties.tenantIsolationEnabled()
                 && (principal.tenantId() == null || principal.tenantId().isBlank())) {
             throw new BusinessException(
@@ -80,7 +82,8 @@ public class HomeInsightQueryService {
         Instant generatedAt = Instant.now(clock);
         Instant rangeStart = rangeStart(generatedAt, rangeDays);
         InsightRecords.QueryScope scope = new InsightRecords.QueryScope(
-                principal.tenantId(), properties.tenantIsolationEnabled(), rangeStart, generatedAt,
+                principal.tenantId(), properties.tenantIsolationEnabled(),
+                principal.hasPermission(PermissionCode.IAM_USER_MANAGE), rangeStart, generatedAt,
                 personId, moduleId
         );
         try {

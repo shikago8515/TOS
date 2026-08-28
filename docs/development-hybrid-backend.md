@@ -69,7 +69,7 @@ Agent 会话、原始附件、工具调用记录和结果文件继续保存在 T
 Excel 处理结果历史归档：
 
 - 本地后端处理 Excel 后，不直接连接本机 MinIO 保存历史结果。
-- 配置 `TOS_PROCESS_HISTORY_ARCHIVE_URL`、`TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID` 和 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 后，本地后端会把结果文件 POST 到服务器 `/api/process-history/result-files`，由服务器后端按 writer 绑定的固定租户/账号写服务器 MinIO 和 MySQL。
+- 配置 `TOS_PROCESS_HISTORY_ARCHIVE_URL`、`TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID` 和 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 后，本地后端会把结果文件 POST 到服务器 `/api/process-history/result-files`；无结果文件的受控失败写入同级 `/api/process-history/failures`。两者都由服务器按 writer 绑定的固定租户/账号写 MySQL（结果文件另写 MinIO）。
 - 未配置远程归档或服务器暂不可用时，当前处理不失败，只返回 `history_warnings`；顶部“下载结果”仍下载本次本地结果，“下载历史结果”会在没有可归档历史文件时禁用。
 
 ## 注意事项

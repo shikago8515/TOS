@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NoReturn
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -20,7 +20,10 @@ from modules.shipping_pdf_reconciliation_module import (
     ShippingPdfReconciliationModule,
 )
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    record_process_history_failure,
+)
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     backup_saved_upload_path,
@@ -28,6 +31,7 @@ from utils.file_utils import (
     resolve_download_path,
     validate_upload_filename,
 )
+from utils.request_identity import DataScope, require_portal_data_scope
 
 
 router = APIRouter(
@@ -44,6 +48,28 @@ MAX_PDF_FILE_BYTES = 25 * 1024 * 1024
 MAX_TOTAL_PDF_BYTES = 200 * 1024 * 1024
 MAX_PDF_FILES = 100
 PROCESSING_ERROR_MESSAGE = "PDF 结果核对失败，请稍后重试或使用手工入口重新上传文件。"
+
+
+def _record_failed_process(
+    *,
+    request_id: str,
+    message: str,
+    scope: DataScope,
+) -> None:
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=message,
+            data_scope=scope,
+        )
+    except Exception:
+        # 统计写入失败不能覆盖原始业务错误；详细原因只进入受控日志。
+        logger.warning(
+            "Shipping PDF reconciliation failure history could not be saved: request_id=%s",
+            request_id,
+            exc_info=True,
+        )
 
 UPLOAD_DIR = os.path.join(
     os.environ.get("TMS_BACKEND_DATA_DIR", os.path.join(os.path.dirname(__file__), "..")),
@@ -67,6 +93,7 @@ async def process_shipping_pdf_reconciliation(
     source_attempt_id: str = Form(""),
     trigger_mode: str = Form("manual"),
     expected_pdf_count: int = Form(0),
+    scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, object]:
     normalized_source_module_id = source_module_id.strip()
     if normalized_source_module_id not in ALLOWED_SOURCE_MODULE_IDS:
@@ -138,6 +165,7 @@ async def process_shipping_pdf_reconciliation(
             module_id=MODULE_ID,
             request_id=request_id,
             output_filename=result.output_filename,
+            data_scope=scope,
         )
         context_note = ""
         if source_batch_id.strip() or source_attempt_id.strip():
@@ -157,10 +185,25 @@ async def process_shipping_pdf_reconciliation(
             **archive_payload,
         }
     except HTTPException:
+        _record_failed_process(
+            request_id=request_id,
+            message="PDF 核对请求未完成。",
+            scope=scope,
+        )
         raise
     except ShippingPdfReconciliationError as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=str(exc),
+            scope=scope,
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

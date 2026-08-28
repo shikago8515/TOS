@@ -55,9 +55,9 @@ test('identity proxy locations explicitly disable inherited outer authentication
   assert.equal(authRequestValues.filter((value) => value === 'off').length, 10)
   assert.equal(
     authRequestValues.filter((value) => value === '/_tos_process_history_archive_auth').length,
-    2,
+    3,
   )
-  assert.deepEqual(directiveValues(source, 'auth_basic'), Array(12).fill('off'))
+  assert.deepEqual(directiveValues(source, 'auth_basic'), Array(13).fill('off'))
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
   assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
   assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
@@ -217,6 +217,10 @@ test('cross-site process archives pre-authenticate scoped writers and limit exac
     [
       '/tos/desktop-api/api/process-history/result-files',
       'http://127.0.0.1:18000/api/process-history/result-files',
+    ],
+    [
+      '/tos/desktop-api/api/process-history/failures',
+      'http://127.0.0.1:18000/api/process-history/failures',
     ],
   ]
 
