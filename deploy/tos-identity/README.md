@@ -162,6 +162,18 @@ systemd 与 Nginx 创建回滚备份。脚本更新 `private/tos-fastapi-identit
 不带 CSRF 的空 POST；必须得到 Java 的 `CSRF_TOKEN_INVALID` JSON 403，任何静态 Nginx
 HTML 405 都会让发布失败并回滚。
 
+`private/tos-fastapi-identity.env`、Identity 环境和 Cloudreve SSO 环境必须继续保持
+`root:root`、mode `0600`，不得为了让部署用户直接读取而放宽权限。通用应用脚本通过提权后的
+`docker compose config --format json` 解析有效配置，并只校验 FastAPI identity mode 与共享密钥长度；
+校验过程不得输出共享密钥或完整环境。若部署在创建应用备份前报告该私有文件 `Permission denied`，
+说明使用的是仍会直接读取 root-only 文件的旧发布包，应改用包含该 Compose 校验的新版包，不能执行
+`chown` 或 `chmod` 绕过。
+日常 sudoers 不得为此增加 `python3`、`cat`、`sh` 或 `env` 通配权限。预构建 Identity 只通过
+`docker compose build --build-arg` 传入非敏感的 JRE 镜像引用，不需要扩大提权边界。
+北京 edge 脚本运行前还必须由部署用户预先创建并验证 `backups/` 父目录：与部署根目录
+同 UID/GID、mode `0700`、非 symlink 且可写。不得让提权的 edge 步骤首次创建该父目录，
+以免它变成常规部署用户无法写入的 root-owned 目录。
+
 正式服务器包包含本机 Maven 构建并测试过的 Identity JAR，以及
 `Dockerfile.prebuilt` / `docker-compose.identity-prebuilt.yml`。服务器只组装 JRE 运行镜像，
 不安装 Maven，也不在部署期间下载 Java 依赖。设置

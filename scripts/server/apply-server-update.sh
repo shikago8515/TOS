@@ -710,25 +710,10 @@ case "$ENABLE_FASTAPI_IDENTITY" in
       echo "FastAPI identity environment must not be a symlink" >&2
       exit 1
     }
-    test "$(stat -c '%a' "$ROOT/private/tos-fastapi-identity.env")" = 600 || {
-      echo "FastAPI identity environment must use mode 600" >&2
+    test "$(stat -c '%u:%g:%a' "$ROOT/private/tos-fastapi-identity.env")" = 0:0:600 || {
+      echo "FastAPI identity environment must be owned by root:root with mode 600" >&2
       exit 1
     }
-    python3 - "$ROOT/private/tos-fastapi-identity.env" <<'PY'
-import sys
-
-values = {}
-for raw_line in open(sys.argv[1], encoding="utf-8-sig"):
-    line = raw_line.strip()
-    if line and not line.startswith("#") and "=" in line:
-        key, value = line.split("=", 1)
-        values[key] = value
-
-if values.get("TOS_FASTAPI_IDENTITY_MODE") != "server":
-    raise SystemExit("FastAPI identity mode must be server")
-if len(values.get("TOS_FASTAPI_PROXY_SECRET", "")) < 32:
-    raise SystemExit("FastAPI proxy secret is missing or too short")
-PY
     ;;
   *)
     echo "TOS_ENABLE_FASTAPI_IDENTITY must be exactly 0 or 1" >&2
@@ -991,6 +976,53 @@ docker_compose() {
   sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
 }
 
+validate_fastapi_identity_compose_environment() {
+  docker_compose config --format json 2>/dev/null | python3 -c '
+import json
+import sys
+
+try:
+    config = json.load(sys.stdin)
+    environment = config["services"]["tos-backend"]["environment"]
+except (json.JSONDecodeError, KeyError, TypeError) as error:
+    raise SystemExit("FastAPI identity Compose configuration is incomplete") from error
+
+if environment.get("TOS_FASTAPI_IDENTITY_MODE") != "server":
+    raise SystemExit("FastAPI identity mode must be server")
+proxy_secret = environment.get("TOS_FASTAPI_PROXY_SECRET")
+if not isinstance(proxy_secret, str) or len(proxy_secret) < 32:
+    raise SystemExit("FastAPI proxy secret is missing or too short")
+' >/dev/null 2>&1
+}
+
+prepare_application_backup_root() {
+  local backup_root="$ROOT/backups"
+  local expected_owner=""
+  if [ ! -e "$backup_root" ] && [ ! -L "$backup_root" ]; then
+    mkdir -m 700 -- "$backup_root"
+  fi
+  if [ ! -d "$backup_root" ] || [ -L "$backup_root" ]; then
+    echo "Deployment backup root must be a real directory" >&2
+    return 1
+  fi
+  expected_owner="$(stat -c '%u:%g' "$ROOT"):700"
+  if [ "$(stat -c '%u:%g:%a' "$backup_root")" != "$expected_owner" ]; then
+    echo "Deployment backup root must match the deployment root owner and use mode 700" >&2
+    return 1
+  fi
+  if [ ! -w "$backup_root" ]; then
+    echo "Deployment backup root is not writable" >&2
+    return 1
+  fi
+}
+
+if [ "$ENABLE_FASTAPI_IDENTITY" = "1" ]; then
+  if ! validate_fastapi_identity_compose_environment; then
+    echo "FastAPI identity environment failed effective Compose validation" >&2
+    exit 1
+  fi
+fi
+
 restore_frontend_runtime_from_archive() {
   local runtime_backup="$1"
   docker_compose exec -T tos-frontend sh -lc \
@@ -1047,9 +1079,13 @@ sync_prebuilt_frontend_dist() {
   echo "Frontend runtime now matches the single prebuilt dist ($FRONTEND_DIST_FILE_COUNT files)."
 }
 
-docker_compose_with_identity_runtime() {
-  # sudo 默认会清理自定义环境变量，因此需在提权后显式注入非敏感的镜像引用。
-  sudo env "TOS_IDENTITY_RUNTIME_BASE=$IDENTITY_RUNTIME_BASE" docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
+docker_compose_build_identity() {
+  local -a identity_build_args=("$@")
+  if [ "$USE_PREBUILT_IDENTITY_JAR" = "1" ]; then
+    # 只将非敏感的 JRE 镜像引用作为构建参数传递，避免扩大提权范围。
+    identity_build_args+=(--build-arg "TOS_IDENTITY_RUNTIME_BASE=$IDENTITY_RUNTIME_BASE")
+  fi
+  docker_compose build "${identity_build_args[@]}" tos-identity
 }
 
 if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ] || [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
@@ -1141,15 +1177,9 @@ verify_formal_service_image() {
     echo "Invalid validated image id for $service" >&2
     return 1
   }
-  if [ "$service" = "tos-identity" ]; then
-    read_single_nonempty_command_line \
-      container_id \
-      docker_compose_with_identity_runtime ps -q "$service" || return 1
-  else
-    read_single_nonempty_command_line \
-      container_id \
-      docker_compose ps -q "$service" || return 1
-  fi
+  read_single_nonempty_command_line \
+    container_id \
+    docker_compose ps -q "$service" || return 1
   graceful_is_container_id "$container_id" || {
     echo "Invalid formal container id for $service" >&2
     return 1
@@ -1469,9 +1499,9 @@ apply_graceful_server_update() {
     "$backend_image_id" "$frontend_image_id" "$identity_image_id" || return 1
 
   if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
-    docker_compose_with_identity_runtime up -d --no-deps tos-backend tos-frontend tos-identity || return 1
+    docker_compose up -d --no-deps tos-backend tos-frontend tos-identity || return 1
   else
-    docker_compose_with_identity_runtime up -d tos-backend tos-frontend tos-identity || return 1
+    docker_compose up -d tos-backend tos-frontend tos-identity || return 1
   fi
   verify_formal_service_image tos-backend "$backend_image_id" || return 1
   verify_formal_service_image tos-frontend "$frontend_image_id" || return 1
@@ -1585,7 +1615,8 @@ initialize_public_probe_dir
 if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
   capture_preserved_run_observer_identity
 fi
-mkdir -p backups .deploy_uploads/applied
+prepare_application_backup_root
+mkdir -p .deploy_uploads/applied
 
 cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"
 cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"
@@ -1687,7 +1718,7 @@ if [ "$VALIDATE_BACKEND_PERSISTENCE" = "1" ]; then
   fi
 fi
 if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ] || [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
-  docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
+  docker_compose_build_identity "${BUILD_ARGS[@]}"
 fi
 if [ "$GRACEFUL_DEPLOY_ENABLED" = "1" ]; then
   apply_graceful_server_update
@@ -1704,12 +1735,12 @@ else
   fi
   verify_formal_backend_contracts
   if [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "0" ]; then
-    docker_compose_with_identity_runtime build "${BUILD_ARGS[@]}" tos-identity
+    docker_compose_build_identity "${BUILD_ARGS[@]}"
   fi
   if [ "$PRESERVE_RUN_OBSERVER" = "1" ]; then
-    docker_compose_with_identity_runtime up -d --no-deps tos-identity
+    docker_compose up -d --no-deps tos-identity
   else
-    docker_compose_with_identity_runtime up -d tos-identity
+    docker_compose up -d tos-identity
   fi
   if [ "$VALIDATE_CANDIDATES_BEFORE_SWITCH" = "1" ]; then
     verify_formal_service_images

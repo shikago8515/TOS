@@ -474,6 +474,13 @@ test('Beijing temporary HTTP configurator is explicit, recoverable, and verifies
     /expected = \("http:\/\/218\.240\.184\.58", "http:\/\/172\.16\.8\.13"\)/,
   )
   assert.match(source, /TOS_INTERNAL_ORIGIN:-http:\/\/172\.16\.8\.13/)
+  assert.match(source, /BACKUP_ROOT="\$ROOT\/backups"/)
+  assert.match(source, /deployment backup root must be pre-created as a real directory/)
+  assert.match(source, /stat -c '%u:%g:%a' "\$BACKUP_ROOT"/)
+  assert(
+    source.indexOf('deployment backup root must be pre-created as a real directory')
+      < source.indexOf('install -d -o root -g root -m 700 "$BACKUP"'),
+  )
   assert.match(source, /TOS_IDENTITY_CORS_ALLOWED_ORIGINS.*origin.*internal_origin/)
   assert.match(source, /EXPECTED_USERS="\$\{TOS_EXPECTED_IDENTITY_USER_COUNT:-\}"/)
   assert.match(source, /SELECT COUNT\(\*\) FROM iam_user/)
