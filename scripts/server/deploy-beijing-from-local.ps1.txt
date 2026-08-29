@@ -457,21 +457,6 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 tar -xzf "$UPLOAD_PKG" -C "$WORK"
 
-if [ "$ALLOW_INSECURE_HTTP" = "1" ]; then
-  test -f "$WORK/deploy/configure-beijing-integrated-http-edge.sh" || {
-    echo "Missing Beijing integrated-edge configurator in package" >&2
-    exit 1
-  }
-  sudo env \
-    TOS_ROOT="$REMOTE_DEPLOY_DIR" \
-    TOS_EDGE_SOURCE_ROOT="$WORK" \
-    TOS_PUBLIC_ORIGIN="${TOS_PORTAL_PUBLIC_URL%/tos/}" \
-    TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES \
-    TOS_IDENTITY_COMPOSE_FILE=docker-compose.identity-staging.yml \
-    DEPLOY_ID="$DEPLOY_ID" \
-    bash "$WORK/deploy/configure-beijing-integrated-http-edge.sh"
-fi
-
 PUBLIC_PROBE_ORIGIN=""
 IDENTITY_COMPOSE_FILE=""
 if [ "$ALLOW_INSECURE_HTTP" = "1" ]; then

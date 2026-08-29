@@ -33,6 +33,8 @@
 | `bash scripts/server/configure-graceful-upstreams.sh ...` | 无中断发布 Nginx 一次性接入 | 默认只 dry-run；仅显式 `--apply` 才备份、原子替换、运行 `nginx -t` 并 reload |
 | `TOS_GRACEFUL_DEPLOY_ENABLED=1 bash scripts/server/deploy-gitea-main.sh` | 已接入服务器的无中断发布 | backend/frontend/identity 候选 `18001/18081/18090` 验证并切流，排空正式连接后 recreate，最终切回 `18000/18080/18089`；状态异常 fail closed |
 | `npm run server:deploy:beijing` | 北京测试服务器本机一键部署 | 在本机生成标准服务器包，上传到北京服务器 `/home/tosadmin/TOS-source/release/server/`，再通过 SSH 在北京服务器应用更新 |
+| `npm run server:deploy:beijing:http` | 北京临时 HTTP 同源一键部署 | 复用已完成的一次性 edge bootstrap；沿用完整应用参数并启用 HTTP/same-origin profile、Identity overlay 与内网探针，日常发布不重复配置 edge，也不依赖 `sudo -v` |
+| `npm run server:deploy:beijing:http:dry-run` | 北京临时 HTTP 部署预检 | 使用同一 HTTP/same-origin 参数完成本地 Git、服务器包合同和打包条件检查，不上传或应用服务器包 |
 | `npm run dev:backend:restart` | 本地后端重启 | 先校验 Docker/Identity MinIO、Python、MySQL 与 Redis，再重启本机 `127.0.0.1:8000` 后端；前置检查失败时不停止已有后端 |
 | `npm run dev:identity` | 本地身份服务 | 先校验并确保独立头像 MinIO `127.0.0.1:19010` 可用，再在 `127.0.0.1:8080` 启动 Spring Boot；敏感配置只从 ignored `.env` 注入 |
 | `npm run cleanup:local:dry-run` | 本地运行产物清理预览 | 预览可清理的本地缓存、日志或运行产物，不删除文件 |
@@ -99,8 +101,8 @@ node scripts/engineering/run-checks.mjs source-diagnostics
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
 - 包内 `apply-server-update.sh` 禁止构建 `tos-frontend`；它要求已有前端镜像，使用 `up -d --no-build` 后将包内唯一 `dist` 原样同步到运行容器，并按 manifest 逐文件校验。同一版本发布东莞和北京时只生成一次包，先东莞后北京复用相同 `.tar.gz` 和 `.sha256`，第二台服务器不得重新打包。
 - 服务器应用脚本默认兼容原 recreate 路径。`TOS_GRACEFUL_DEPLOY_ENABLED=1` 只允许用于已完成 backend/frontend/identity active-upstream 一次性配置和回滚演练的服务器；identity 候选固定使用 loopback `18090`，包内会携带函数库、配置器和示例 upstream，但不携带真实 Nginx 站点。当前自己的测试服务器用于 graceful 验收，北京服务器未启用且本任务不部署。
-- 标准服务器包包含 `tms-identity-service` 源码和 `deploy/tos-identity/` 运维模板。应用脚本要求服务器私有 Compose 必须定义 `tos-identity`，并要求部署进程提供 portal、identity、独立 Cloudreve 的三个 HTTPS 公开 URL；本地 readiness 与三个公开探针全部通过后才报告成功。首次上线需先按 `deploy/tos-identity/README.md` 配置私有环境变量、Redis、SMTP、Nginx、DNS 和 HTTPS。
-- Windows 上的 `server:deploy:beijing` 包装器优先使用 PATH 中可用的 `pwsh.exe`，未安装 PowerShell 7 时回退到 `powershell.exe`。部署源码以非可执行 `.ps1.txt` 保存，由 Node 校验参数后通过 stdin 交给非交互 PowerShell，避免端点防护删除仓库源文件；脚本本身继续保持 PowerShell 5.1 兼容。
+- 标准服务器包包含 `tms-identity-service` 源码和 `deploy/tos-identity/` 运维模板。应用脚本要求服务器私有 Compose 必须定义 `tos-identity`，并要求部署进程提供 portal、identity、Cloudreve 的三个公开 URL；默认三项使用 HTTPS 且 Cloudreve 使用独立 hostname，只有北京已完成一次性 edge bootstrap 的临时同源 profile 才允许三项使用 HTTP。本地 readiness 与三个符合所选协议的公开探针全部通过后才报告成功。首次 HTTPS 上线需先按 `deploy/tos-identity/README.md` 配置私有环境变量、Redis、SMTP、Nginx、DNS 和证书。
+- Windows 上的 `server:deploy:beijing` 包装器优先使用 PATH 中可用的 `pwsh.exe`，未安装 PowerShell 7 时回退到 `powershell.exe`。部署源码以非可执行 `.ps1.txt` 保存，由 Node 校验参数后通过 stdin 交给非交互 PowerShell，避免端点防护删除仓库源文件；脚本本身继续保持 PowerShell 5.1 兼容。包内 `configure-beijing-integrated-http-edge.sh` 只用于首次接入或明确的基础设施变更，由管理员在独立维护窗口交互执行，不属于例行包装器流程。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。
 
 ## TOS Agent 服务器客户端与本地专项评估

@@ -3032,7 +3032,7 @@ done
 
 ## 北京测试服务器手动包部署
 
-北京测试服务器不能访问 LT 内网 Gitea，也不能从公司测试服务器稳定接收 SSH 推送。北京部署不使用一键 SSH 上传脚本，不在北京服务器 `~/TOS` 里执行 `git pull`，也不要把整仓源码覆盖到 `~/TOS`。
+北京测试服务器不能访问 LT 内网 Gitea，也不能从公司测试服务器稳定接收 SSH 推送。北京部署不使用从公司测试服务器中转的 SSH 推送脚本，不在北京服务器 `~/TOS` 里执行 `git pull`，也不要把整仓源码覆盖到 `~/TOS`。
 
 北京服务器当前未完成 graceful active-upstream 接入，必须保持 `TOS_GRACEFUL_DEPLOY_ENABLED=0`。本次无中断发布改造只在自己的测试服务器验证，不运行 `server:deploy:beijing`，也不修改北京服务器的 Nginx、Compose 或容器。
 
@@ -3052,6 +3052,16 @@ Identity 构建后、应用备份创建前因该文件 `Permission denied` 退�
 `env` 这类可扩展为任意 root 执行的通配入口。预构建 Identity 的非敏感 JRE 镜像引用由
 `docker compose build --build-arg TOS_IDENTITY_RUNTIME_BASE=...` 传入，不依赖 `sudo env`；`sudo -v` 只能用于
 人工应急操作，不得作为无人值守发布的前置条件。
+
+`deploy/configure-beijing-integrated-http-edge.sh` 只用于首次接入 HTTP edge 或后续明确的 Nginx、Compose、
+公开 origin 等基础设施变更，必须在独立维护窗口中由管理员人工审核并执行。日常
+`npm run server:deploy:beijing:http` 继续把公开 URL、数据持久化目录、Docker build、Identity、Run Observer、
+graceful/candidate 开关和包路径等完整应用参数传给 `deploy/apply-server-update.sh`。其中 HTTP profile 明确设置
+`TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1`、`TOS_ALLOW_INSECURE_HTTP=1`、
+`TOS_IDENTITY_COMPOSE_FILE=docker-compose.identity-staging.yml` 和
+`TOS_PUBLIC_PROBE_ORIGIN=http://172.16.8.13`，并按同源 profile 启用预构建 Identity、FastAPI identity、
+Identity MinIO 共享与 Run Observer。日常发布不得重复调用 edge 配置脚本，也不需要预先运行 `sudo -v`。
+若 edge 基线尚未完成，应先停止日常发布并完成一次性 bootstrap，不得在应用发布脚本中临时扩大 sudoers。
 
 北京 edge 提权配置前，部署用户必须先创建 `/home/tosadmin/TOS/backups`：它必须是非 symlink
 真实目录、与部署根目录拥有相同 UID/GID、mode `0700` 且对部署用户可写。edge 脚本只能在
@@ -3095,7 +3105,7 @@ RemoteDeployDir=/home/tosadmin/TOS
 - 把本机 `release/server/tos-server-update-*.tar.gz` 上传到北京服务器 `/home/tosadmin/TOS-source/release/server/`。
 - 在北京服务器复制该包到 `/home/tosadmin/TOS/.deploy_uploads/`，解压到 `.deploy_uploads/work/<deployId>/`，再执行包内 `deploy/apply-server-update.sh`。
 - 把三个非敏感公开 URL 从当前 PowerShell 进程安全传给远端应用脚本；部署后执行 Docker
-  Compose、本地后端/前端/Java readiness 与三个 HTTPS 公开入口门禁。
+  Compose、本地后端/前端/Java readiness 与三个符合所选 HTTP/HTTPS 协议的公开入口门禁。
 - 部署后验证 Docker Compose、`http://127.0.0.1/tos/` 和 `http://127.0.0.1/tos/desktop-api/health`。
 - 确认部署日志没有 `failed to sync release update record` 或 `failed to sync release announcement`，并通过公开 GET 接口核对当前版本记录与公告；不得为排错打印 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 的值。
 

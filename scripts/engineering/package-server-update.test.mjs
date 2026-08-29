@@ -727,6 +727,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+if [ -n "\${CURL_URL_LOG:-}" ]; then printf '%s\\n' "$url" >> "$CURL_URL_LOG"; fi
 if [ -n "$EVENT_LOG" ]; then printf '%s\\n' health >> "$EVENT_LOG"; fi
 if [ -n "$HEALTH_MARKER" ]; then touch "$HEALTH_MARKER"; fi
 if [ "$GRACEFUL_ENABLED" = "1" ] || [ "$CANDIDATE_VALIDATION_ENABLED" = "1" ]; then
@@ -829,10 +830,14 @@ async function createApplyPackageSkeleton(packageRoot) {
   ]) {
     await writeText(join(packageRoot, 'tms-frontend', file), 'fixture\n')
   }
-  for (const file of ['pom.xml', 'Dockerfile', '.dockerignore']) {
+  for (const file of ['pom.xml', 'Dockerfile', 'Dockerfile.prebuilt', '.dockerignore']) {
     await writeText(join(packageRoot, 'tms-identity-service', file), 'fixture\n')
   }
   await writeText(join(packageRoot, 'tms-identity-service', 'src', '.fixture'), 'fixture\n')
+  await writeText(
+    join(packageRoot, 'tms-identity-service', 'target', 'tms-identity-service-0.1.0-SNAPSHOT.jar'),
+    'fixture\n',
+  )
   await writeText(join(packageRoot, 'run-observer', 'app', '.fixture'), 'fixture\n')
   await writeText(join(packageRoot, 'run-observer', 'agent_runtime', '.fixture'), 'fixture\n')
   await writeText(join(packageRoot, 'deploy', 'run-observer.compose.yml'), 'services: {}\n')
@@ -840,6 +845,14 @@ async function createApplyPackageSkeleton(packageRoot) {
   await writeText(
     join(packageRoot, 'deploy', 'tos-identity', 'docker-compose.fastapi-identity.yml'),
     'services:\n  tos-backend:\n    env_file:\n      - ./private/tos-fastapi-identity.env\n',
+  )
+  await writeText(
+    join(packageRoot, 'deploy', 'tos-identity', 'docker-compose.identity-prebuilt.yml'),
+    'services: {}\n',
+  )
+  await writeText(
+    join(packageRoot, 'deploy', 'tos-identity', 'docker-compose.identity-minio-shared.yml'),
+    'services: {}\n',
   )
   const frontendDistFiles = [
     { path: '.fixture', sha256: sha256('fixture\n') },
@@ -1489,7 +1502,13 @@ function extractBeijingApplyRemoteScript(deployScript) {
   return match[1]
 }
 
-async function runBeijingApplyFixture(testContext) {
+async function runBeijingApplyFixture(testContext, {
+  portalPublicUrl = 'https://tos.example.test/',
+  identityPublicBaseUrl = 'https://identity.example.test/',
+  cloudrevePublicBaseUrl = 'https://files.example.test/',
+  allowSameOriginCloudreve = false,
+  allowInsecureHttp = false,
+} = {}) {
   const bashCommand = resolveBehaviorBashCommand()
   const pythonCommand = resolveFixturePython()
   assert(bashCommand, 'A native Bash runtime is required for the Beijing behavior fixture')
@@ -1510,12 +1529,25 @@ async function runBeijingApplyFixture(testContext) {
   const inspectJson = join(fixtureRoot, 'inspect.json')
   const pythonArgvLog = join(fixtureRoot, 'python-argv.log')
   const commandLog = join(fixtureRoot, 'sudo.log')
+  const curlUrlLog = join(fixtureRoot, 'curl-urls.log')
   const backupRoot = join(remoteDeployDir, 'backups')
   const buildImageReferenceFile = join(fixtureRoot, 'build-image-reference.txt')
   const buildImageIdFile = join(fixtureRoot, 'build-image-id.txt')
 
   await createApplyPackageSkeleton(packageTemplateRoot)
   await createDeploymentSkeleton(remoteDeployDir)
+  if (allowSameOriginCloudreve) {
+    await writeText(
+      join(remoteDeployDir, 'deploy', 'private', 'run-observer.env'),
+      `RUN_OBSERVER_SOURCE_AGENT_TOKEN=${'r'.repeat(48)}\n`,
+    )
+    const fastApiEnvironmentFile = join(remoteDeployDir, 'private', 'tos-fastapi-identity.env')
+    await writeText(
+      fastApiEnvironmentFile,
+      `TOS_FASTAPI_IDENTITY_MODE=server\nTOS_FASTAPI_PROXY_SECRET=${'s'.repeat(48)}\n`,
+    )
+    await chmod(fastApiEnvironmentFile, 0o600)
+  }
   await writeText(sourcePackage, 'fixture archive\n')
   await writeText(buildImageReferenceFile, `${newBuildImageReference}\n`)
   await writeText(buildImageIdFile, `${newBuildImageId}\n`)
@@ -1525,6 +1557,7 @@ async function runBeijingApplyFixture(testContext) {
     hostDataDir: jsonHostDataDir,
     hostUploadsDir: null,
     containerDataDir: '/app/backend-data',
+    fastApiIdentity: allowSameOriginCloudreve,
   }))
   await writeJson(inspectJson, createInspectDocument({
     hostDataDir: jsonHostDataDir,
@@ -1546,9 +1579,21 @@ mkdir -p "$work_dir"
 cp -a "$PACKAGE_TEMPLATE_DIR/." "$work_dir/"
 `)
   await writeText(join(stubBin, 'sudo'), `#!/bin/bash
+if [ "\${1:-}" = "env" ]; then
+  printf '%s\\n' 'sudo env is forbidden in the daily Beijing deployment fixture' >&2
+  exit 97
+fi
 printf '%s\\n' "$*" >> "$COMMAND_LOG"
+if [[ "$*" == *"printenv TOS_FASTAPI_IDENTITY_MODE"* ]]; then
+  printf '%s\\n' server
+  exit 0
+fi
+if [[ "$*" == *"TOS_FASTAPI_PROXY_SECRET"* ]]; then exit 0; fi
 case "$*" in
-  *" compose "*" config --services") printf '%s\\n' tos-backend tos-frontend tos-identity ;;
+  *" compose "*" config --services")
+    printf '%s\\n' tos-backend tos-frontend tos-identity
+    if [[ "$*" == *"--profile run-observer"* ]]; then printf '%s\\n' run-observer; fi
+    ;;
   *" compose "*" config --format json") cat "$COMPOSE_JSON" ;;
   *" compose "*" build "*) : ;;
   *" compose "*" config --images tos-backend") cat "$BUILD_IMAGE_REFERENCE_FILE" ;;
@@ -1568,12 +1613,17 @@ esac
   await writeText(join(stubBin, 'docker'), '#!/bin/bash\nexit 0\n')
   await writeText(join(stubBin, 'curl'), successfulDeploymentCurlStub())
   await writeText(join(stubBin, 'python3'), `#!/bin/bash
+set -o pipefail
 printf '<call>' >> "$PYTHON_ARGV_LOG"
 printf '\\t%s' "$@" >> "$PYTHON_ARGV_LOG"
 printf '\\n' >> "$PYTHON_ARGV_LOG"
-exec "$FIXTURE_PYTHON" "$@"
+"$FIXTURE_PYTHON" "$@" | tr -d '\\r'
 `)
   await writeText(join(stubBin, 'stat'), `#!/bin/bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a" ] && [[ "$3" = */private/tos-fastapi-identity.env ]]; then
+  printf '%s\\n' '0:0:600'
+  exit 0
+fi
 if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a" ] && [[ "$3" = */backups ]]; then
   printf '%s\\n' '1000:1000:700'
   exit 0
@@ -1598,7 +1648,7 @@ exec /usr/bin/mkdir "$@"
     new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
     'utf8',
   )
-  const applyRemoteScript = extractBeijingApplyRemoteScript(productionScript)
+  const applyRemoteScript = extractBeijingApplyRemoteScript(productionScript).replace(/\r\n?/g, '\n')
   const remoteScriptPath = join(fixtureRoot, 'apply-remote.sh')
   await writeText(remoteScriptPath, applyRemoteScript)
   await chmod(remoteScriptPath, 0o755)
@@ -1613,6 +1663,7 @@ exec /usr/bin/mkdir "$@"
       inspectJson,
       pythonArgvLog,
       commandLog,
+      curlUrlLog,
       backupRoot,
       buildImageReferenceFile,
       buildImageIdFile,
@@ -1627,6 +1678,7 @@ exec /usr/bin/mkdir "$@"
     INSPECT_JSON: shellPaths.inspectJson,
     PYTHON_ARGV_LOG: shellPaths.pythonArgvLog,
     COMMAND_LOG: shellPaths.commandLog,
+    CURL_URL_LOG: shellPaths.curlUrlLog,
     BUILD_IMAGE_REFERENCE_FILE: shellPaths.buildImageReferenceFile,
     BUILD_IMAGE_ID_FILE: shellPaths.buildImageIdFile,
     NEW_BUILD_IMAGE_REFERENCE: newBuildImageReference,
@@ -1661,9 +1713,14 @@ exec /usr/bin/mkdir "$@"
       shellPaths.remoteSourceDir,
       shellPaths.remoteDeployDir,
       '0',
-      Buffer.from('https://tos.example.test/', 'utf8').toString('base64'),
-      Buffer.from('https://identity.example.test/', 'utf8').toString('base64'),
-      Buffer.from('https://files.example.test/', 'utf8').toString('base64'),
+      Buffer.from(portalPublicUrl, 'utf8').toString('base64'),
+      Buffer.from(identityPublicBaseUrl, 'utf8').toString('base64'),
+      Buffer.from(cloudrevePublicBaseUrl, 'utf8').toString('base64'),
+      allowSameOriginCloudreve ? '1' : '0',
+      allowInsecureHttp ? '1' : '0',
+      '0',
+      '0',
+      '0',
     ],
     {
       cwd: remoteDeployDir,
@@ -1671,7 +1728,7 @@ exec /usr/bin/mkdir "$@"
       env: environment,
     },
   )
-  return { result, pythonArgvLog, commandLog }
+  return { result, pythonArgvLog, commandLog, curlUrlLog }
 }
 
 const gitInfo = {
@@ -3421,13 +3478,13 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /scp/)
   assert.match(deployScript, /ssh/)
   assert.match(deployScript, /deploy\/apply-server-update\.sh/)
-  assert.match(deployScript, /deploy\/configure-beijing-integrated-http-edge\.sh/)
-  assert.match(deployScript, /TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES/)
+  assert.doesNotMatch(deployScript, /deploy\/configure-beijing-integrated-http-edge\.sh/)
+  assert.doesNotMatch(deployScript, /TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES/)
+  assert.doesNotMatch(deployScript, /sudo env/)
   assert.match(deployScript, /BACKUP_ROOT="\$REMOTE_DEPLOY_DIR\/backups"/)
   assert.match(deployScript, /mkdir -m 700 -- "\$BACKUP_ROOT"/)
   assert.match(deployScript, /stat -c '%u:%g:%a' "\$BACKUP_ROOT"/)
   assert.match(deployScript, /Deployment backup root must match the deployment root owner and use mode 700/)
-  assert.match(deployScript, /TOS_IDENTITY_COMPOSE_FILE=docker-compose\.identity-staging\.yml/)
   assert.match(deployScript, /TOS_USE_PREBUILT_IDENTITY_JAR="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /TOS_ENABLE_FASTAPI_IDENTITY="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /TOS_ENABLE_IDENTITY_MINIO_SHARED="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
@@ -3440,6 +3497,9 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /TOS_VALIDATE_CANDIDATES_BEFORE_SWITCH="\$VALIDATE_CANDIDATES_BEFORE_SWITCH"/)
   assert.match(deployScript, /TOS_RUN_OBSERVER_ENV_FILE=deploy\/private\/run-observer\.env/)
   assert.match(deployScript, /PUBLIC_PROBE_ORIGIN=http:\/\/172\.16\.8\.13/)
+  assert.match(deployScript, /IDENTITY_COMPOSE_FILE=docker-compose\.identity-staging\.yml/)
+  assert.match(deployScript, /TOS_ALLOW_INSECURE_HTTP="\$ALLOW_INSECURE_HTTP"/)
+  assert.match(deployScript, /TOS_IDENTITY_COMPOSE_FILE="\$IDENTITY_COMPOSE_FILE"/)
   assert.match(deployScript, /TOS_PUBLIC_PROBE_ORIGIN="\$PUBLIC_PROBE_ORIGIN"/)
   assert.match(deployWrapper, /allowsameorigincloudreve/)
   assert.match(deployWrapper, /allowinsecurehttp/)
@@ -3511,6 +3571,39 @@ test('Beijing remote apply invokes the common validator in single-mount mode', {
   assert.match(dockerCommands, /config --format json/)
   assert.match(dockerCommands, /docker image inspect --format \{\{\.Id\}\}/)
   assert.doesNotMatch(dockerCommands, /config --images tos-backend|images -q tos-backend/)
+})
+
+test('Beijing HTTP remote apply reuses the edge baseline and forwards the same-origin profile', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runBeijingApplyFixture(testContext, {
+    portalPublicUrl: 'http://tos.example.test/tos/',
+    identityPublicBaseUrl: 'http://tos.example.test/tos/identity-api',
+    cloudrevePublicBaseUrl: 'http://tos.example.test/tos/cloudreve/',
+    allowSameOriginCloudreve: true,
+    allowInsecureHttp: true,
+  })
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const dockerCommands = await readFile(fixture.commandLog, 'utf8')
+  assert.doesNotMatch(dockerCommands, /(^|\r?\n)env(?:\s|$)/)
+  assert.match(dockerCommands, /--profile run-observer/)
+  assert.match(dockerCommands, /docker-compose\.identity-staging\.yml/)
+  assert.match(dockerCommands, /docker-compose\.identity-prebuilt\.yml/)
+  assert.match(dockerCommands, /docker-compose\.fastapi-identity\.yml/)
+  assert.match(dockerCommands, /docker-compose\.identity-minio-shared\.yml/)
+  assert.match(dockerCommands, /run-observer\.compose\.yml/)
+  assert.match(dockerCommands, /exec -T tos-backend printenv TOS_FASTAPI_IDENTITY_MODE/)
+  assert.match(dockerCommands, /exec -T run-observer python -c/)
+
+  const curlUrls = (await readFile(fixture.curlUrlLog, 'utf8')).split(/\r?\n/).filter(Boolean)
+  assert(curlUrls.includes('http://172.16.8.13/tos/'))
+  assert(curlUrls.includes('http://172.16.8.13/tos/desktop-api/api/system/config/installer-versions'))
+  assert(
+    curlUrls.includes('http://172.16.8.13/tos/identity-api/api/v1/auth/capabilities'),
+    `Unexpected Beijing HTTP probe URLs: ${JSON.stringify(curlUrls)}`,
+  )
+  assert(curlUrls.includes('http://172.16.8.13/tos/cloudreve/api/v4/site/ping'))
 })
 
 test('PowerShell runtime resolution returns null when pwsh is unavailable on Linux', () => {

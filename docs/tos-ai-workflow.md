@@ -300,6 +300,12 @@ deploy-tos
 
 `deploy-tos` 指向 `/home/obito_li/server-scripts/deploy-tos.sh`，通过 `TOS_GITEA_REMOTE_URL=ssh://git@gitea-tos/luenthai-ai/TOS.git` 使用只读 deploy key 免密拉取 Gitea `main`，再调用 `scripts/server/deploy-gitea-main.sh`。脚本会在单服务器发布场景中运行部署包检查、生成 `tos-server-update-*.tar.gz`，复制到 `~/TOS/.deploy_uploads/`，再部署到 `~/TOS`；后端、身份服务和可选 Observer 按需构建，前端只加载包内预构建 `dist`，不会在服务器重新构建。默认不重复运行前端/后端全量测试，必要时用 `TOS_RUN_DEPLOY_TESTS=1 deploy-tos` 显式开启；`TOS_DOCKER_NO_CACHE=1` 只影响仍需构建的后端、身份服务和 Observer。东莞、北京联合发布必须改用上一节的同一标准包，不能在两边各运行一次 `deploy-tos`。
 
+北京临时 HTTP 发布入口 `npm run server:deploy:beijing:http` 只负责打包、上传和执行标准包，并把 HTTP apply、
+Identity overlay 与内网探针参数传给 `deploy/apply-server-update.sh`。包内
+`deploy/configure-beijing-integrated-http-edge.sh` 是首次接入或基础设施变更时的人工 bootstrap，不属于日常发布，
+不得由该入口重复执行，也不得要求通过 `sudo -v` 维持无人值守发布。详细边界见
+`docs/server-deployment-runbook.md` 的“北京测试服务器手动包部署”。
+
 默认 `TOS_GRACEFUL_DEPLOY_ENABLED=0`，保持原 Compose recreate 行为。只有已按
 `docs/server-deployment-runbook.md` 完成 Nginx active-upstream 一次性接入、权限校验和回滚演练的服务器，
 才允许以 `TOS_GRACEFUL_DEPLOY_ENABLED=1 deploy-tos` 启用 backend/frontend/identity 无中断更新。该模式使用临时

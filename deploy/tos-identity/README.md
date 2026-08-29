@@ -153,14 +153,18 @@ export TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1
 时三项 origin 必须完全一致，并固定使用上述三个 `/tos/` 子路径。临时 HTTP 过渡还必须显式
 设置 `TOS_ALLOW_INSECURE_HTTP=1`，否则发布脚本会在复制文件前拒绝执行。
 
-北京临时 HTTP 同源入口使用
-`scripts/server/configure-beijing-integrated-http-edge.sh`。脚本只有在显式传入
+北京临时 HTTP 同源 edge 的首次接入，或后续明确的 Nginx、Compose、公开 origin 等基础设施变更，使用
+`scripts/server/configure-beijing-integrated-http-edge.sh`，并由管理员在独立维护窗口中人工审核和执行。脚本只有在显式传入
 `TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES` 时才执行，并为 Java 环境、Cloudreve SQLite、
 systemd 与 Nginx 创建回滚备份。脚本更新 `private/tos-fastapi-identity.env` 时只替换
 `TOS_FASTAPI_IDENTITY_MODE` 和 `TOS_FASTAPI_PROXY_SECRET`，必须保留其他私有变量、注释与顺序；
 目标键重复时立即失败，禁止通过整文件重写清空后端扩展配置。验收不仅检查 capabilities GET，还会向登录路径发送一个
 不带 CSRF 的空 POST；必须得到 Java 的 `CSRF_TOKEN_INVALID` JSON 403，任何静态 Nginx
 HTML 405 都会让发布失败并回滚。
+
+日常 `npm run server:deploy:beijing:http` 复用已经验收的 edge 基线，在完整应用参数基础上启用
+HTTP/same-origin profile、Identity overlay 和内网探针，并交给包内 `deploy/apply-server-update.sh`；不得重复调用 edge 配置脚本，也不需要预先运行
+`sudo -v`。若 edge 基线尚未完成，应先停止日常应用发布并完成上述一次性 bootstrap，不得临时扩大 sudoers。
 
 `private/tos-fastapi-identity.env`、Identity 环境和 Cloudreve SSO 环境必须继续保持
 `root:root`、mode `0600`，不得为了让部署用户直接读取而放宽权限。通用应用脚本通过提权后的

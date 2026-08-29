@@ -251,7 +251,7 @@
 3. 服务器发布包同步 `tms-backend`、`tms-frontend` 和 `tms-identity-service` 源码；只有服务器私有 Compose 已定义 `tos-identity` 时才构建并启动 Java 身份服务。始终保留服务器侧 Dockerfile、`nginx.conf`、`docker-compose.tos.yml` 和 TOS 之外仍在使用的 `authelia/`；TOS 路径本身不得继续继承 Authelia 登录。
 4. 服务器部署不等于 Windows Electron 打包；只有发布桌面安装包、自动更新包或正式 Windows 客户端时，才运行 `npm run build:win`。
 5. `~/TOS/.deploy_uploads/` 仍作为部署脚本内部包落地和应用目录；只有 Gitea 或服务器拉代码不可用时，才退回“本机生成 `.tar.gz` 后手动上传 `.deploy_uploads`”的备用流程。
-6. 自己的测试服务器继续使用 `deploy-tos`；北京测试服务器固定使用 `npm run server:deploy:beijing`，由 Node 包装器读取 `scripts/server/deploy-beijing-from-local.ps1.txt` 并通过 stdin 交给 PowerShell，生成标准服务器包后由本机 `scp` 上传到 `/home/tosadmin/TOS-source/release/server/`，最后自动在北京服务器执行包内 `deploy/apply-server-update.sh`。不要把部署源码改回可执行 `.ps1`，也不要使用或恢复 `scripts/server/deploy-to-beijing.sh` 这类从公司测试服务器中转北京的 SSH 推送脚本。
+6. 自己的测试服务器继续使用 `deploy-tos`；北京测试服务器固定使用 `npm run server:deploy:beijing`，由 Node 包装器读取 `scripts/server/deploy-beijing-from-local.ps1.txt` 并通过 stdin 交给 PowerShell，生成标准服务器包后由本机 `scp` 上传到 `/home/tosadmin/TOS-source/release/server/`，最后自动在北京服务器执行包内 `deploy/apply-server-update.sh`。北京临时 HTTP edge bootstrap 只在首次接入或明确的基础设施变更时由管理员交互执行；日常 `server:deploy:beijing:http` 不得重复调用 edge 配置脚本，也不得依赖 `sudo -v`。不要把部署源码改回可执行 `.ps1`，也不要使用或恢复 `scripts/server/deploy-to-beijing.sh` 这类从公司测试服务器中转北京的 SSH 推送脚本。
 7. 服务器发布包不包含 `tms-electron-app/automation-apps`、`automation-launcher`、`browser-plugins` 或 `external-apps`；桌面自动化修复需要单独走 Electron/automation helper 交付链路。
 8. 截图或服务器中如存在 `_deploy_uploads`、`_source_uploads`，视为历史目录；新流程不写入这些目录。
 9. `~/TOS-source` 仍是源码 Git checkout；`~/TOS` 仍是 Docker Compose 部署目录，不允许在 `~/TOS` 中执行 `git pull`。
