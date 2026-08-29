@@ -148,14 +148,15 @@ test("persists each completed PO once and keeps an interrupted summary resumable
       message: "first PO complete",
     });
     assert.equal(first.ok, true);
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
     assert.equal(requests[0].files.length, 1);
     assert.equal(
       requests[0].files[0].idempotencyKey,
       "inspection-report-0902769037-QCR2607-1",
     );
-    assert.equal(requests[0].checkpoint.completedCount, 1);
-    assert.equal(requests[0].checkpoint.pendingCount, 1);
+    assert.equal(requests[1].files.length, 0);
+    assert.equal(requests[1].checkpoint.completedCount, 1);
+    assert.equal(requests[1].checkpoint.pendingCount, 1);
 
     const duplicate = await persistInspectionReportAutoDownloadCheckpoint(options, {
       allGroups,
@@ -166,7 +167,7 @@ test("persists each completed PO once and keeps an interrupted summary resumable
     });
     assert.equal(duplicate.ok, true);
     assert.equal(duplicate.writes, 0);
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
 
     const partialGroup = {
       no: "0902768928",
@@ -193,16 +194,17 @@ test("persists each completed PO once and keeps an interrupted summary resumable
       message: "second PO waiting for retry",
     });
     assert.equal(partial.ok, true);
-    assert.equal(requests.length, 2);
-    assert.equal(requests[1].files.length, 1);
+    assert.equal(requests.length, 4);
+    assert.equal(requests[2].files.length, 1);
     assert.equal(
-      requests[1].files[0].idempotencyKey,
+      requests[2].files[0].idempotencyKey,
       "inspection-report-0902768928-QCR2607-2",
     );
-    assert.equal(requests[1].checkpoint.completedCount, 1);
-    assert.equal(requests[1].checkpoint.failedCount, 0);
-    assert.equal(requests[1].checkpoint.pendingCount, 1);
-    assert.equal(requests[1].checkpoint.items[0].status, "pending");
+    assert.equal(requests[3].files.length, 0);
+    assert.equal(requests[3].checkpoint.completedCount, 1);
+    assert.equal(requests[3].checkpoint.failedCount, 0);
+    assert.equal(requests[3].checkpoint.pendingCount, 1);
+    assert.equal(requests[3].checkpoint.items[0].status, "pending");
 
     const interrupted = await persistInspectionReportAutoDownloadCheckpoint(options, {
       allGroups,
@@ -220,16 +222,24 @@ test("persists each completed PO once and keeps an interrupted summary resumable
       message: "browser closed",
     });
     assert.equal(interrupted.ok, true);
-    assert.equal(requests.length, 3);
-    assert.equal(requests[2].status, "interrupted");
-    assert.equal(requests[2].checkpoint.completedCount, 1);
-    assert.equal(requests[2].checkpoint.pendingCount, 1);
+    assert.equal(requests.length, 7);
+    assert.equal(requests[6].status, "interrupted");
+    assert.equal(requests[6].checkpoint.completedCount, 1);
+    assert.equal(requests[6].checkpoint.pendingCount, 1);
     assert.deepEqual(
-      requests[2].files.map((file) => [file.fileRole, file.idempotencyKey]),
+      requests.slice(4, 6).map((payload) => [
+        payload.files[0].fileRole,
+        payload.files[0].idempotencyKey,
+      ]),
       [
         ["result_excel", "final-result-excel"],
         ["result_json", "final-result"],
       ],
+    );
+    assert.equal(
+      requests.every((payload) => (payload.files || []).length <= 1),
+      true,
+      "every checkpoint request must carry at most one binary file",
     );
   } finally {
     await rm(tempDirectory, {

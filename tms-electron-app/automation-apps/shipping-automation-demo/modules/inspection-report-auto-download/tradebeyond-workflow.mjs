@@ -49,6 +49,7 @@ const DEFAULT_BROWSER_RESTART_DELAY_MS = 1000;
 const DEFAULT_BROWSER_DISCONNECT_DRAIN_DELAY_MS = 3500;
 const DEFAULT_BROWSER_SESSION_REPORT_LIMIT = 24;
 const DEFAULT_WORKER_RECYCLE_REPORT_LIMIT = 8;
+const DEFAULT_AUTHORIZATION_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const KNOWN_PREVIEW_VERSION_FALLBACKS = [0, 1, 2];
 const MIN_PDF_BYTES = 1024;
 const MAX_LIST_PAGES = 500;
@@ -139,6 +140,7 @@ export async function runInspectionReportPdfWorkerPool(options = {}) {
   let fatalError = null;
   await Promise.all(workers.map(async (worker) => {
     while (worker?.available !== false && !fatalError) {
+      throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-worker-pool");
       const itemIndex = nextIndex;
       nextIndex += 1;
       if (itemIndex >= items.length) return;
@@ -173,6 +175,7 @@ export async function runInspectionReportRetryQueue(options = {}) {
   }));
 
   while (queue.length > 0) {
+    throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-retry-queue");
     const availableWorkers = workers.filter((worker) => worker?.available !== false);
     if (!availableWorkers.length) {
       throw new Error("所有 Preview Report PDF worker 均不可用，待重试队列无法继续。");
@@ -183,6 +186,7 @@ export async function runInspectionReportRetryQueue(options = {}) {
     const retryEntries = new Array(currentRound.length);
     const processedIndexes = new Set();
     await runInspectionReportPdfWorkerPool({
+      activeRun: options.activeRun,
       items: currentRound,
       workers: availableWorkers,
       processItem: async (worker, entry, itemIndex) => {
@@ -220,8 +224,32 @@ export async function runInspectionReportRetryQueue(options = {}) {
     });
     if (queue.length > 0 && retryDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-retry-delay");
     }
   }
+}
+
+export function shouldRefreshInspectionReportAuthorization(authorization, options = {}) {
+  const expiresAtMs = Date.parse(String(authorization?.expiresAt || ""));
+  if (!Number.isFinite(expiresAtMs)) return false;
+  const nowMs = Number.isFinite(Number(options.nowMs))
+    ? Number(options.nowMs)
+    : Date.now();
+  const configuredSkewMs = Number(options.refreshSkewMs);
+  const refreshSkewMs = Number.isFinite(configuredSkewMs)
+    ? Math.max(0, Math.min(30 * 60 * 1000, configuredSkewMs))
+    : DEFAULT_AUTHORIZATION_REFRESH_SKEW_MS;
+  return expiresAtMs <= nowMs + refreshSkewMs;
+}
+
+export function throwIfInspectionReportRunCancelled(activeRun, stage = "inspection-report") {
+  if (!activeRun?.cancelRequested) return;
+  const cancelError = new Error(
+    `验货报告任务已请求停止：${activeRun.cancelReason || "user-requested"}`,
+  );
+  cancelError.currentPoNumber = activeRun.progress?.currentPoNumber || "";
+  cancelError.currentReportNumber = activeRun.progress?.currentReportNumber || "";
+  throw markTradeBeyondWorkflowInterrupted(cancelError, stage);
 }
 
 export function takeInspectionReportRenderSessionBatch(groups, maxReportCount) {
@@ -1364,14 +1392,7 @@ export async function renderPreparedInspectionReportGroups(options) {
   );
 
   while (true) {
-    if (options.activeRun?.cancelRequested) {
-      const cancelError = new Error(
-        `验货报告任务已请求停止：${options.activeRun.cancelReason || "user-requested"}`,
-      );
-      cancelError.currentPoNumber = options.activeRun.progress?.currentPoNumber || "";
-      cancelError.currentReportNumber = options.activeRun.progress?.currentReportNumber || "";
-      throw markTradeBeyondWorkflowInterrupted(cancelError, "headless-preview-render");
-    }
+    throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-render");
     const reconciliation = await reconcileInspectionReportPdfFiles(options.groupResults);
     if (reconciliation.missingCount > 0) {
       setRunProgress(options.activeRun, {
@@ -1396,6 +1417,49 @@ export async function renderPreparedInspectionReportGroups(options) {
       pendingGroups,
       sessionReportLimit,
     );
+    if (
+      shouldRefreshInspectionReportAuthorization(options.authorization, {
+        refreshSkewMs: options.config?.inspectionReportAuthorizationRefreshSkewMs,
+      })
+      && typeof options.sessionManager?.getRequestAuthorization === "function"
+    ) {
+      sessionRefreshCount += 1;
+      setRunProgress(options.activeRun, {
+        phase: "刷新 TradeBeyond 会话",
+        message: "官网短期授权即将到期，正在下一批 PDF 开始前静默刷新。",
+        sessionRefreshCount,
+      });
+      try {
+        options.authorization = await options.sessionManager.getRequestAuthorization({
+          allowInteractiveFallback: true,
+          credentials: options.credentials,
+          forceBrowserRefresh: true,
+          interactive: false,
+        });
+        const rotatedAuthorization = await refreshInspectionReportFactoryAuthorizations({
+          authorization: options.authorization,
+          baseUrl: options.baseUrl,
+          config: options.config,
+          fetchImpl: options.fetchImpl,
+          groupResults: options.groupResults,
+          log: options.log,
+        });
+        if (rotatedAuthorization) {
+          options.authorization = rotatedAuthorization;
+          await options.sessionManager.updateRequestAuthorization?.(rotatedAuthorization);
+        }
+        options.log?.("Proactively refreshed TradeBeyond authorization before a PDF session.", {
+          pendingGroupCount: pendingGroups.length,
+          sessionRefreshCount,
+        });
+      } catch (refreshError) {
+        options.log?.("Proactive TradeBeyond authorization refresh did not complete; reactive recovery remains enabled.", {
+          error: safeErrorMessage(refreshError),
+          sessionRefreshCount,
+        });
+      }
+    }
+    throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-session-start");
     browserSessionCount += 1;
     const completedFileCountBeforeSession = collectDownloadedFilePaths(options.groupResults).length;
 
@@ -1645,6 +1709,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
       .filter(Boolean);
 
     const runGroup = async (worker, groupResult, queueState = {}) => {
+        throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-group");
         const poNumber = groupResult.poNumber;
         currentPoNumbers.add(poNumber);
         currentReportNumbersByWorker.set(
@@ -1677,6 +1742,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
         const retryReports = [];
         try {
           for (let reportIndex = 0; reportIndex < pendingReports.length; reportIndex += 1) {
+            throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-report");
             const report = pendingReports[reportIndex];
             const fileName = buildInspectionReportPdfFileName(poNumber, reportIndex);
             const filePath = await resolveUnusedFilePath(
@@ -1900,6 +1966,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
     };
 
     await runInspectionReportRetryQueue({
+      activeRun: options.activeRun,
       items: renderableGroups,
       maxAttempts: resolvePositiveIntegerConfig(
         options.config?.inspectionReportFailedQueueMaxAttempts,
@@ -1989,6 +2056,7 @@ async function renderTradeBeyondInspectionReportPdfWithRetry(options) {
       : options.config;
     for (let attempt = 1; attempt <= versionAttemptLimit; attempt += 1) {
       try {
+        throwIfInspectionReportRunCancelled(options.activeRun, "headless-preview-report-attempt");
         // TradeBeyond does not expose the final PDF as a request endpoint.
         // Always reproduce the official last step in hidden Chromium: open
         // the detail page, click Preview Report, then print that rendered page.

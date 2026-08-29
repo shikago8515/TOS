@@ -6,10 +6,13 @@
   "added": [],
   "improved": [
     "InforNexus 自动化上传 Excel 后先校验必填内容，校验通过才开始执行",
-    "YUEN TAI+XO 按 change equipment ID 分组校验 inv number，同组任一行填写即可"
+    "YUEN TAI+XO 按 change equipment ID 分组校验 inv number，同组任一行填写即可",
+    "验货报告长批次在授权到期前自动续期，并支持真正停止当前任务",
+    "验货报告归档改为单文件分批上传，避免多个 PDF 组成超大检查点请求"
   ],
   "fixed": [
-    "修复验货报告多工厂授权轮换"
+    "修复验货报告多工厂授权轮换",
+    "修复验货报告检查点因 Nginx 16 MB 限制返回 413 后队列持续堵塞"
   ],
   "modules": [],
   "sections": []

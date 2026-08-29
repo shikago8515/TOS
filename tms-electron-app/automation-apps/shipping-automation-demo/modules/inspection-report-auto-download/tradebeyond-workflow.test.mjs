@@ -28,6 +28,7 @@ import {
   reconcileInspectionReportPdfFiles,
   resolveInspectionReportResultWorkbookSequence,
   renderPreparedInspectionReportGroups,
+  shouldRefreshInspectionReportAuthorization,
   resolveUnusedFilePath,
   resolveInspectionReportDownloadConcurrency,
   resolveInspectionReportPdfWorkerCount,
@@ -534,6 +535,20 @@ await assert.rejects(
 );
 assert.equal(fatalPoolActiveCount, 0);
 assert.equal(fatalPoolSettledCount, 1);
+await assert.rejects(
+  runInspectionReportPdfWorkerPool({
+    activeRun: { cancelRequested: true, cancelReason: "test-stop" },
+    items: ["must-not-run"],
+    workers: [{ available: true, workerIndex: 0 }],
+    processItem: async () => {
+      throw new Error("cancelled work unexpectedly started");
+    },
+  }),
+  (error) => (
+    isTradeBeyondWorkflowInterruption(error)
+    && /test-stop/.test(error.message)
+  ),
+);
 const retryQueueAttempts = new Map();
 let initialQueueCompletedCount = 0;
 let retryStartedBeforeInitialQueueFinished = false;
@@ -670,6 +685,46 @@ await renderPreparedInspectionReportGroups(sessionRefreshOptions);
 assert.equal(sessionRefreshCalls, 1);
 assert.equal(sessionRefreshOptions.authorization.headers.Authorization, "Bearer refreshed");
 assert.equal(sessionRefreshOptions.activeRun.progress.sessionRefreshCount, 1);
+const authorizationNowMs = Date.parse("2026-08-29T00:00:00.000Z");
+assert.equal(shouldRefreshInspectionReportAuthorization({
+  expiresAt: "2026-08-29T00:04:59.000Z",
+}, { nowMs: authorizationNowMs }), true);
+assert.equal(shouldRefreshInspectionReportAuthorization({
+  expiresAt: "2026-08-29T00:05:01.000Z",
+}, { nowMs: authorizationNowMs }), false);
+const proactiveRefreshGroup = { ok: true, pendingReports: [{ reportNo: "QCR-PROACTIVE" }] };
+let proactiveRefreshCalls = 0;
+const proactiveRefreshOptions = {
+  activeRun: { progress: {} },
+  authorization: {
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    headers: { Authorization: "Bearer nearly-expired" },
+  },
+  config: {
+    inspectionReportBrowserRestartDelayMs: 0,
+  },
+  createBrowserSession: async () => {
+    proactiveRefreshGroup.pendingReports = [];
+    throw new Error("browser has been closed");
+  },
+  groupResults: [proactiveRefreshGroup],
+  sessionManager: {
+    async getRequestAuthorization(input) {
+      proactiveRefreshCalls += 1;
+      assert.equal(input.forceBrowserRefresh, true);
+      return {
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        headers: { Authorization: "Bearer proactive-refreshed" },
+      };
+    },
+  },
+};
+await renderPreparedInspectionReportGroups(proactiveRefreshOptions);
+assert.equal(proactiveRefreshCalls, 1);
+assert.equal(
+  proactiveRefreshOptions.authorization.headers.Authorization,
+  "Bearer proactive-refreshed",
+);
 const progressingRecoveryRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-progress-recovery-"));
 try {
   const progressingRecoveryGroup = {

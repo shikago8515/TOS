@@ -79,6 +79,7 @@ import {
 import { persistScheduledShippingArtifacts } from "./modules/shared/shipping-scheduled-artifacts.mjs";
 import { runShippingRequestAutomation } from "./modules/shipping-request-automation/workflow.mjs";
 import { createBrowserSession } from "./shared/browser-session-factory.mjs";
+import { cancelActiveRunBrowserSession } from "./shared/active-run-browser-session.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -372,6 +373,29 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "DELETE" && (requestPath === "/credentials" || requestPath === "/api/credentials")) {
       sendJson(res, 410, buildCredentialsPayload());
+      return;
+    }
+
+    const runCancelRouteMatch = requestPath.match(/^\/(?:api\/)?runs\/([^/]+)\/cancel$/);
+    if (req.method === "POST" && runCancelRouteMatch) {
+      const runId = decodeURIComponent(runCancelRouteMatch[1]);
+      const body = await readJsonBody(req);
+      const activeRun = activeRuns.get(runId) || null;
+      if (!activeRun) {
+        sendJson(res, 404, {
+          ok: false,
+          success: false,
+          message: "Automation run is not active.",
+          runId,
+        });
+        return;
+      }
+
+      const result = await cancelActiveRunBrowserSession(
+        activeRun,
+        String(body.reason || "user-requested"),
+      );
+      sendJson(res, result.success ? 200 : 500, result);
       return;
     }
 
@@ -1668,12 +1692,10 @@ function updateActiveRun(runId, patch = {}) {
     return null;
   }
 
-  const activeRun = {
-    ...activeRuns.get(normalizedRunId),
-    ...patch,
+  const activeRun = activeRuns.get(normalizedRunId);
+  Object.assign(activeRun, patch, {
     updatedAt: new Date().toISOString(),
-  };
-  activeRuns.set(normalizedRunId, activeRun);
+  });
   return activeRun;
 }
 

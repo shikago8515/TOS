@@ -221,10 +221,20 @@ async function persistCheckpointNow({
       const files = needsPdf
         ? await buildCheckpointFiles({ groupResult: pendingGroupResult }, { requirePdf: true })
         : [];
-      const payload = buildCheckpointPayload({
-        checkpoint: buildIncrementalSnapshot(fullCheckpoint, pendingGroupResult),
+      const incrementalCheckpoint = buildIncrementalSnapshot(fullCheckpoint, pendingGroupResult);
+      await postCheckpointFilesIndividually({
+        checkpoint: incrementalCheckpoint,
         checkpointConfig,
         files,
+        input,
+        options,
+        state,
+        url,
+      });
+      const payload = buildCheckpointPayload({
+        checkpoint: incrementalCheckpoint,
+        checkpointConfig,
+        files: [],
         groupResult: pendingGroupResult,
         input,
         options,
@@ -238,14 +248,7 @@ async function persistCheckpointNow({
         state,
         url,
       });
-      if (
-        files.length > 0
-        && (!Array.isArray(responsePayload.storedFiles) || responsePayload.storedFiles.length < files.length)
-      ) {
-        const error = new Error(`checkpoint acknowledgement omitted stored PDF for PO ${no}`);
-        error.retryable = true;
-        throw error;
-      }
+      verifyCheckpointAcknowledgement(responsePayload, incrementalCheckpoint, { result: null });
 
       state.persistedResultSignatures.set(no, signature);
       for (const key of pdfKeys) state.persistedPdfKeys.add(key);
@@ -254,10 +257,19 @@ async function persistCheckpointNow({
 
     if (input.result || !currentGroupResult) {
       const files = await buildCheckpointFiles({ result: input.result || null });
-      const payload = buildCheckpointPayload({
+      await postCheckpointFilesIndividually({
         checkpoint: fullCheckpoint,
         checkpointConfig,
         files,
+        input,
+        options,
+        state,
+        url,
+      });
+      const payload = buildCheckpointPayload({
+        checkpoint: fullCheckpoint,
+        checkpointConfig,
+        files: [],
         groupResult: null,
         input,
         options,
@@ -315,6 +327,43 @@ async function persistCheckpointNow({
       pendingCount: state.pendingResults.size,
       persistedPdfCount: state.persistedPdfKeys.size,
     };
+  }
+}
+
+async function postCheckpointFilesIndividually({
+  checkpoint,
+  checkpointConfig,
+  files,
+  input,
+  options,
+  state,
+  url,
+}) {
+  for (const file of files || []) {
+    const payload = buildCheckpointPayload({
+      checkpoint,
+      checkpointConfig,
+      files: [file],
+      groupResult: null,
+      input,
+      options,
+      result: null,
+      status: "running",
+    });
+    const responsePayload = await postCheckpointWithRetry({
+      checkpointConfig,
+      options,
+      payload,
+      state,
+      url,
+    });
+    if (!Array.isArray(responsePayload.storedFiles) || responsePayload.storedFiles.length < 1) {
+      const error = new Error(
+        `checkpoint acknowledgement omitted stored file ${String(file?.fileName || "unknown")}`,
+      );
+      error.retryable = true;
+      throw error;
+    }
   }
 }
 
@@ -522,7 +571,7 @@ async function postCheckpointWithRetry({
       lastError = error;
       const statusCode = Number(error?.statusCode || 0);
       const retryable = error?.retryable !== false
-        && ![400, 401, 403, 404, 409, 422].includes(statusCode);
+        && ![400, 401, 403, 404, 409, 413, 422].includes(statusCode);
       if (!retryable || attempt >= maxAttempts) break;
       state.retries += 1;
       const configuredDelay = Number(checkpointConfig.retryDelayMs);

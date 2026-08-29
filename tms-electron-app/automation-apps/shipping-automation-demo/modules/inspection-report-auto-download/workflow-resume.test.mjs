@@ -148,7 +148,10 @@ const checkpointResult = await persistInspectionReportAutoDownloadCheckpoint({
             pendingCount: persistedCheckpoint.pendingCount,
             checkpoint: persistedCheckpoint,
           },
-          storedFiles: [],
+          storedFiles: (persistedPayload.files || []).map((file, index) => ({
+            id: index + 1,
+            originalFilename: file.fileName,
+          })),
         }),
       };
     },

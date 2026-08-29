@@ -22,11 +22,20 @@ function factoryCallBlock(source, factoryName) {
 }
 
 test("shipping server injects the shared browser session factory into browser modules", async () => {
-  const source = await readFile(serverPath, "utf8");
+  const source = (await readFile(serverPath, "utf8")).replaceAll("\r\n", "\n");
 
   assert.ok(
     source.includes('import { createBrowserSession } from "./shared/browser-session-factory.mjs";'),
     "shipping server must import its module-local shared browser session factory",
+  );
+  assert.ok(
+    source.includes('import { cancelActiveRunBrowserSession } from "./shared/active-run-browser-session.mjs";'),
+    "shipping server must import the shared active-run cancellation helper",
+  );
+  assert.match(
+    source,
+    /runCancelRouteMatch[\s\S]*activeRuns\.get\(runId\)[\s\S]*cancelActiveRunBrowserSession\(/,
+    "shipping server must expose the run cancellation route against the registered active run",
   );
 
   for (const factoryName of [
@@ -44,7 +53,7 @@ test("shipping server injects the shared browser session factory into browser mo
 });
 
 test("shipping server keeps module-local dependencies and preserves pre-page workflow errors", async () => {
-  const source = await readFile(serverPath, "utf8");
+  const source = (await readFile(serverPath, "utf8")).replaceAll("\r\n", "\n");
   const dependencyResolverStart = source.indexOf("function requireExecutorDependency(packageName)");
   const dependencyResolverEnd = source.indexOf("\n}\n\nconst VISIBLE_CHROMIUM_WINDOW_ARGS", dependencyResolverStart);
   assert.notEqual(dependencyResolverStart, -1, "shipping server must define its runtime dependency resolver");
@@ -69,5 +78,15 @@ test("shipping server keeps module-local dependencies and preserves pre-page wor
     source.slice(lifecycleStart, lifecycleEnd),
     /!page/,
     "an absent page before launch completes is not evidence that a browser was closed",
+  );
+
+  const updateActiveRunStart = source.indexOf("function updateActiveRun(runId, patch = {})");
+  const updateActiveRunEnd = source.indexOf("\n}\n\nfunction recordCompletedRun", updateActiveRunStart);
+  assert.notEqual(updateActiveRunStart, -1, "shipping server must define active-run updates");
+  assert.notEqual(updateActiveRunEnd, -1, "shipping active-run update helper must have a stable boundary");
+  assert.match(
+    source.slice(updateActiveRunStart, updateActiveRunEnd),
+    /Object\.assign\(activeRun, patch/,
+    "active-run updates must preserve non-enumerable browser handles used by cancellation",
   );
 });
