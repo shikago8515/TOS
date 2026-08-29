@@ -30,7 +30,7 @@ The executor logs into Infor Nexus, opens `Applications -> Print-Scan-Ship`, and
 }
 ```
 
-The workbook must include `PO No` / `PO NUMBER`, `change equipment ID`, `PODD DATE` / `Issue Date`, and `inv number` / `Invoice Number`. `cartons` remains optional, but a non-empty value must be a positive integer. The frontend first calls the same route with `preflightOnly=true`; only a passing workbook can create a run record or batch. The normal execution request repeats the same validation before registering an active run or opening Infor Nexus. For each validated row, the executor:
+The workbook must include `PO No` / `PO NUMBER`, `change equipment ID`, and `PODD DATE` / `Issue Date` on every business row. VENT also requires `inv number` / `Invoice Number` on every row; YUEN TAI+XO requires at least one non-empty invoice number within each `change equipment ID` group. Multiple different non-empty invoice numbers in the same group remain a conflict. `cartons` remains optional, but a non-empty value must be a positive integer. The frontend first calls the same route with `preflightOnly=true`; only a passing workbook can create a run record or batch. The normal execution request repeats the same validation before registering an active run or opening Infor Nexus. For each validated row, the executor:
 
 1. Opens `Shipment Scan`
 2. Selects `Remove/Change Equipment ID`

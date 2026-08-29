@@ -5,7 +5,8 @@
   "showPopup": false,
   "added": [],
   "improved": [
-    "InforNexus 自动化上传 Excel 后先校验必填内容，校验通过才开始执行"
+    "InforNexus 自动化上传 Excel 后先校验必填内容，校验通过才开始执行",
+    "YUEN TAI+XO 按 change equipment ID 分组校验 inv number，同组任一行填写即可"
   ],
   "fixed": [
     "修复验货报告多工厂授权轮换"

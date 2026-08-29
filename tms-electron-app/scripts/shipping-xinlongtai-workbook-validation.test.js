@@ -110,3 +110,122 @@ test('Shipping workbook preflight accepts complete rows and returns a summary', 
   assert.equal(validation.rowCount, 1)
   assert.equal(validation.errorCount, 0)
 })
+
+test('YUEN TAI+XO accepts one invoice number for the whole equipment group', async () => {
+  const { assertValidShippingWorkbookRows } = await import(moduleUrl)
+  const validation = assertValidShippingWorkbookRows([
+    {
+      rowIndex: 2,
+      changeEquipmentId: '1144',
+      poNo: '0902914688',
+      cartons: '1',
+      issueDate: '8/31/26',
+      invoiceNumber: '10-08-26-1144',
+    },
+    {
+      rowIndex: 3,
+      changeEquipmentId: '1144',
+      poNo: '0902914652',
+      cartons: '2',
+      issueDate: '8/31/26',
+      invoiceNumber: '',
+    },
+  ], { automationId: 'xinlongtai-shipping-automation' })
+
+  assert.equal(validation.ok, true)
+  assert.equal(validation.rowCount, 2)
+  assert.equal(validation.errorCount, 0)
+})
+
+test('YUEN TAI+XO reports one group error when every invoice number is blank', async () => {
+  const { assertValidShippingWorkbookRows } = await import(moduleUrl)
+
+  assert.throws(
+    () => assertValidShippingWorkbookRows([
+      {
+        rowIndex: 2,
+        changeEquipmentId: '1144',
+        poNo: '0902914688',
+        cartons: '1',
+        issueDate: '8/31/26',
+        invoiceNumber: '',
+      },
+      {
+        rowIndex: 3,
+        changeEquipmentId: '1144',
+        poNo: '0902914652',
+        cartons: '2',
+        issueDate: '8/31/26',
+        invoiceNumber: '',
+      },
+    ], { automationId: 'xinlongtai-shipping-automation' }),
+    (error) => {
+      assert.equal(error.statusCode, 400)
+      assert.equal(error.code, 'XINLONGTAI_WORKBOOK_VALIDATION_FAILED')
+      assert.equal(error.validation.errorCount, 1)
+      assert.match(error.message, /第 2 行.*inv number/)
+      assert.match(error.message, /同一 change equipment ID 1144 组内至少填写一个/)
+      return true
+    },
+  )
+})
+
+test('VENT still requires an invoice number on every row', async () => {
+  const { assertValidShippingWorkbookRows } = await import(moduleUrl)
+
+  assert.throws(
+    () => assertValidShippingWorkbookRows([
+      {
+        rowIndex: 2,
+        changeEquipmentId: '1144',
+        poNo: '0902914688',
+        cartons: '1',
+        issueDate: '8/31/26',
+        invoiceNumber: '10-08-26-1144',
+      },
+      {
+        rowIndex: 3,
+        changeEquipmentId: '1144',
+        poNo: '0902914652',
+        cartons: '2',
+        issueDate: '8/31/26',
+        invoiceNumber: '',
+      },
+    ], { automationId: 'shipping-automation' }),
+    (error) => {
+      assert.equal(error.validation.errorCount, 1)
+      assert.match(error.message, /第 3 行.*inv number.*不能为空/)
+      return true
+    },
+  )
+})
+
+test('YUEN TAI+XO still rejects different non-empty invoice numbers in one equipment group', async () => {
+  const { assertValidShippingWorkbookRows } = await import(moduleUrl)
+
+  assert.throws(
+    () => assertValidShippingWorkbookRows([
+      {
+        rowIndex: 2,
+        changeEquipmentId: '1144',
+        poNo: '0902914688',
+        cartons: '1',
+        issueDate: '8/31/26',
+        invoiceNumber: '10-08-26-1144',
+      },
+      {
+        rowIndex: 3,
+        changeEquipmentId: '1144',
+        poNo: '0902914652',
+        cartons: '2',
+        issueDate: '8/31/26',
+        invoiceNumber: 'DIFFERENT-INVOICE',
+      },
+    ], { automationId: 'xinlongtai-shipping-automation' }),
+    (error) => {
+      assert.equal(error.validation.errorCount, 1)
+      assert.match(error.message, /与同一 change equipment ID 1144 的发票号/)
+      return true
+    },
+  )
+})

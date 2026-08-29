@@ -1,6 +1,7 @@
 const MIN_BUSINESS_YEAR = 2000;
 const MAX_BUSINESS_YEAR = 2100;
 const DEFAULT_AUTOMATION_ID = "shipping-automation";
+const XINLONGTAI_AUTOMATION_ID = "xinlongtai-shipping-automation";
 const PROFILE_LABELS = Object.freeze({
   "dispatch-automation": "样品自动化",
   "shipping-automation": "VENT",
@@ -76,6 +77,9 @@ export function validateShippingWorkbookRows(rows, options = {}) {
 
   for (const row of businessRows) {
     for (const rule of REQUIRED_FIELD_RULES) {
+      if (automationId === XINLONGTAI_AUTOMATION_ID && rule.key === "invoiceNumber") {
+        continue;
+      }
       const rawValue = String(row?.[rule.key] ?? "").trim();
       if (!rawValue) {
         validationErrors.push(createValidationError(row, rule.column, rawValue, "不能为空"));
@@ -93,7 +97,9 @@ export function validateShippingWorkbookRows(rows, options = {}) {
     }
   }
 
-  collectEquipmentGroupConflicts(businessRows, validationErrors);
+  collectEquipmentGroupValidation(businessRows, validationErrors, {
+    requireInvoiceNumberPerGroup: automationId === XINLONGTAI_AUTOMATION_ID,
+  });
 
   return {
     ok: validationErrors.length === 0,
@@ -118,9 +124,12 @@ export function assertValidShippingWorkbookRows(rows, options = {}) {
   });
   const remainingCount = Math.max(0, validation.errors.length - visibleErrors.length);
   const remainingText = remainingCount > 0 ? `；另有 ${remainingCount} 处错误` : "";
+  const invoiceRequirementText = validation.automationId === XINLONGTAI_AUTOMATION_ID
+    ? "同一 change equipment ID 组内至少填写一个 inv number"
+    : "每行填写 inv number";
   const error = new Error(
     `${validation.automationLabel} Excel 前置校验未通过：${visibleErrors.join("；")}${remainingText}。`
-    + "请补齐 change equipment ID、PO NUMBER、PODD DATE、inv number；cartons 如填写必须是大于 0 的整数。日期填写 yyyy/M/d 或 M/d/yy，例如 2026/7/10 或 7/10/26。任务尚未启动，Infor Nexus 未执行。",
+    + `请补齐 change equipment ID、PO NUMBER、PODD DATE；${invoiceRequirementText}；cartons 如填写必须是大于 0 的整数。日期填写 yyyy/M/d 或 M/d/yy，例如 2026/7/10 或 7/10/26。任务尚未启动，Infor Nexus 未执行。`,
   );
   error.statusCode = 400;
   error.code = validation.automationId === "xinlongtai-shipping-automation"
@@ -149,7 +158,7 @@ function isPositiveInteger(value) {
   return /^\d+$/.test(normalized) && Number(normalized) > 0;
 }
 
-function collectEquipmentGroupConflicts(rows, validationErrors) {
+function collectEquipmentGroupValidation(rows, validationErrors, options = {}) {
   const groups = new Map();
   for (const row of rows) {
     const changeEquipmentId = String(row?.changeEquipmentId || "").trim();
@@ -157,6 +166,7 @@ function collectEquipmentGroupConflicts(rows, validationErrors) {
     const group = groups.get(changeEquipmentId) || {
       invoiceNumber: "",
       issueDate: "",
+      firstRow: row,
     };
     const invoiceNumber = String(row?.invoiceNumber || "").trim();
     const issueDate = String(row?.issueDate || "").trim();
@@ -183,6 +193,19 @@ function collectEquipmentGroupConflicts(rows, validationErrors) {
     if (invoiceNumber && !group.invoiceNumber) group.invoiceNumber = invoiceNumber;
     if (issueDate && !group.issueDate) group.issueDate = issueDate;
     groups.set(changeEquipmentId, group);
+  }
+
+  if (options.requireInvoiceNumberPerGroup) {
+    for (const [changeEquipmentId, group] of groups) {
+      if (!group.invoiceNumber) {
+        validationErrors.push(createValidationError(
+          group.firstRow,
+          "inv number",
+          "",
+          `同一 change equipment ID ${changeEquipmentId} 组内至少填写一个 inv number`,
+        ));
+      }
+    }
   }
 }
 
