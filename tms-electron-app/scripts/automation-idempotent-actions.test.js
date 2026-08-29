@@ -80,7 +80,8 @@ test("all production PDF download workflows validate PDF content and clean trans
   assert.match(sources["tc-inv"], /closeOwnedPage\(popupPage, page\)/);
   assert.match(sources["xo-tc-inv"], /isPdfBuffer\(buffer\)/);
   assert.match(sources["xo-tc-inv"], /closeOwnedPage\(popupPage, page\)/);
-  assert.match(sources["po-auto-download"], /!== "%PDF"/);
+  assert.match(sources["po-auto-download"], /buffer\.subarray\(0, 5\)\.toString\("utf8"\) === "%PDF-"/);
+  assert.match(sources["po-auto-download"], /buffer\.subarray\(Math\.max\(0, buffer\.length - 4096\)\)\.includes\(Buffer\.from\("%%EOF"\)\)/);
   assert.match(sources["po-auto-download"], /finally\s*\{/);
 });
 
