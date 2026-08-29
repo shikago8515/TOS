@@ -12,7 +12,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -22,6 +25,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNBOOK_PATH = REPO_ROOT / "docs" / "server-deployment-runbook.md"
 MIGRATION_SECTION_HEADING = "## 同版本后端数据持久化迁移（生产维护窗口）"
 NEXT_SECTION_HEADING = "## 北京测试服务器手动包部署"
+WINDOWS_DIRECTORY_NOT_EMPTY = 145
+WINDOWS_TEMP_CLEANUP_TIMEOUT_SECONDS = 1.0
+WINDOWS_TEMP_CLEANUP_INITIAL_DELAY_SECONDS = 0.01
+WINDOWS_TEMP_CLEANUP_MAX_DELAY_SECONDS = 0.1
+IS_WINDOWS = os.name == "nt"
 
 
 def extract_python_block(test_case: unittest.TestCase, marker_name: str) -> str:
@@ -45,6 +53,180 @@ def extract_python_block(test_case: unittest.TestCase, marker_name: str) -> str:
 def secure_directory(path: Path) -> None:
     path.mkdir()
     path.chmod(0o700)
+
+
+def cleanup_test_directory(path: Path) -> None:
+    deadline = time.monotonic() + WINDOWS_TEMP_CLEANUP_TIMEOUT_SECONDS
+    retry_delay = WINDOWS_TEMP_CLEANUP_INITIAL_DELAY_SECONDS
+    while True:
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError as error:
+            failed_path_value = error.filename
+            if (
+                not IS_WINDOWS
+                or getattr(error, "winerror", None) != WINDOWS_DIRECTORY_NOT_EMPTY
+                or not failed_path_value
+            ):
+                raise
+
+            failed_path = Path(failed_path_value)
+            try:
+                failed_metadata = failed_path.lstat()
+                with os.scandir(failed_path) as entries:
+                    failed_directory_is_empty = stat.S_ISDIR(
+                        failed_metadata.st_mode
+                    ) and next(entries, None) is None
+            except OSError:
+                failed_directory_is_empty = False
+            if not failed_directory_is_empty:
+                raise
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(retry_delay, remaining))
+            retry_delay = min(
+                retry_delay * 2,
+                WINDOWS_TEMP_CLEANUP_MAX_DELAY_SECONDS,
+            )
+
+
+@contextmanager
+def retrying_temporary_directory() -> Iterator[str]:
+    temporary_root = Path(tempfile.mkdtemp())
+    try:
+        yield str(temporary_root)
+    finally:
+        cleanup_test_directory(temporary_root)
+
+
+class TemporaryDirectoryCleanupTests(unittest.TestCase):
+    def cleanup_fixture(self, path: Path) -> None:
+        if path.exists():
+            cleanup_test_directory(path)
+
+    def create_fixture(self, *, nonempty: bool = False) -> tuple[Path, Path]:
+        root = Path(tempfile.mkdtemp())
+        failed_directory = root / "state"
+        failed_directory.mkdir()
+        if nonempty:
+            (failed_directory / "unexpected.tmp").write_text(
+                "unexpected\n",
+                encoding="utf-8",
+            )
+        self.addCleanup(self.cleanup_fixture, root)
+        return root, failed_directory
+
+    @staticmethod
+    def directory_not_empty_error(path: Path, *, winerror: int = 145) -> OSError:
+        error = OSError("simulated cleanup failure")
+        error.filename = str(path)
+        error.winerror = winerror
+        return error
+
+    def test_retries_windows_directory_not_empty_for_empty_directory(self) -> None:
+        root, failed_directory = self.create_fixture()
+        error = self.directory_not_empty_error(failed_directory)
+        real_rmtree = shutil.rmtree
+        attempts = 0
+
+        def fail_once(path: Path) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise error
+            real_rmtree(path)
+
+        with (
+            mock.patch.object(sys.modules[__name__], "IS_WINDOWS", True),
+            mock.patch.object(shutil, "rmtree", side_effect=fail_once),
+            mock.patch.object(time, "sleep") as sleep,
+        ):
+            cleanup_test_directory(root)
+
+        self.assertEqual(attempts, 2)
+        sleep.assert_called_once_with(WINDOWS_TEMP_CLEANUP_INITIAL_DELAY_SECONDS)
+        self.assertFalse(root.exists())
+
+    def test_does_not_retry_nonempty_directory(self) -> None:
+        root, failed_directory = self.create_fixture(nonempty=True)
+        error = self.directory_not_empty_error(failed_directory)
+
+        with (
+            mock.patch.object(sys.modules[__name__], "IS_WINDOWS", True),
+            mock.patch.object(shutil, "rmtree", side_effect=error) as rmtree,
+            mock.patch.object(time, "sleep") as sleep,
+        ):
+            with self.assertRaises(OSError) as raised:
+                cleanup_test_directory(root)
+
+        self.assertIs(raised.exception, error)
+        rmtree.assert_called_once_with(root)
+        sleep.assert_not_called()
+
+    def test_does_not_retry_other_errors_or_non_windows(self) -> None:
+        root, failed_directory = self.create_fixture()
+        cases = (
+            (False, WINDOWS_DIRECTORY_NOT_EMPTY),
+            (True, 5),
+        )
+        for is_windows, winerror in cases:
+            with self.subTest(is_windows=is_windows, winerror=winerror):
+                error = self.directory_not_empty_error(
+                    failed_directory,
+                    winerror=winerror,
+                )
+                with (
+                    mock.patch.object(
+                        sys.modules[__name__],
+                        "IS_WINDOWS",
+                        is_windows,
+                    ),
+                    mock.patch.object(
+                        shutil,
+                        "rmtree",
+                        side_effect=error,
+                    ) as rmtree,
+                    mock.patch.object(time, "sleep") as sleep,
+                ):
+                    with self.assertRaises(OSError) as raised:
+                        cleanup_test_directory(root)
+
+                self.assertIs(raised.exception, error)
+                rmtree.assert_called_once_with(root)
+                sleep.assert_not_called()
+
+    def test_retry_timeout_is_bounded_and_preserves_error(self) -> None:
+        root, failed_directory = self.create_fixture()
+        error = self.directory_not_empty_error(failed_directory)
+        clock = 0.0
+        sleep_durations: list[float] = []
+
+        def monotonic() -> float:
+            return clock
+
+        def sleep(duration: float) -> None:
+            nonlocal clock
+            sleep_durations.append(duration)
+            clock += duration
+
+        with (
+            mock.patch.object(sys.modules[__name__], "IS_WINDOWS", True),
+            mock.patch.object(shutil, "rmtree", side_effect=error) as rmtree,
+            mock.patch.object(time, "monotonic", side_effect=monotonic),
+            mock.patch.object(time, "sleep", side_effect=sleep),
+        ):
+            with self.assertRaises(OSError) as raised:
+                cleanup_test_directory(root)
+
+        self.assertIs(raised.exception, error)
+        self.assertGreater(rmtree.call_count, 1)
+        self.assertAlmostEqual(
+            sum(sleep_durations),
+            WINDOWS_TEMP_CLEANUP_TIMEOUT_SECONDS,
+        )
 
 
 def extract_shell_marker(test_case: unittest.TestCase, marker_name: str) -> str:
@@ -301,7 +483,7 @@ class PhaseWriterBehaviorTests(unittest.TestCase):
                     )
 
     def test_accepts_task3_style_existing_json_before_later_transitions(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_root:
+        with retrying_temporary_directory() as temporary_root:
             state_dir = Path(temporary_root) / "state"
             secure_directory(state_dir)
             self.write_existing_phase(
@@ -321,6 +503,10 @@ class PhaseWriterBehaviorTests(unittest.TestCase):
                     "phase"
                 ],
                 "source_renamed",
+            )
+            self.assertEqual(
+                [path.name for path in state_dir.iterdir()],
+                ["phase.json"],
             )
 
     def test_accepts_publish_partial_only_from_verifying(self) -> None:
