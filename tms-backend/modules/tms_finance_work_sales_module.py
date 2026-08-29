@@ -26,6 +26,7 @@ from utils.excel_header_detection import (
     scan_rows_for_header,
 )
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
+from utils.public_error_utils import PublicProcessingError
 
 
 RowFingerprint = Tuple[str, ...]
@@ -113,16 +114,16 @@ class TmsFinanceWorkSalesModule:
     ) -> Dict[str, Any]:
         bulk_sales_path = bulk_sales_path or legacy_kwargs.get("iplix_path")
         if not bulk_sales_path:
-            raise ValueError("请上传 BULK Sales 导出表")
+            raise PublicProcessingError("请上传 BULK Sales 导出表")
         if not turnover_path:
-            raise ValueError("请上传 TURNOVER 目标表")
+            raise PublicProcessingError("请上传 TURNOVER 目标表")
 
         output_root = output_dir or os.path.dirname(os.path.abspath(turnover_path))
         os.makedirs(output_root, exist_ok=True)
 
         source_rows = self._extract_bulk_sales_rows(bulk_sales_path)
         if not source_rows:
-            raise ValueError("BULK Sales 导出表未读取到有效明细")
+            raise PublicProcessingError("BULK Sales 导出表未读取到有效明细")
 
         prepared_turnover_path = os.fspath(
             ensure_openpyxl_workbook_path(
@@ -199,7 +200,7 @@ class TmsFinanceWorkSalesModule:
             return self._extract_xls_bulk_sales_rows(workbook_path)
         if extension in {".xlsx", ".xlsm"}:
             return self._extract_openpyxl_bulk_sales_rows(workbook_path)
-        raise ValueError("BULK Sales 导出表仅支持 .xls / .xlsx / .xlsm")
+        raise PublicProcessingError("BULK Sales 导出表仅支持 .xls / .xlsx / .xlsm")
 
     def _rebuild_turnover_workbook(
         self,
@@ -212,20 +213,23 @@ class TmsFinanceWorkSalesModule:
             return self._rebuild_split_turnover_details(workbook, source_rows)
         if self.DETAIL_SHEET_NAME in workbook.sheetnames:
             return self._rebuild_turnover_details(workbook[self.DETAIL_SHEET_NAME], source_rows)
-        raise ValueError("TURNOVER 文件缺少 Turnover Details 或 Sales/Purchase Details Sheet")
+        raise PublicProcessingError("TURNOVER 文件缺少 Turnover Details 或 Sales/Purchase Details Sheet")
 
     def _extract_openpyxl_bulk_sales_rows(self, workbook_path: str) -> List[BulkSalesRow]:
         workbook = openpyxl.load_workbook(workbook_path, data_only=True, read_only=False)
         try:
             # BULK Sales 导出表头位置不固定，统一走表头扫描以兼容空行、说明行和列名轻微差异。
-            header_result = locate_openpyxl_header(
-                workbook,
-                self.BULK_SALES_REQUIRED_HEADER_ALIASES,
-                file_label=os.path.basename(workbook_path),
-                role_label="BULK Sales",
-                max_scan_rows=self.HEADER_SCAN_ROWS,
-                normalizer=normalize_compact_header,
-            )
+            try:
+                header_result = locate_openpyxl_header(
+                    workbook,
+                    self.BULK_SALES_REQUIRED_HEADER_ALIASES,
+                    file_label=os.path.basename(workbook_path),
+                    role_label="BULK Sales",
+                    max_scan_rows=self.HEADER_SCAN_ROWS,
+                    normalizer=normalize_compact_header,
+                )
+            except HeaderDetectionError as exc:
+                raise PublicProcessingError(str(exc)) from exc
             ws = workbook[header_result.sheet_name]
             header_map = header_result.columns
             columns = self._build_bulk_sales_columns(header_map)
@@ -284,7 +288,7 @@ class TmsFinanceWorkSalesModule:
                     if row is not None:
                         rows.append(row)
                 return rows
-            raise ValueError("；".join(diagnostics))
+            raise PublicProcessingError("；".join(diagnostics))
         finally:
             book.release_resources()
 
@@ -363,14 +367,14 @@ class TmsFinanceWorkSalesModule:
                 and "PURCHASEAMOUNT" not in headers
             ):
                 return row
-        raise ValueError("Turnover Details 缺少 Sales 明细表头")
+        raise PublicProcessingError("Turnover Details 缺少 Sales 明细表头")
 
     def _find_purchase_header_row(self, ws: Worksheet) -> int:
         for row in range(1, ws.max_row + 1):
             headers = self._header_values(ws, row)
             if "STYLENUMBER" in headers and "PURCHASEAMOUNT" in headers:
                 return row
-        raise ValueError("Turnover Details 缺少 Purchase 明细表头")
+        raise PublicProcessingError("Turnover Details 缺少 Purchase 明细表头")
 
     def _build_turnover_columns(
         self,
@@ -411,7 +415,7 @@ class TmsFinanceWorkSalesModule:
     ) -> int:
         subtotal_row = self._find_subtotal_row_or_none(ws, data_start_row, columns)
         if subtotal_row is None:
-            raise ValueError("Turnover Details 缺少明细小计行")
+            raise PublicProcessingError("Turnover Details 缺少明细小计行")
         return subtotal_row
 
     def _find_subtotal_row_or_none(
@@ -629,7 +633,7 @@ class TmsFinanceWorkSalesModule:
             title = self._clean_text(ws.cell(row, 1).value).upper()
             if title.startswith("PURCHASE DETAILS"):
                 return row
-        raise ValueError("Turnover Details 缺少 Purchase Details 标题")
+        raise PublicProcessingError("Turnover Details 缺少 Purchase Details 标题")
 
     def _count_existing_detail_rows(
         self,
@@ -908,7 +912,7 @@ class TmsFinanceWorkSalesModule:
             normalized = self._normalize_header(alias)
             if normalized in header_map:
                 return header_map[normalized]
-        raise ValueError(f"缺少必需字段：{' / '.join(aliases)}")
+        raise PublicProcessingError(f"缺少必需字段：{' / '.join(aliases)}")
 
     def _normalize_header(self, value: Any) -> str:
         return normalize_compact_header(value)

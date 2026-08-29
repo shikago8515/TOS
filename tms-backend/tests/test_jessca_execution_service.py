@@ -51,6 +51,9 @@ class FakeJesscaModule:
             "total_items": 3,
             "matches": {"matched": 2},
             "diagnostics": {"reference": "ok"},
+            "packing_count": 1,
+            "packing_matched_count": 1,
+            "packing_issue_count": 0,
             "output_path": self.generated_output_path,
         }
 
@@ -121,6 +124,9 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         self.assertEqual(result.response_payload["invoice_count"], 2)
         self.assertEqual(result.response_payload["message"], "结果已保存到 jessca-result.xlsx")
         self.assertEqual(result.response_payload["logs"], ["输出: jessca-result.xlsx"])
+        self.assertEqual(result.response_payload["packing_count"], 1)
+        self.assertEqual(result.response_payload["packing_matched_count"], 1)
+        self.assertEqual(result.response_payload["packing_issue_count"], 0)
         self.assertEqual(self.archive_call_count, 1)
         self.assertEqual(self.archive_calls[0]["module_id"], "jessca")
         self.assertEqual(self.archive_calls[0]["upload_dir"], str(self.upload_dir))
@@ -151,6 +157,67 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         self.assertEqual(result.response_payload["success"], False)
         self.assertEqual(result.response_payload["message"], "处理失败，请查看诊断日志或稍后重试")
         self.assertEqual(result.response_payload["logs"], [])
+        self.assertEqual(self.archive_call_count, 0)
+
+    def test_execute_returns_sanitized_public_input_error(self) -> None:
+        self.fake_module.result_override = {
+            "success": False,
+            "message": "internal",
+            "public_error": (
+                f"辅助 PDF {self.tc_paths[0]} 未识别为 TC INV 或 Packing List，"
+                "请确认文件类型及表格结构。"
+            ),
+            "logs": [f"Traceback: {self.root}"],
+            "output_path": "",
+        }
+
+        result = self.service.execute(self.multiple_tc_request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(
+            result.response_payload["message"],
+            "处理失败：辅助 PDF tc-1.pdf 未识别为 TC INV 或 Packing List，请确认文件类型及表格结构。",
+        )
+        self.assertNotIn(str(self.root), result.response_payload["message"])
+        self.assertEqual(result.response_payload["logs"], [])
+
+    def test_execute_redacts_credentials_from_public_input_error(self) -> None:
+        self.fake_module.result_override = {
+            "success": False,
+            "message": "internal",
+            "public_error": "解析失败 token=SYNTHETIC_SECRET password=PRIVATE_VALUE",
+            "logs": [],
+            "output_path": "",
+        }
+
+        result = self.service.execute(self.request)
+
+        self.assertFalse(result.success)
+        public_message = str(result.response_payload["message"])
+        self.assertNotIn("SYNTHETIC_SECRET", public_message)
+        self.assertNotIn("PRIVATE_VALUE", public_message)
+        self.assertIn("[REDACTED]", public_message)
+
+    def test_execute_falls_back_when_public_input_error_contains_traceback(self) -> None:
+        self.fake_module.result_override = {
+            "success": False,
+            "message": "internal",
+            "public_error": (
+                "Traceback (most recent call last):\n"
+                '  File "D:\\private\\jessca.py", line 7\n'
+                "RuntimeError: token=SYNTHETIC_SECRET"
+            ),
+            "logs": [],
+            "output_path": "",
+        }
+
+        result = self.service.execute(self.request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(
+            result.response_payload["message"],
+            "处理失败，请查看诊断日志或稍后重试",
+        )
         self.assertEqual(self.archive_call_count, 0)
 
     def test_execute_rejects_missing_output_without_archiving(self) -> None:

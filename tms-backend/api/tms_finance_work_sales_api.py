@@ -28,6 +28,11 @@ from utils.file_utils import (
     sanitize_output_reference,
     validate_upload_filename,
 )
+from utils.public_error_utils import (
+    PROCESSING_ERROR_MESSAGE,
+    PublicProcessingError,
+    sanitize_public_text,
+)
 
 
 router = APIRouter(
@@ -40,7 +45,6 @@ logger = logging.getLogger(__name__)
 ALLOWED_BULK_SALES_EXTENSIONS = ALLOWED_EXCEL_EXTENSIONS
 ALLOWED_TURNOVER_EXTENSIONS = ALLOWED_EXCEL_EXTENSIONS
 MODULE_ID = "tms-finance-work-sales"
-PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 
 UPLOAD_DIR = os.path.join(
     os.environ.get("TMS_BACKEND_DATA_DIR", os.path.join(os.path.dirname(__file__), "..")),
@@ -79,6 +83,20 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
 
 
+def _public_workbook_diagnostic(
+    exc: PublicProcessingError,
+    *,
+    path_aliases: list[tuple[str, str]],
+) -> str | None:
+    raw_message = str(exc).strip()
+    message = sanitize_public_text(
+        raw_message,
+        path_aliases=path_aliases,
+        fallback=PROCESSING_ERROR_MESSAGE,
+    )
+    return message if message != PROCESSING_ERROR_MESSAGE else None
+
+
 def _backup_context(
     upload: UploadFile,
     safe_name: str,
@@ -111,6 +129,7 @@ async def process_work_sales(
 
     request_id = uuid4().hex
     work_dir = os.path.join(UPLOAD_DIR, f"tms_finance_work_sales_{request_id}")
+    public_path_aliases: list[tuple[str, str]] = []
     os.makedirs(work_dir, exist_ok=True)
 
     try:
@@ -130,6 +149,14 @@ async def process_work_sales(
         )
         bulk_sales_path = os.path.join(work_dir, f"bulk_sales_{bulk_sales_name}")
         turnover_path = os.path.join(work_dir, f"turnover_{turnover_name}")
+        public_path_aliases.extend(
+            [
+                (bulk_sales_path, bulk_sales_name),
+                (os.path.basename(bulk_sales_path), bulk_sales_name),
+                (turnover_path, turnover_name),
+                (os.path.basename(turnover_path), turnover_name),
+            ]
+        )
         copy_upload_to_path(
             selected_bulk_file,
             bulk_sales_path,
@@ -192,6 +219,14 @@ async def process_work_sales(
         }
     except HTTPException:
         raise
+    except PublicProcessingError as exc:
+        public_message = _public_workbook_diagnostic(
+            exc,
+            path_aliases=public_path_aliases,
+        )
+        if public_message is None:
+            _raise_processing_error(exc)
+        raise HTTPException(status_code=422, detail=public_message) from exc
     except Exception as exc:
         _raise_processing_error(exc)
     finally:

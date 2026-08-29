@@ -19,6 +19,7 @@ from utils.excel_result_history import archive_process_output_history
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import copy_upload_to_path
+from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 
 
 router = APIRouter(prefix="/jane-outbound-compare", tags=["Jane-OUTBOUND核对"])
@@ -155,11 +156,17 @@ async def process_jane_outbound_compare(
             target_output_dir,
         )
         if result["success"] and result["output_path"]:
-            output_filename = _copy_output_to_upload_dir(result["output_path"])
+            output_path = str(result["output_path"])
+            output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                (output_path, output_filename),
+                (outbound_path, outbound_name),
+                (tms_path, tms_name),
+            )
             return {
                 "success": True,
-                "message": result["message"],
-                "logs": result["logs"],
+                "message": sanitize_public_text(result["message"], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result["logs"], path_aliases=path_aliases),
                 "checked_row_count": result["checked_row_count"],
                 "matched_row_count": result["matched_row_count"],
                 "missing_tms_row_count": result["missing_tms_row_count"],
@@ -176,11 +183,10 @@ async def process_jane_outbound_compare(
                 ),
             }
 
-        return {
-            "success": False,
-            "message": result["message"],
-            "logs": result["logs"],
-        }
+        return public_failure_payload(
+            result,
+            path_aliases=((outbound_path, outbound_name), (tms_path, tms_name)),
+        )
     except HTTPException:
         raise
     except Exception as exc:

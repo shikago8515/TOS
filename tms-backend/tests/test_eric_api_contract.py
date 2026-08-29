@@ -15,6 +15,7 @@ if BACKEND_ROOT not in sys.path:
 
 import main  # noqa: E402
 from api import eric_api  # noqa: E402
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE  # noqa: E402
 
 
 EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -56,7 +57,7 @@ class EricApiContractTests(unittest.TestCase):
         ]:
             self.assertIn(key, properties)
 
-    def test_process_failure_keeps_legacy_response_shape(self) -> None:
+    def test_process_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "Eric failed",
@@ -80,12 +81,12 @@ class EricApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "Eric failed",
-                "logs": ["bad pack"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
 
-    def test_reconcile_failure_keeps_legacy_response_shape(self) -> None:
+    def test_reconcile_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "Eric reconcile failed",
@@ -114,8 +115,8 @@ class EricApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "Eric reconcile failed",
-                "logs": ["bad ytic"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
 

@@ -27,10 +27,9 @@ from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
     resolve_download_path,
-    sanitize_output_logs,
-    sanitize_output_reference,
     validate_upload_filename,
 )
+from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 
 
 router = APIRouter(prefix="/sophia-tina", tags=["Sophia & Tina"])
@@ -72,10 +71,6 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 def _raise_processing_error(exc: Exception) -> NoReturn:
     logger.exception("Sophia/Tina processing failed")
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
-
-
-def _public_message(message: str, output_path: str, output_filename: str) -> str:
-    return sanitize_output_reference(message, output_path, output_filename)
 
 
 def _backup_context(
@@ -212,15 +207,24 @@ async def process_sophia_tina(
             allocation_paths=allocation_paths,
             shipment_method_paths=shipment_method_paths,
         )
+        input_path_aliases = [
+            *((path, os.path.basename(upload.filename or path)) for path, upload in zip(tms_paths, tms_files)),
+            *((path, os.path.basename(upload.filename or path)) for path, upload in zip(tms_price_paths, tms_price_uploads)),
+            *((path, os.path.basename(upload.filename or path)) for path, upload in zip(price_paths, price_files)),
+            *((path, os.path.basename(upload.filename or path)) for path, upload in zip(pack_paths or [], pack_files or [])),
+            *((path, os.path.basename(upload.filename or path)) for path, upload in zip(allocation_paths or [], allocation_files or [])),
+            *((path, os.path.basename(upload.filename or path)) for path, upload in zip(shipment_method_paths or [], shipment_method_files or [])),
+        ]
         
         # 返回结果
         if result['success'] and result['output_path']:
             output_path = result['output_path']
             output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = [(output_path, output_filename), *input_path_aliases]
             return {
                 "success": True,
-                "message": _public_message(result['message'], output_path, output_filename),
-                "logs": sanitize_output_logs(result['logs'], output_path, output_filename),
+                "message": sanitize_public_text(result['message'], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result['logs'], path_aliases=path_aliases),
                 "working_count": result['working_count'],
                 "result_count": result.get('result_count', 0),
                 "diagnostics_count": result.get('diagnostics_count', 0),
@@ -234,11 +238,7 @@ async def process_sophia_tina(
                 ),
             }
         else:
-            return {
-                "success": False,
-                "message": result['message'],
-                "logs": result['logs']
-            }
+            return public_failure_payload(result, path_aliases=input_path_aliases)
     except HTTPException:
         raise
     except Exception as exc:

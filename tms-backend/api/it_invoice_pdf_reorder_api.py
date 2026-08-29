@@ -32,6 +32,12 @@ from utils.excel_result_history import (
 )
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import backup_saved_upload_path
+from utils.public_error_utils import (
+    PROCESSING_ERROR_MESSAGE,
+    PublicProcessingError,
+    public_error_message,
+    sanitize_public_logs,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 
 
@@ -40,7 +46,6 @@ compat_router = APIRouter(prefix="/it-invoice-pdf-reorder", tags=["Jason PDF Reo
 legacy_router = APIRouter(tags=["Jason PDF Reorder Legacy"])
 logger = logging.getLogger(__name__)
 MODULE_ID = "jason-pdf-reorder"
-PROCESSING_ERROR_MESSAGE = "PDF 重排失败，请稍后重试。"
 
 DATA_ROOT = Path(
     os.environ.get("TMS_BACKEND_DATA_DIR", Path(__file__).resolve().parents[1])
@@ -49,6 +54,24 @@ RUNTIME_DIR = DATA_ROOT / "runtime"
 JOBS_DIR = RUNTIME_DIR / "jobs"
 PREVIEWS_DIR = RUNTIME_DIR / "previews"
 EXTRACTS_DIR = RUNTIME_DIR / "extracts"
+
+
+def _raise_public_processing_error(
+    exc: PublicProcessingError,
+    logs: list[str],
+    *path_aliases: tuple[Path, str],
+) -> None:
+    message = public_error_message(exc, path_aliases=path_aliases)
+    public_logs = sanitize_public_logs([*logs, message], path_aliases=path_aliases)
+    raise HTTPException(status_code=400, detail={"message": message, "logs": public_logs}) from exc
+
+
+def _raise_internal_processing_error(exc: Exception, log_message: str) -> None:
+    logger.exception(log_message)
+    raise HTTPException(
+        status_code=500,
+        detail={"message": PROCESSING_ERROR_MESSAGE, "logs": [PROCESSING_ERROR_MESSAGE]},
+    ) from exc
 
 
 def _record_failed_process(
@@ -111,16 +134,16 @@ async def preview_invoice(invoice_pdf: UploadFile = File(...)) -> dict[str, Any]
             + str(sum((entry.net_amount or Decimal("0") for entry in entries), Decimal("0")))
         )
         if not entries:
-            raise RuntimeError("没有从发票PDF中识别到PO明细")
+            raise PublicProcessingError("没有从发票 PDF 中识别到 PO 明细")
         return {
             "entries": [entry_to_payload(idx, entry) for idx, entry in enumerate(entries, 1)],
             "summary": build_invoice_preview_summary(entries, totals),
             "logs": logs,
         }
+    except PublicProcessingError as exc:
+        _raise_public_processing_error(exc, logs, (invoice_path, invoice_pdf.filename or invoice_path.name))
     except Exception as exc:
-        logs.append("处理失败：" + str(exc))
-        logger.exception("Invoice PDF preview failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
+        _raise_internal_processing_error(exc, "Invoice PDF preview failed")
     finally:
         shutil.rmtree(preview_dir, ignore_errors=True)
 
@@ -151,17 +174,17 @@ async def preview_po(po_pdf: UploadFile = File(...)) -> dict[str, Any]:
         po_pages = parse_po_pdf_pages(po_path)
         logs.append(f"PO页码识别完成，识别到 {len(po_pages)} 个PO")
         if not po_pages:
-            raise RuntimeError("没有从PO PDF中识别到PO页码")
+            raise PublicProcessingError("没有从 PO PDF 中识别到 PO 页码")
         return {
             "poPages": [{"po": po, "pages": pages} for po, pages in po_pages.items()],
             "poCount": len(po_pages),
             "pageCount": sum(len(pages) for pages in po_pages.values()),
             "logs": logs,
         }
+    except PublicProcessingError as exc:
+        _raise_public_processing_error(exc, logs, (po_path, po_pdf.filename or po_path.name))
     except Exception as exc:
-        logs.append("处理失败：" + str(exc))
-        logger.exception("PO PDF preview failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
+        _raise_internal_processing_error(exc, "PO PDF preview failed")
     finally:
         shutil.rmtree(preview_dir, ignore_errors=True)
 
@@ -229,9 +252,7 @@ async def extract_numbers(
     except HTTPException:
         raise
     except Exception as exc:
-        logs.append("处理失败：" + str(exc))
-        logger.exception("Number extraction failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
+        _raise_internal_processing_error(exc, "Number extraction failed")
     finally:
         shutil.rmtree(extract_dir, ignore_errors=True)
 
@@ -315,6 +336,17 @@ async def process_pdfs(
             content_type="application/pdf",
             data_scope=scope,
         )
+    except PublicProcessingError as exc:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        path_aliases = [(po_path, po_pdf.filename or po_path.name)]
+        if invoice_path is not None and invoice_pdf is not None:
+            path_aliases.append((invoice_path, invoice_pdf.filename or invoice_path.name))
+        _record_failed_process(
+            request_id=job_id,
+            message=public_error_message(exc, path_aliases=path_aliases),
+            scope=scope,
+        )
+        _raise_public_processing_error(exc, logs, *path_aliases)
     except Exception as exc:
         shutil.rmtree(job_dir, ignore_errors=True)
         _record_failed_process(
@@ -322,9 +354,7 @@ async def process_pdfs(
             message=PROCESSING_ERROR_MESSAGE,
             scope=scope,
         )
-        logs.append("处理失败：" + str(exc))
-        logger.exception("PDF reorder failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
+        _raise_internal_processing_error(exc, "PDF reorder failed")
 
     return {
         "jobId": job_id,

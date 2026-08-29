@@ -30,9 +30,32 @@ describe('jesscaModel', () => {
 
     expect(summary).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ label: 'TC INV PDF', value: '1' }),
+        expect.objectContaining({ label: '辅助 PDF', value: '1' }),
         expect.objectContaining({ label: 'TC核对记录', value: '2' }),
         expect.objectContaining({ label: 'TC异常', value: '2' }),
+      ]),
+    )
+  })
+
+  it('adds Packing List summary fields when a supporting PDF is auto-detected', () => {
+    const summary = buildJesscaSummary(
+      {
+        success: true,
+        message: 'ok',
+        packing_count: 1,
+        packing_matched_count: 1,
+        packing_issue_count: 0,
+        output_file: 'result.xlsx',
+      },
+      1,
+      1,
+    )
+
+    expect(summary).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: '辅助 PDF', value: '1' }),
+        expect.objectContaining({ label: 'Packing核对记录', value: '1' }),
+        expect.objectContaining({ label: 'Packing异常', value: '0' }),
       ]),
     )
   })

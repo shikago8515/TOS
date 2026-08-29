@@ -30,9 +30,12 @@ from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
     resolve_download_path,
-    sanitize_output_logs,
-    sanitize_output_reference,
     validate_upload_filename,
+)
+from utils.public_error_utils import (
+    public_failure_payload,
+    sanitize_public_logs,
+    sanitize_public_text,
 )
 from utils.request_identity import DataScope, require_portal_data_scope
 
@@ -76,10 +79,6 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 def _raise_processing_error(exc: Exception) -> NoReturn:
     logger.exception("Jane processing failed")
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
-
-
-def _public_message(message: str, output_path: str, output_filename: str) -> str:
-    return sanitize_output_reference(message, output_path, output_filename)
 
 
 def _backup_context(
@@ -162,15 +161,24 @@ async def test_jane(
         if result.get("success") and result.get("output_path"):
             output_path = result["output_path"]
             output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                (output_path, output_filename),
+                (tms_path, tms_name),
+                (country_path, country_name),
+            )
             result = {
                 **result,
-                "message": _public_message(result.get("message", ""), output_path, output_filename),
-                "logs": sanitize_output_logs(result.get("logs", []), output_path, output_filename),
+                "message": sanitize_public_text(result.get("message", ""), path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result.get("logs", []), path_aliases=path_aliases),
                 "output_path": output_filename,
                 "output_file": output_filename,
                 **_archive_result_history(output_filename, request_id, scope),
             }
-        return result
+            return result
+        return public_failure_payload(
+            result,
+            path_aliases=((tms_path, tms_name), (country_path, country_name)),
+        )
     except HTTPException:
         raise
     except Exception as exc:
@@ -234,20 +242,24 @@ async def process_jane(
         if result['success'] and result['output_path']:
             output_path = result['output_path']
             output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                (output_path, output_filename),
+                (tms_path, tms_name),
+                (country_path, country_name),
+            )
             return {
                 "success": True,
-                "message": _public_message(result['message'], output_path, output_filename),
-                "logs": sanitize_output_logs(result['logs'], output_path, output_filename),
+                "message": sanitize_public_text(result['message'], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result['logs'], path_aliases=path_aliases),
                 "working_count": result['working_count'],
                 "output_file": output_filename,
                 **_archive_result_history(output_filename, request_id, scope),
             }
         else:
-            return {
-                "success": False,
-                "message": result['message'],
-                "logs": result['logs']
-            }
+            return public_failure_payload(
+                result,
+                path_aliases=((tms_path, tms_name), (country_path, country_name)),
+            )
     except HTTPException:
         raise
     except Exception as exc:

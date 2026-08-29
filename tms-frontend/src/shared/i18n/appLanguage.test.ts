@@ -123,6 +123,34 @@ describe('appLanguage', () => {
     }
   })
 
+  it('translates Inspection Report formats and Packing List PDF guidance', () => {
+    const expectedTranslations = new Map([
+      [
+        '支持 .xls / .xlsx；请包含 PO、PO NUMBER、PO# 或 PO号列',
+        'Supports .xls / .xlsx. Include a PO, PO NUMBER, or PO# column.',
+      ],
+      [
+        '请选择 .xls / .xlsx 文件；不支持 .xlsm。',
+        'Choose a .xls or .xlsx file. .xlsm is not supported.',
+      ],
+      ['上传 Packing List PDF（可多选）', 'Upload Packing List PDFs (multiple)'],
+      [
+        '点击或拖入一份或多份 Packing List PDF',
+        'Click or drop one or more Packing List PDFs',
+      ],
+      [
+        'Packing List PDF 需包含 Shipment Number、Invoice Number、Total Quantity、Total Cartons 与 Ex-Factory Date；请勿上传 TC INV 或 Commercial Invoice。',
+        'Packing List PDFs must include Shipment Number, Invoice Number, Total Quantity, Total Cartons, and Ex-Factory Date. Do not upload TC INV or Commercial Invoice files.',
+      ],
+      ['已选择 2 份 Packing List PDF', '2 Packing List PDFs selected'],
+      ['2 份 Packing List PDF', '2 Packing List PDFs'],
+    ])
+
+    for (const [phrase, translation] of expectedTranslations) {
+      expect(translateStaticText(phrase, 'en-US')).toBe(translation)
+    }
+  })
+
   it('translates Jessca and process history visible text in English mode', () => {
     const expectedTranslations = new Map([
       ['下载历史结果', 'Download History Results'],

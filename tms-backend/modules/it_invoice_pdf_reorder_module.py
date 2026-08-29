@@ -21,6 +21,8 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from utils.public_error_utils import PublicProcessingError
+
 
 PO_ROW_RE = re.compile(r"(?m)^(?P<line>(?P<po>\d{10})\s+\d+\s+\S+\s+\S+.+)$")
 ORDER_NUMBER_RE = re.compile(r"Order\s+Number\s+Version\s+(\d{10})\s+\d+", re.I)
@@ -544,12 +546,12 @@ def build_reordered_pdf(
     if invoice_pdf is not None:
         entries, invoice_totals = parse_invoice_pdf(invoice_pdf)
         if not entries and not normalized_po_order:
-            raise RuntimeError(f"没有从发票中识别到PO行：{invoice_pdf}")
+            raise PublicProcessingError(f"没有从发票 PDF {invoice_pdf.name} 中识别到 PO 明细")
     else:
         entries = []
         invoice_totals = {}
         if not normalized_po_order:
-            raise RuntimeError("请先输入PO顺序，或上传发票PDF自动提取PO顺序")
+            raise PublicProcessingError("请先输入 PO 顺序，或上传发票 PDF 自动提取 PO 顺序")
 
     if normalized_po_order:
         entries = apply_po_order(entries, normalized_po_order)

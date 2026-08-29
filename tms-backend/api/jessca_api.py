@@ -163,7 +163,7 @@ def _save_tc_invoice_uploads(
     paths = []
     multiple_files = len(files) > 1
     for index, upload in enumerate(files, start=1):
-        safe_name = _validate_pdf_filename(upload.filename, "TC INV PDF")
+        safe_name = _validate_pdf_filename(upload.filename, "TC INV / Packing List PDF")
         prefix = f"{index}_" if multiple_files else "tc_invoice_"
         file_path = os.path.join(work_dir, f"{prefix}{safe_name}")
         copy_upload_to_path(

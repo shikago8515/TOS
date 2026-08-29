@@ -7,6 +7,7 @@ Jane OUTBOUND 核对模块。
 """
 
 import copy
+import logging
 import os
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -15,9 +16,13 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import openpyxl
 from openpyxl.styles import PatternFill
 
-from utils.excel_header_detection import locate_openpyxl_header, scan_openpyxl_sheet_for_header
+from utils.excel_header_detection import HeaderDetectionError, locate_openpyxl_header, scan_openpyxl_sheet_for_header
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.file_utils import ensure_dir
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -658,10 +663,18 @@ class JaneOutboundCompareModule:
                 "issue_count": len(issues),
                 "output_path": output_path,
             }
-        except Exception as exc:
-            logs.append(f"ERROR: {exc}")
+        except HeaderDetectionError as exc:
+            public_error = str(exc)
             return {
                 "success": False,
-                "message": str(exc),
-                "logs": logs,
+                "message": public_error,
+                "logs": [public_error],
+                "public_error": public_error,
+            }
+        except Exception:
+            logger.exception("Jane OUTBOUND compare failed")
+            return {
+                "success": False,
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             }

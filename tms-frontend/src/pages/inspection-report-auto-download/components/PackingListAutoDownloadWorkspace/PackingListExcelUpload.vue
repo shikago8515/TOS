@@ -19,7 +19,7 @@
       class="pad-excel-upload"
       drag
       action="#"
-      :accept="EXCEL_ACCEPT_ALL_FORMATS"
+      :accept="INSPECTION_REPORT_EXCEL_ACCEPT"
       :auto-upload="false"
       :disabled="disabled"
       :limit="1"
@@ -36,7 +36,7 @@
           <small>
             {{ selectedFile
               ? formatSize(selectedFile.size)
-              : text('请包含 PO、PO NUMBER、PO# 或 PO号列')
+              : text(INSPECTION_REPORT_EXCEL_FORMAT_HINT)
             }}
           </small>
         </span>
@@ -66,9 +66,13 @@ import {
   type UploadRawFile,
 } from 'element-plus'
 import { ref } from 'vue'
-import { EXCEL_ACCEPT_ALL_FORMATS, EXCEL_FILE_NAME_PATTERN } from '../../../../shared/files/excelFormats'
 import { useAppLanguage } from '../../../../shared/i18n/appLanguage'
 import AppIcon from '../../../../shared/ui/AppIcon.vue'
+import {
+  INSPECTION_REPORT_EXCEL_ACCEPT,
+  INSPECTION_REPORT_EXCEL_FORMAT_HINT,
+  isInspectionReportExcelFileName,
+} from '../../inspectionReportFileFormats'
 
 defineProps<{
   disabled: boolean
@@ -89,7 +93,7 @@ const uploadRef = ref<UploadInstance>()
 function handleChange(uploadFile: UploadFile): void {
   const file = uploadFile.raw
   if (!file) return
-  if (!EXCEL_FILE_NAME_PATTERN.test(file.name)) {
+  if (!isInspectionReportExcelFileName(file.name)) {
     uploadRef.value?.clearFiles()
     emit('invalid')
     return

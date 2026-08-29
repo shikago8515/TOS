@@ -8,6 +8,7 @@ Flow:
 3. Unpivot size columns into a normalized Final_Data sheet.
 """
 
+import logging
 import os
 from contextlib import redirect_stdout
 from datetime import datetime
@@ -15,6 +16,8 @@ from io import StringIO
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from openpyxl import load_workbook
+
+from utils.public_error_utils import PublicProcessingError, module_failure_payload
 
 from modules.eric_workbook_utils import (
     DATE_FORMAT,
@@ -98,8 +101,10 @@ if TYPE_CHECKING:
     from openpyxl import Workbook
 
 
+logger = logging.getLogger(__name__)
 YTIC_DESTINATION_HEADERS = parser_destination_headers
 YTIC_SP_HEADERS = parser_sp_headers
+
 class EricModule:
     """Excel\u6570\u636e\u5904\u7406\u6574\u5408\u5de5\u5177-Eric."""
 
@@ -320,7 +325,9 @@ def _process_reconciliation(
         with redirect_stdout(buffer):
             final_result = self.process_file(pack_file, output_dir)
             if not final_result["success"] or not final_result["output_path"]:
-                raise ValueError(final_result["message"] or "Final_Data 生成失败")
+                if final_result.get("public_error"):
+                    raise PublicProcessingError(str(final_result["public_error"]))
+                raise RuntimeError("Final_Data generation failed")
 
             final_data = self.read_final_data(final_result["output_path"])
             ytic_data = self.extract_ytic_tables(ytic_file, final_data["quantity_map"])
@@ -380,11 +387,7 @@ def _process_reconciliation(
             "size_check_count": len(size_check_rows),
         })
     except Exception as exc:
-        result.update({
-            "success": False,
-            "message": f"Eric 最终核对失败：{exc}",
-            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
-        })
+        result.update(module_failure_payload(exc, logger=logger, log_message="Eric reconciliation failed"))
 
     return result
 
@@ -419,10 +422,7 @@ def _process_file(self: EricModule, input_file: str, output_dir: str) -> Dict[st
             output_path=final, row_count=row_count,
         )
     except Exception as exc:
-        result.update(
-            success=False, message=f"Eric Excel 数据处理失败：{exc}",
-            logs=[line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
-        )
+        result.update(module_failure_payload(exc, logger=logger, log_message="Eric Excel processing failed"))
     return result
 
 

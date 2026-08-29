@@ -121,6 +121,32 @@ class InspectionReportStorageContractTest(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["batch"]["sourceMode"], "report-date")
 
+    def test_excel_batch_explicitly_rejects_xlsm(self) -> None:
+        from main import app
+
+        response = TestClient(app).post(
+            "/api/automation/inspection-report-auto-download/batches",
+            data={
+                "run_id": "",
+                "batch_name": "macro workbook",
+                "po_numbers": "[]",
+                "source_mode": "excel",
+            },
+            files={
+                "source_file": (
+                    "inspection-report.xlsm",
+                    b"macro-enabled-workbook",
+                    "application/vnd.ms-excel.sheet.macroEnabled.12",
+                ),
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "Inspection Report 自动化批次仅支持 .xls 或 .xlsx 文件，不支持 .xlsm。",
+        )
+
     def test_report_date_batch_does_not_require_source_file(self) -> None:
         captured_batch = {}
 

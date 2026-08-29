@@ -19,6 +19,8 @@ from modules.jessca_module import (
     InvoiceRecord,
     InvoiceSummaryRecord,
     JesscaModule,
+    PackingListRecord,
+    SupportingPdfReadResult,
     TcInvoiceExtractedPage,
     TcInvoiceRecord,
     TcInvoiceSummary,
@@ -1027,10 +1029,20 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
 
         module = CountingIdentityJesscaModule()
         context = module._build_tc_invoice_comparison_context(
-            ["tc.pdf"],
+            SupportingPdfReadResult(
+                tc_records=module.read_tc_invoice_records("tc.pdf"),
+                tc_summaries=[
+                    module.read_tc_invoice_summary(
+                        "tc.pdf",
+                        module.read_tc_invoice_records("tc.pdf"),
+                    )
+                ],
+                packing_records=[],
+                tc_file_count=1,
+                packing_file_count=0,
+            ),
             invoice_summaries,
             invoice_records,
-            lambda _message: None,
         )
 
         self.assertEqual(module.identity_resolution_calls, 1)
@@ -2376,6 +2388,129 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
         self.assertEqual(result["tc_count"], 2)
         self.assertEqual(result["tc_matched_count"], 2)
         self.assertEqual(result["tc_issue_count"], 0)
+
+    def test_process_invoices_auto_detects_packing_list_pdf(self):
+        class PackingDocumentJesscaModule(JesscaModule):
+            def __init__(self):
+                super().__init__()
+                self.tc_attempts: List[str] = []
+                self.packing_attempts: List[str] = []
+
+            def read_invoice_records(self, _invoice_path: str) -> List[InvoiceRecord]:
+                return [
+                    InvoiceRecord(
+                        invoice_file="0460.xls",
+                        invoice_number="10-04-26-0460",
+                        invoice_date="2026-04-23",
+                        po_number="0902107846",
+                        article="KQ6747",
+                        style="F2625W617",
+                        quantity=357,
+                        price=31.82,
+                        goods_description="WOMEN'S WOVEN JACKET",
+                    )
+                ]
+
+            def read_tc_invoice_records(self, pdf_path: str) -> List[TcInvoiceRecord]:
+                self.tc_attempts.append(pdf_path)
+                raise ValueError("未在 TC INV PDF 中识别到 PO 明细表")
+
+            def read_packing_list_records(self, pdf_path: str) -> List[PackingListRecord]:
+                self.packing_attempts.append(pdf_path)
+                return [
+                    PackingListRecord(
+                        invoice_number="10-04-26-0460",
+                        ex_factory_date="2026-04-23",
+                        po_number="0902107846",
+                        working_number="F2625W617",
+                        article_number="KQ6747",
+                        customer_number="0306326640",
+                        quantity=357,
+                        cartons=12,
+                    )
+                ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ref_path = os.path.join(temp_dir, "reference.xlsx")
+            packing_path = os.path.join(temp_dir, "Packing list 10-04-26-0460.pdf")
+            pd.DataFrame(
+                [{"Price": 31.82, "Style NO.": "F2625W617", "Article NO.": "KQ6747"}]
+            ).to_excel(ref_path, index=False)
+
+            module = PackingDocumentJesscaModule()
+            result = module.process_invoices(
+                [os.path.join(temp_dir, "0460.xls")],
+                ref_path,
+                temp_dir,
+                tc_invoice_paths=[packing_path],
+            )
+            workbook = load_workbook(result["output_path"])
+
+        self.assertTrue(result["success"])
+        self.assertEqual(module.tc_attempts, [packing_path])
+        self.assertEqual(module.packing_attempts, [packing_path])
+        self.assertEqual(result["tc_count"], 0)
+        self.assertEqual(result["packing_count"], 1)
+        self.assertEqual(result["packing_matched_count"], 1)
+        self.assertEqual(result["packing_issue_count"], 0)
+        self.assertIn("Packing List核对", workbook.sheetnames)
+        self.assertNotIn("TC INV核对", workbook.sheetnames)
+
+    def test_process_invoices_reports_unrecognized_supporting_pdf(self):
+        class InvalidSupportingPdfJesscaModule(JesscaModule):
+            def read_invoice_records(self, _invoice_path: str) -> List[InvoiceRecord]:
+                return [
+                    InvoiceRecord(
+                        invoice_file="invoice.xls",
+                        invoice_number="INV-1",
+                        invoice_date="2026-04-23",
+                        po_number="PO-1",
+                        article="ART-1",
+                        style="STYLE-1",
+                        quantity=1,
+                        price=1,
+                    )
+                ]
+
+            def read_tc_invoice_records(self, _pdf_path: str) -> List[TcInvoiceRecord]:
+                raise ValueError("not tc")
+
+            def read_packing_list_records(self, _pdf_path: str) -> List[PackingListRecord]:
+                raise ValueError("not packing")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ref_path = os.path.join(temp_dir, "reference.xlsx")
+            pdf_path = os.path.join(temp_dir, "unknown.pdf")
+            pd.DataFrame(
+                [{"Price": 1, "Style NO.": "STYLE-1", "Article NO.": "ART-1"}]
+            ).to_excel(ref_path, index=False)
+
+            result = InvalidSupportingPdfJesscaModule().process_invoices(
+                [os.path.join(temp_dir, "invoice.xls")],
+                ref_path,
+                temp_dir,
+                tc_invoice_paths=[pdf_path],
+            )
+
+        self.assertFalse(result["success"])
+        self.assertIn("unknown.pdf", result["public_error"])
+        self.assertIn("TC INV 或 Packing List", result["public_error"])
+        self.assertNotIn(temp_dir, result["public_error"])
+
+    def test_process_invoices_does_not_publish_unmarked_value_error(self):
+        class FailingJesscaModule(JesscaModule):
+            def _read_reference_dataframe(self, _ref_path: str) -> pd.DataFrame:
+                raise ValueError("内部状态无效 token=SYNTHETIC_SECRET")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = FailingJesscaModule().process_invoices(
+                [],
+                os.path.join(temp_dir, "reference.xlsx"),
+                temp_dir,
+            )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["public_error"], "")
 
 
 if __name__ == "__main__":

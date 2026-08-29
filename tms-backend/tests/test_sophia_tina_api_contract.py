@@ -15,6 +15,7 @@ if BACKEND_ROOT not in sys.path:
 
 import main  # noqa: E402
 from api import sophia_tina_api  # noqa: E402
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE  # noqa: E402
 
 
 EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -60,7 +61,7 @@ class SophiaTinaApiContractTests(unittest.TestCase):
         for key in ["id", "filename", "contentType", "fileSize", "sha256", "downloadPath"]:
             self.assertIn(key, result_file_properties)
 
-    def test_process_failure_keeps_legacy_response_shape(self) -> None:
+    def test_process_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "Sophia Tina failed",
@@ -103,8 +104,8 @@ class SophiaTinaApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "Sophia Tina failed",
-                "logs": ["bad input"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
 

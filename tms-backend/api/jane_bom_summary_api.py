@@ -20,6 +20,7 @@ from utils.excel_result_history import archive_process_output_history
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import copy_upload_to_path
+from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 
 
 router = APIRouter(prefix="/jane-bom-summary", tags=["Jane-BOM汇总"])
@@ -163,11 +164,16 @@ async def process_jane_bom_summary(
             target_output_dir,
         )
         if result["success"] and result["output_path"]:
-            output_filename = _copy_output_to_upload_dir(result["output_path"])
+            output_path = str(result["output_path"])
+            output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                [(output_path, output_filename), (pack_path, pack_name)]
+                + [(path, os.path.basename(path)) for path in bom_paths]
+            )
             return {
                 "success": True,
-                "message": result["message"],
-                "logs": result["logs"],
+                "message": sanitize_public_text(result["message"], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result["logs"], path_aliases=path_aliases),
                 "bom_count": result["bom_count"],
                 "row_count": result["row_count"],
                 "output_file": output_filename,
@@ -180,11 +186,10 @@ async def process_jane_bom_summary(
                 ),
             }
 
-        return {
-            "success": False,
-            "message": result["message"],
-            "logs": result["logs"],
-        }
+        return public_failure_payload(
+            result,
+            path_aliases=[(pack_path, pack_name)] + [(path, os.path.basename(path)) for path in bom_paths],
+        )
     except HTTPException:
         raise
     except Exception as exc:

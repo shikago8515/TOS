@@ -11,6 +11,7 @@ from utils.file_utils import (
     copy_output_to_directory,
     sanitize_output_reference,
 )
+from utils.public_error_utils import sanitize_public_text
 from utils.request_identity import DataScope
 
 
@@ -94,7 +95,7 @@ class JesscaExecutionService:
         )
 
         if not result.get("success") or not result.get("output_path"):
-            return self._controlled_failure()
+            return self._controlled_failure(result, request)
 
         delivery = self._deliver_output(str(result["output_path"]), request.output_dir)
         if delivery is None:
@@ -128,6 +129,9 @@ class JesscaExecutionService:
             "tc_summary_count": result.get("tc_summary_count", 0),
             "tc_summary_issue_count": result.get("tc_summary_issue_count", 0),
             "tc_total_issue_count": result.get("tc_total_issue_count", 0),
+            "packing_count": result.get("packing_count", 0),
+            "packing_matched_count": result.get("packing_matched_count", 0),
+            "packing_issue_count": result.get("packing_issue_count", 0),
             "output_file": output_filename,
         }
         payload.update(
@@ -145,13 +149,23 @@ class JesscaExecutionService:
             output_filename=output_filename,
         )
 
-    @staticmethod
-    def _controlled_failure() -> JesscaExecutionResult:
+    @classmethod
+    def _controlled_failure(
+        cls,
+        result: Mapping[str, object] | None = None,
+        request: JesscaExecutionRequest | None = None,
+    ) -> JesscaExecutionResult:
+        public_error = str((result or {}).get("public_error") or "").strip()
+        message = PROCESSING_ERROR_MESSAGE
+        if public_error and request is not None:
+            sanitized_error = cls._sanitize_request_text(public_error, request)
+            if sanitized_error:
+                message = f"处理失败：{sanitized_error[:1000]}"
         return JesscaExecutionResult(
             success=False,
             response_payload={
                 "success": False,
-                "message": PROCESSING_ERROR_MESSAGE,
+                "message": message,
                 "logs": [],
             },
         )
@@ -191,13 +205,26 @@ class JesscaExecutionService:
         request: JesscaExecutionRequest,
     ) -> str:
         sanitized = sanitize_output_reference(text, output_path, output_filename)
+        return JesscaExecutionService._sanitize_request_text(sanitized, request)
+
+    @staticmethod
+    def _sanitize_request_text(
+        text: str,
+        request: JesscaExecutionRequest,
+    ) -> str:
+        sanitized = text
         for input_path in (*request.invoice_paths, request.reference_path, *request.tc_invoice_paths):
             sanitized = sanitize_output_reference(
                 sanitized,
                 input_path,
                 Path(input_path).name,
             )
-        return _sanitize_remaining_absolute_paths(sanitized)
+        sanitized = _sanitize_remaining_absolute_paths(sanitized)
+        sanitized = sanitize_public_text(
+            sanitized,
+            fallback="",
+        )
+        return sanitized
 
     def _sanitize_success_logs(
         self,

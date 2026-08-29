@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
 import openpyxl
 from fastapi import FastAPI
@@ -676,7 +677,10 @@ class TmsFinanceWorkSalesModuleTests(unittest.TestCase):
             self._create_bulk_sales_workbook(bulk_path, _bulk_rows())
             self._create_turnover_workbook(turnover_path, [_old_target_row()])
 
-            with open(bulk_path, "rb") as bulk_file, open(turnover_path, "rb") as turnover_file:
+            with open(bulk_path, "rb") as bulk_file, open(
+                turnover_path,
+                "rb",
+            ) as turnover_file:
                 response = client.post(
                     "/api/tms-finance/work-sales/process",
                     files={
@@ -767,6 +771,95 @@ class TmsFinanceWorkSalesModuleTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+    def test_api_preserves_actionable_workbook_diagnostic_without_internal_path(self) -> None:
+        from api.tms_finance_work_sales_api import router
+
+        app = FastAPI()
+        app.include_router(router, prefix="/api")
+        client = TestClient(app)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bulk_path = os.path.join(tmpdir, "bad bulk.xlsx")
+            turnover_path = os.path.join(tmpdir, "turnover.xlsx")
+            workbook = openpyxl.Workbook()
+            ws = workbook.active
+            ws.title = "BULK DATA"
+            ws.append(["STYLE NUMBER", "SHIP QTY"])
+            workbook.save(bulk_path)
+            workbook.close()
+            self._create_empty_turnover_template(turnover_path)
+
+            with open(bulk_path, "rb") as bulk_file, open(turnover_path, "rb") as turnover_file:
+                response = client.post(
+                    "/api/tms-finance/work-sales/process",
+                    files={
+                        "bulk_sales_file": (
+                            "bad bulk.xlsx",
+                            bulk_file,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                        "turnover_file": (
+                            "turnover.xlsx",
+                            turnover_file,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                    },
+                )
+
+            self.assertEqual(response.status_code, 422)
+            detail = response.json()["detail"]
+            self.assertIn("bad bulk.xlsx", detail)
+            self.assertIn("BULK DATA", detail)
+            self.assertIn("SALES INVOICE NUMBER", detail)
+            self.assertNotIn(os.path.abspath(tmpdir), response.text)
+            self.assertNotIn("tms_finance_work_sales_", response.text)
+            self.assertNotIn("bulk_sales_bad bulk.xlsx", detail)
+
+    def test_api_hides_unknown_processing_exception(self) -> None:
+        from api import tms_finance_work_sales_api
+
+        app = FastAPI()
+        app.include_router(tms_finance_work_sales_api.router, prefix="/api")
+        client = TestClient(app)
+
+        with patch.object(
+            tms_finance_work_sales_api.logger,
+            "exception",
+        ) as log_exception, patch.object(
+            tms_finance_work_sales_api.tms_finance_work_sales_module,
+            "process_files",
+            side_effect=ValueError(
+                r"内部状态无效 customer=SYNTHETIC_PII; Nested.from_tree() failed "
+                r"with token=secret-token at "
+                r"D:\private\customers\secret.xlsx"
+            ),
+        ):
+            response = client.post(
+                "/api/tms-finance/work-sales/process",
+                files={
+                    "bulk_sales_file": (
+                        "bulk.xlsx",
+                        b"not-read-because-module-is-mocked",
+                        "application/octet-stream",
+                    ),
+                    "turnover_file": (
+                        "turnover.xlsx",
+                        b"not-read-because-module-is-mocked",
+                        "application/octet-stream",
+                    ),
+                },
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["detail"], "处理失败，请查看诊断日志或稍后重试")
+        self.assertNotIn("secret", response.text.lower())
+        self.assertNotIn("SYNTHETIC_PII", response.text)
+        self.assertNotIn("Nested", response.text)
+        self.assertNotIn("D:\\private", response.text)
+        log_exception.assert_called_once_with(
+            "TMS finance Work Sales processing failed"
+        )
 
 
 if __name__ == "__main__":

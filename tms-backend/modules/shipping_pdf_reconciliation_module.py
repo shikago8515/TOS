@@ -40,6 +40,11 @@ PODD_DATE_HEADER_KEY = normalize_alnum_header(EXCEL_HEADER_REQUIREMENTS[3][0])
 INVOICE_TOKEN_PATTERN = re.compile(r"\b[A-Z0-9]{2,}(?:-[A-Z0-9]{2,}){3,}\b", re.IGNORECASE)
 SHIPMENT_TOKEN_PATTERN = re.compile(r"^(?:-|[A-Z0-9]{6,24})$", re.IGNORECASE)
 DECIMAL_PATTERN = r"([+-]?[0-9][0-9,]*(?:\.[0-9]+)?)"
+PACKING_LIST_PDF_STRUCTURE_HINT = (
+    "请上传 Infor Nexus 导出的 Packing List，文件应包含 Shipment Number、Invoice Number、"
+    "Total Quantity、Total Cartons 和 Ex-Factory Date。"
+)
+NON_PACKING_LIST_PDF_MESSAGE = f"不是可识别的 Packing List PDF。{PACKING_LIST_PDF_STRUCTURE_HINT}"
 RESULT_MODULE_LABELS: dict[str, str] = {
     "shipping-automation": "VENT",
     "xinlongtai-shipping-automation": "YUEN TAI+XO",
@@ -85,6 +90,7 @@ class PdfInvoiceRecord:
     shipment_number: str
     ex_factory_date: str
     issues: tuple[str, ...] = ()
+    is_packing_list: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +176,10 @@ class ShippingPdfReconciliationModule:
 
         batches = self.read_excel_batches(source_path)
         pdf_records = tuple(self.read_pdf_record(Path(path)) for path in pdf_paths)
+        if pdf_records and all(record.is_packing_list is False for record in pdf_records):
+            raise ShippingPdfReconciliationError(
+                f"上传的 PDF {NON_PACKING_LIST_PDF_MESSAGE}"
+            )
         rows = self.reconcile(batches, pdf_records)
 
         now = datetime.now()
@@ -325,6 +335,7 @@ class ShippingPdfReconciliationModule:
                 shipment_number="-",
                 ex_factory_date="",
                 issues=(f"PDF“{pdf_path.name}”无法读取，请确认文件未损坏。",),
+                is_packing_list=None,
             )
         return parse_shipping_pdf_text(text, file_name=pdf_path.name)
 
@@ -589,6 +600,20 @@ class ShippingPdfReconciliationModule:
 def parse_shipping_pdf_text(text: str, *, file_name: str = "") -> PdfInvoiceRecord:
     normalized_text = _normalize_pdf_text(text)
     issues: list[str] = []
+
+    if normalized_text.strip() and not _looks_like_packing_list_pdf(normalized_text):
+        return PdfInvoiceRecord(
+            file_name=file_name,
+            invoice_number="",
+            normalized_invoice_number="",
+            total_quantity=None,
+            total_cartons=None,
+            shipment_number="-",
+            ex_factory_date="",
+            issues=(f"PDF“{file_name or '未命名文件'}”{NON_PACKING_LIST_PDF_MESSAGE}",),
+            is_packing_list=False,
+        )
+
     invoice_number, shipment_number = _extract_invoice_and_shipment(normalized_text)
     total_quantity = _extract_labeled_decimal(normalized_text, "Total Quantity")
     total_cartons = _extract_labeled_decimal(normalized_text, "Total Cartons")
@@ -614,6 +639,7 @@ def parse_shipping_pdf_text(text: str, *, file_name: str = "") -> PdfInvoiceReco
         shipment_number=shipment_number or "-",
         ex_factory_date=ex_factory_date,
         issues=tuple(issues),
+        is_packing_list=True if normalized_text.strip() else None,
     )
 
 
@@ -626,6 +652,22 @@ def _pdf_business_signature(record: PdfInvoiceRecord) -> tuple[object, ...]:
         record.shipment_number,
         record.ex_factory_date,
         record.issues,
+        record.is_packing_list,
+    )
+
+
+def _looks_like_packing_list_pdf(text: str) -> bool:
+    normalized = text.casefold()
+    if "packing list" in normalized:
+        return True
+    return all(
+        label in normalized
+        for label in (
+            "shipment number",
+            "invoice number",
+            "total quantity",
+            "total cartons",
+        )
     )
 
 

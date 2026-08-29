@@ -63,8 +63,8 @@ class JaneFinishedGoodsMergeApiTests(unittest.TestCase):
 
             success_result = {
                 "success": True,
-                "message": "Jane 成品表合并完成",
-                "logs": [],
+                "message": f"Jane 成品表合并完成，结果文件：{output_path}",
+                "logs": [f"结果文件：{output_path}"],
                 "output_path": output_path,
                 "merged_sheet_count": 1,
                 "appended_row_count": 2,
@@ -108,8 +108,8 @@ class JaneFinishedGoodsMergeApiTests(unittest.TestCase):
             response.json(),
             {
                 "success": True,
-                "message": "Jane 成品表合并完成",
-                "logs": [],
+                "message": "Jane 成品表合并完成，结果文件：merged.xlsx",
+                "logs": ["结果文件：merged.xlsx"],
                 "merged_sheet_count": 1,
                 "appended_row_count": 2,
                 "new_sheet_count": 1,

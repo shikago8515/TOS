@@ -19,6 +19,7 @@ from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import copy_upload_to_path
+from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 from utils.request_identity import DataScope, require_portal_data_scope
 
 
@@ -182,11 +183,17 @@ async def process_jane_bom_compare(
             target_output_dir,
         )
         if result["success"] and result["output_path"]:
-            output_filename = _copy_output_to_upload_dir(result["output_path"])
+            output_path = str(result["output_path"])
+            output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = [(output_path, output_filename), (production_path, production_name)]
+            if isinstance(bom_source, str):
+                path_aliases.append((bom_source, os.path.basename(bom_source)))
+            else:
+                path_aliases.extend((path, os.path.basename(path)) for path in bom_source)
             return {
                 "success": True,
-                "message": result["message"],
-                "logs": result["logs"],
+                "message": sanitize_public_text(result["message"], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result["logs"], path_aliases=path_aliases),
                 "bom_count": result["bom_count"],
                 "bom_material_row_count": result["bom_material_row_count"],
                 "checked_row_count": result["checked_row_count"],
@@ -206,11 +213,12 @@ async def process_jane_bom_compare(
                 ),
             }
 
-        return {
-            "success": False,
-            "message": result["message"],
-            "logs": result["logs"],
-        }
+        failure_aliases = [(production_path, production_name)]
+        if isinstance(bom_source, str):
+            failure_aliases.append((bom_source, os.path.basename(bom_source)))
+        else:
+            failure_aliases.extend((path, os.path.basename(path)) for path in bom_source)
+        return public_failure_payload(result, path_aliases=failure_aliases)
     except HTTPException:
         raise
     except Exception as exc:

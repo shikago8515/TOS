@@ -187,7 +187,10 @@ async def create_batch(
             raise HTTPException(status_code=400, detail="Excel 模式不能同时提交手动 PO。")
         filename = sanitize_object_segment(source_file.filename or "inspection-report.xlsx")
         if not filename.lower().endswith((".xlsx", ".xls")):
-            raise HTTPException(status_code=400, detail="Inspection Report 自动化批次只支持 Excel 文件。")
+            raise HTTPException(
+                status_code=400,
+                detail="Inspection Report 自动化批次仅支持 .xls 或 .xlsx 文件，不支持 .xlsm。",
+            )
         content = await source_file.read()
         if not content:
             raise HTTPException(status_code=400, detail="Inspection Report 自动化源 Excel 为空。")

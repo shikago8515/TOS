@@ -98,6 +98,37 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("至少上传一份 PDF", response.json()["detail"])
 
+    def test_manual_process_rejects_non_packing_list_pdf_with_safe_diagnostic(self) -> None:
+        response = self.client.post(
+            "/api/shipping-pdf-reconciliation/process",
+            files=[
+                (
+                    "excel_file",
+                    (
+                        "source.xlsx",
+                        self._source_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ),
+                ),
+                (
+                    "pdf_files",
+                    ("commercial-invoice.pdf", self._other_document_pdf_bytes(), "application/pdf"),
+                ),
+            ],
+            data={
+                "source_module_id": "shipping-automation",
+                "trigger_mode": "manual",
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        detail = response.json()["detail"]
+        self.assertIn("不是可识别的 Packing List PDF", detail)
+        self.assertIn("Shipment Number", detail)
+        self.assertIn("Total Cartons", detail)
+        self.assertNotIn("INV-SECRET-2026", detail)
+        self.assertNotIn(str(self.runtime_dir), detail)
+
     def test_automatic_process_appends_pdf_sheet_to_shipping_result_workbook(self) -> None:
         response = self.client.post(
             "/api/shipping-pdf-reconciliation/process",
@@ -280,6 +311,16 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         for line in lines:
             document.drawString(48, y, line)
             y -= 24
+        document.save()
+        return output.getvalue()
+
+    @staticmethod
+    def _other_document_pdf_bytes() -> bytes:
+        output = BytesIO()
+        document = canvas.Canvas(output)
+        document.drawString(48, 800, "Commercial Invoice")
+        document.drawString(48, 776, "Invoice Number INV-SECRET-2026")
+        document.drawString(48, 752, "Total Amount 1250.00")
         document.save()
         return output.getvalue()
 

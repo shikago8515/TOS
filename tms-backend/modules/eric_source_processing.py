@@ -26,6 +26,7 @@ from modules.eric_workbook_utils import (
     normalize_text_key,
     prepare_openpyxl_input,
 )
+from utils.public_error_utils import PublicProcessingError
 
 __all__ = [
     "add_and_fill_columns",
@@ -102,7 +103,7 @@ def process_split(input_file: str, output_file: str) -> str:
             print(f"    拆分 Sheet {sheet_counter}，PO: {first_po}")
             sheet_counter += 1
     if not new_wb.sheetnames:
-        raise ValueError("未找到包含 'PO Number' 的标题行，无法拆分数据块")
+        raise PublicProcessingError("未找到包含 'PO Number' 的标题行，无法拆分数据块")
     new_wb.save(output_file)
     print(f"  输出 split: {output_file}")
     return output_file
@@ -181,12 +182,12 @@ def read_final_data(final_file: str) -> dict[str, Any]:
     wb = load_workbook(final_file, read_only=True, data_only=True)
     try:
         if "Final_Data" not in wb.sheetnames:
-            raise ValueError("结果文件缺少 Final_Data 工作表")
+            raise PublicProcessingError("结果文件缺少 Final_Data 工作表")
         ws = wb["Final_Data"]
         row_iter = ws.iter_rows(values_only=True)
         header_row = next(row_iter, None)
         if not header_row:
-            raise ValueError("Final_Data 工作表为空")
+            raise PublicProcessingError("Final_Data 工作表为空")
         headers = [str(value).strip() if value is not None else "" for value in header_row]
         records = [
             dict(zip(headers, row))

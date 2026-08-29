@@ -22,10 +22,9 @@ from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
     resolve_download_path,
-    sanitize_output_logs,
-    sanitize_output_reference,
     validate_upload_filename,
 )
+from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 from utils.request_identity import DataScope, require_portal_data_scope
 
 
@@ -66,10 +65,6 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 def _raise_processing_error(exc: Exception) -> NoReturn:
     logger.exception("Jane finished goods merge failed")
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
-
-
-def _public_message(message: str, output_path: str, output_filename: str) -> str:
-    return sanitize_output_reference(message, output_path, output_filename)
 
 
 def _backup_context(
@@ -157,10 +152,15 @@ async def process_jane_finished_goods_merge(
         if result.get("success") and result.get("output_path"):
             output_path = str(result["output_path"])
             output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                (output_path, output_filename),
+                (original_path, original_name),
+                (new_order_path, new_order_name),
+            )
             return {
                 "success": True,
-                "message": _public_message(str(result.get("message", "")), output_path, output_filename),
-                "logs": sanitize_output_logs(result.get("logs", []), output_path, output_filename),
+                "message": sanitize_public_text(result.get("message", ""), path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result.get("logs", []), path_aliases=path_aliases),
                 "merged_sheet_count": result.get("merged_sheet_count"),
                 "appended_row_count": result.get("appended_row_count"),
                 "new_sheet_count": result.get("new_sheet_count"),
@@ -171,9 +171,10 @@ async def process_jane_finished_goods_merge(
             }
 
         return {
-            "success": False,
-            "message": result.get("message", "处理失败"),
-            "logs": result.get("logs", []),
+            **public_failure_payload(
+                result,
+                path_aliases=((original_path, original_name), (new_order_path, new_order_name)),
+            ),
             "merged_sheet_count": result.get("merged_sheet_count"),
             "appended_row_count": result.get("appended_row_count"),
             "new_sheet_count": result.get("new_sheet_count"),

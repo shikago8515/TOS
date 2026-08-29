@@ -833,12 +833,12 @@ class AutomationStorageTests(unittest.TestCase):
         put_object.assert_not_called()
         insert_file.assert_not_called()
 
-    def test_packing_list_batch_uses_dedicated_bucket_and_date_batch_prefix(self):
+    def test_packing_list_batch_accepts_xlsm_and_uses_dedicated_bucket(self):
         stored_batch_rows = []
 
         class FakeUploadFile:
-            filename = "source.xlsx"
-            content_type = automation_storage_api.EXCEL_CONTENT_TYPE
+            filename = "source.xlsm"
+            content_type = "application/vnd.ms-excel.sheet.macroEnabled.12"
 
             async def read(self):
                 return b"excel-source"
@@ -859,9 +859,9 @@ class AutomationStorageTests(unittest.TestCase):
                  "run_id": "run-plad",
                  "file_role": "source_excel",
                  "bucket": "tos-packing-list-auto-download",
-                 "object_key": "packing-list-auto-download/2026-07-01/plad/source/source.xlsx",
-                 "original_filename": "source.xlsx",
-                 "content_type": automation_storage_api.EXCEL_CONTENT_TYPE,
+                 "object_key": "packing-list-auto-download/2026-07-01/plad/source/source.xlsm",
+                 "original_filename": "source.xlsm",
+                 "content_type": "application/vnd.ms-excel.sheet.macroEnabled.12",
                  "file_size": len(b"excel-source"),
                  "sha256": "f" * 64,
                  "created_at": datetime(2026, 7, 1, 8, 0, 0),
@@ -876,9 +876,13 @@ class AutomationStorageTests(unittest.TestCase):
         get_bucket.assert_called_once_with("packing_list_auto_download")
         put_kwargs = put_object.call_args.kwargs
         self.assertEqual(put_kwargs["bucket"], "tos-packing-list-auto-download")
+        self.assertEqual(
+            put_kwargs["content_type"],
+            "application/vnd.ms-excel.sheet.macroEnabled.12",
+        )
         self.assertRegex(
             put_kwargs["object_key"],
-            r"^packing-list-auto-download/\d{4}-\d{2}-\d{2}/plad-\d{14}-[a-f0-9]{8}/source/source\.xlsx$",
+            r"^packing-list-auto-download/\d{4}-\d{2}-\d{2}/plad-\d{14}-[a-f0-9]{8}/source/source\.xlsm$",
         )
         self.assertEqual(response["batch"]["bucket"], "tos-packing-list-auto-download")
         self.assertEqual(response["batch"]["sourceFile"]["bucket"], "tos-packing-list-auto-download")

@@ -332,7 +332,7 @@ class LegacyApiSecurityTests(unittest.TestCase):
                 jessca_api.UPLOAD_DIR = original_upload_dir
 
         self.assertEqual(context.exception.status_code, 400)
-        self.assertIn("TC INV PDF 仅支持 .pdf", context.exception.detail)
+        self.assertIn("TC INV / Packing List PDF 仅支持 .pdf", context.exception.detail)
 
     def test_draft_packing_compare_process_accepts_multiple_origin_and_packing_pdfs(self):
         original_upload_dir = draft_packing_compare_api.UPLOAD_DIR

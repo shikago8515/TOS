@@ -89,13 +89,20 @@
         <input ref="pdfInput" type="file" accept=".pdf" multiple @change="handlePdfChange" />
         <AppIcon name="upload" />
         <span>
-          <strong>{{ text('上传 PDF') }}</strong>
+          <strong>{{ text('上传 Packing List PDF（可多选）') }}</strong>
           <small>
-            {{ manualPdfFiles.length ? text(`已选择 ${manualPdfFiles.length} 份 PDF`) : text('点击或拖入一份或多份 PDF') }}
+            {{ manualPdfFiles.length
+              ? text(`已选择 ${manualPdfFiles.length} 份 Packing List PDF`)
+              : text('点击或拖入一份或多份 Packing List PDF')
+            }}
           </small>
         </span>
       </button>
     </div>
+
+    <p class="spr-upload-guidance">
+      {{ text('Packing List PDF 需包含 Shipment Number、Invoice Number、Total Quantity、Total Cartons 与 Ex-Factory Date；请勿上传 TC INV 或 Commercial Invoice。') }}
+    </p>
 
     <div v-if="manualPdfFiles.length" class="spr-pdf-list">
       <div class="spr-pdf-list__header">
@@ -125,7 +132,7 @@
       <div class="spr-source">
         <span>{{ text('当前核对材料') }}</span>
         <strong>{{ activeExcelName || text('尚未选择 Excel') }}</strong>
-        <small>{{ text(`${activePdfCount} 份 PDF`) }}</small>
+        <small>{{ text(`${activePdfCount} 份 Packing List PDF`) }}</small>
       </div>
       <button
         class="spr-run"
@@ -604,6 +611,13 @@ defineExpose({ beginAutomaticPreparation, failAutomaticPreparation, runAutomatic
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   padding: 15px 20px 10px;
+}
+
+.spr-upload-guidance {
+  margin: 0 20px 12px;
+  color: #64748b;
+  font-size: 9px;
+  line-height: 1.5;
 }
 
 .spr-file {

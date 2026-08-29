@@ -29,6 +29,9 @@ class JesscaProcessResponse(BaseModel):
     tc_summary_count: int = 0
     tc_summary_issue_count: int = 0
     tc_total_issue_count: int = 0
+    packing_count: int = 0
+    packing_matched_count: int = 0
+    packing_issue_count: int = 0
     output_file: str = ""
     request_id: str = ""
     history_id: str = ""

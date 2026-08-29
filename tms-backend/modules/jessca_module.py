@@ -23,6 +23,7 @@ import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from utils.excel_utils import safe_float, ExcelRowAdapter, XlrdAdapter, OpenpyxlAdapter
 from utils.file_utils import ensure_dir, create_thin_border
+from utils.public_error_utils import PublicProcessingError
 from modules.jessca_invoice_identity import (
     InvoiceIdentityCandidate,
     InvoiceIdentityResolution,
@@ -298,6 +299,17 @@ class PackingComparisonRow:
     packing_cartons: Optional[int]
     market_po: str
     source_invoice: str
+
+
+@dataclass(frozen=True)
+class SupportingPdfReadResult:
+    """可选 PDF 自动识别后的 TC INV 与 Packing List 记录。"""
+
+    tc_records: List[TcInvoiceRecord]
+    tc_summaries: List[TcInvoiceSummary]
+    packing_records: List[PackingListRecord]
+    tc_file_count: int
+    packing_file_count: int
 
 
 class JesscaModule:
@@ -1161,7 +1173,7 @@ class JesscaModule:
 
         missing_fields = [field for field in ("article", "style", "price") if field not in resolved]
         if missing_fields:
-            raise ValueError(
+            raise PublicProcessingError(
                 cls._reference_dataframe_location(ref_df)
                 + "参考表缺少必要列："
                 + ", ".join(missing_fields)
@@ -1653,7 +1665,7 @@ class JesscaModule:
                 money_rows.extend(self._parse_tc_invoice_money_table(table))
 
         if not records and full_text.strip():
-            raise ValueError("未在 TC INV PDF 中识别到 PO 明细表")
+            raise PublicProcessingError("未在 TC INV PDF 中识别到 PO 明细表")
 
         return [
             TcInvoiceRecord(
@@ -2562,7 +2574,8 @@ class JesscaModule:
                                  amount_words_rows: Optional[List[AmountWordsComparisonRow]] = None,
                                  tc_comparison_rows: Optional[List[TcComparisonRow]] = None,
                                  tc_summary_rows: Optional[List[TcSummaryComparisonRow]] = None,
-                                 tc_confirmed_invoice_keys: Optional[Set[Tuple[str, str, str, int]]] = None) -> Dict[str, Any]:
+                                 tc_confirmed_invoice_keys: Optional[Set[Tuple[str, str, str, int]]] = None,
+                                 packing_comparison_rows: Optional[List[PackingComparisonRow]] = None) -> Dict[str, Any]:
         """保存 Excel 结果，包含汇总表"""
 
         wb = openpyxl.Workbook()
@@ -2634,6 +2647,18 @@ class JesscaModule:
                 amount_words_rows,
             )
 
+        packing_stats = {
+            'packing_count': 0,
+            'packing_matched_count': 0,
+            'packing_issue_count': 0,
+        }
+        if packing_comparison_rows is not None:
+            ws_packing = wb.create_sheet("Packing List核对")
+            packing_stats = self._write_packing_list_comparison_sheet(
+                ws_packing,
+                packing_comparison_rows,
+            )
+
         tc_stats = {
             'tc_count': 0,
             'tc_matched_count': 0,
@@ -2699,6 +2724,7 @@ class JesscaModule:
             'data_count': summary_stats['data_count'],
             'diagnostics': summary_stats['diagnostics'],
             **amount_words_stats,
+            **packing_stats,
             **tc_stats,
         }
 
@@ -4317,8 +4343,12 @@ class JesscaModule:
             'tc_summary_count': 0,
             'tc_summary_issue_count': 0,
             'tc_total_issue_count': 0,
+            'packing_count': 0,
+            'packing_matched_count': 0,
+            'packing_issue_count': 0,
             'output_path': None,
-            'logs': []
+            'logs': [],
+            'public_error': '',
         }
 
     def _read_invoice_batch(
@@ -4423,12 +4453,11 @@ class JesscaModule:
 
     def _build_tc_invoice_comparison_context(
         self,
-        effective_tc_paths: List[str],
+        supporting_pdf_result: SupportingPdfReadResult,
         invoice_summaries: List[InvoiceSummaryRecord],
         all_invoice_records: List[InvoiceRecord],
-        log: Callable[[str], None],
     ) -> TcInvoiceComparisonContext:
-        if not effective_tc_paths:
+        if not supporting_pdf_result.tc_records:
             return TcInvoiceComparisonContext(
                 comparison_rows=None,
                 summary_rows=None,
@@ -4443,15 +4472,8 @@ class JesscaModule:
                 },
             )
 
-        log(f"\n📄 正在读取 {len(effective_tc_paths)} 个 TC INV PDF...")
-        tc_records: List[TcInvoiceRecord] = []
-        tc_summaries: List[TcInvoiceSummary] = []
-        for index, current_tc_path in enumerate(effective_tc_paths, start=1):
-            tc_filename = os.path.basename(current_tc_path)
-            log(f"[{index}/{len(effective_tc_paths)}] 读取 TC INV：{tc_filename}")
-            current_tc_records = self.read_tc_invoice_records(current_tc_path)
-            tc_records.extend(current_tc_records)
-            tc_summaries.append(self.read_tc_invoice_summary(current_tc_path, current_tc_records))
+        tc_records = supporting_pdf_result.tc_records
+        tc_summaries = supporting_pdf_result.tc_summaries
 
         suppress_tc_amount_differences = self._should_suppress_tc_amount_differences(
             invoice_summaries,
@@ -4497,6 +4519,58 @@ class JesscaModule:
             },
         )
 
+    def _read_supporting_pdfs(
+        self,
+        pdf_paths: List[str],
+        log: Callable[[str], None],
+    ) -> SupportingPdfReadResult:
+        """逐个识别 TC INV 或 Packing List，兼容两个历史业务入口。"""
+
+        tc_records: List[TcInvoiceRecord] = []
+        tc_summaries: List[TcInvoiceSummary] = []
+        packing_records: List[PackingListRecord] = []
+        tc_file_count = 0
+        packing_file_count = 0
+
+        if pdf_paths:
+            log(f"\n📄 正在识别 {len(pdf_paths)} 个辅助 PDF...")
+
+        for index, pdf_path in enumerate(pdf_paths, start=1):
+            filename = os.path.basename(pdf_path)
+            try:
+                current_tc_records = self.read_tc_invoice_records(pdf_path)
+                if not current_tc_records:
+                    raise PublicProcessingError("未识别到 TC INV 明细")
+                current_tc_summary = self.read_tc_invoice_summary(pdf_path, current_tc_records)
+            except Exception:
+                try:
+                    current_packing_records = self.read_packing_list_records(pdf_path)
+                    if not current_packing_records:
+                        raise PublicProcessingError("未识别到 Packing List 明细")
+                except Exception as packing_error:
+                    raise PublicProcessingError(
+                        f"辅助 PDF {filename} 未识别为 TC INV 或 Packing List，"
+                        "请确认文件类型及表格结构。"
+                    ) from packing_error
+
+                packing_records.extend(current_packing_records)
+                packing_file_count += 1
+                log(f"[{index}/{len(pdf_paths)}] 已识别为 Packing List：{filename}")
+                continue
+
+            tc_records.extend(current_tc_records)
+            tc_summaries.append(current_tc_summary)
+            tc_file_count += 1
+            log(f"[{index}/{len(pdf_paths)}] 已识别为 TC INV：{filename}")
+
+        return SupportingPdfReadResult(
+            tc_records=tc_records,
+            tc_summaries=tc_summaries,
+            packing_records=packing_records,
+            tc_file_count=tc_file_count,
+            packing_file_count=packing_file_count,
+        )
+
     @staticmethod
     def _apply_save_result_stats(result: Dict[str, Any], save_result: Dict[str, Any]) -> None:
         result['diagnostics'] = save_result.get('diagnostics', {})
@@ -4510,6 +4584,9 @@ class JesscaModule:
             'tc_summary_count',
             'tc_summary_issue_count',
             'tc_total_issue_count',
+            'packing_count',
+            'packing_matched_count',
+            'packing_issue_count',
         ):
             result[field] = save_result.get(field, result[field])
 
@@ -4574,23 +4651,26 @@ class JesscaModule:
                 f"异常 {result['amount_words_issue_count']} 条"
             )
 
-            effective_tc_paths = self._resolve_tc_invoice_paths(
+            supporting_pdf_paths = self._resolve_tc_invoice_paths(
                 packing_path,
                 packing_paths,
                 tc_invoice_path,
                 tc_invoice_paths,
             )
+            supporting_pdf_result = self._read_supporting_pdfs(
+                supporting_pdf_paths,
+                log,
+            )
             tc_context = self._build_tc_invoice_comparison_context(
-                effective_tc_paths,
+                supporting_pdf_result,
                 invoice_summaries,
                 all_invoice_records,
-                log,
             )
             result.update(tc_context.stats)
             tc_comparison_rows = tc_context.comparison_rows
             tc_summary_rows = tc_context.summary_rows
             tc_confirmed_invoice_keys = tc_context.confirmed_invoice_keys
-            if effective_tc_paths:
+            if supporting_pdf_result.tc_file_count:
                 log(
                     "✅ TC INV 核对完成："
                     f"明细 {result['tc_count']} 行，"
@@ -4598,11 +4678,38 @@ class JesscaModule:
                     f"总异常 {result['tc_total_issue_count']} 条"
                 )
 
-            if tc_confirmed_invoice_keys:
+            packing_comparison_rows: Optional[List[PackingComparisonRow]] = None
+            packing_confirmed_invoice_keys: Set[Tuple[str, str, str, int]] = set()
+            if supporting_pdf_result.packing_records:
+                packing_comparison_rows = self.build_packing_list_comparison(
+                    all_invoice_records,
+                    supporting_pdf_result.packing_records,
+                )
+                packing_confirmed_invoice_keys = self._build_packing_confirmed_invoice_keys(
+                    all_invoice_records,
+                    supporting_pdf_result.packing_records,
+                )
+                result['packing_count'] = len(packing_comparison_rows)
+                result['packing_matched_count'] = sum(
+                    1 for row in packing_comparison_rows if row.status == STATUS_MATCHED
+                )
+                result['packing_issue_count'] = (
+                    result['packing_count'] - result['packing_matched_count']
+                )
+                log(
+                    "✅ Packing List 核对完成："
+                    f"{result['packing_count']} 行，"
+                    f"异常 {result['packing_issue_count']} 条"
+                )
+
+            confirmed_invoice_keys = (
+                tc_confirmed_invoice_keys | packing_confirmed_invoice_keys
+            )
+            if confirmed_invoice_keys:
                 result_df, matches = self.update_reference_table(
                     ref_df,
                     all_invoice_data,
-                    packing_confirmed_invoice_keys=tc_confirmed_invoice_keys,
+                    packing_confirmed_invoice_keys=confirmed_invoice_keys,
                 )
                 result['matches'] = matches
 
@@ -4625,7 +4732,8 @@ class JesscaModule:
                 amount_words_rows=amount_words_rows,
                 tc_comparison_rows=tc_comparison_rows,
                 tc_summary_rows=tc_summary_rows,
-                tc_confirmed_invoice_keys=tc_confirmed_invoice_keys,
+                tc_confirmed_invoice_keys=confirmed_invoice_keys,
+                packing_comparison_rows=packing_comparison_rows,
             )
 
             result['output_path'] = output_path
@@ -4651,5 +4759,7 @@ class JesscaModule:
             import traceback
             log(traceback.format_exc())
             result['message'] = f'处理出错：{str(e)}'
+            if isinstance(e, PublicProcessingError):
+                result['public_error'] = str(e)
 
         return result

@@ -13,7 +13,7 @@ describe('jesscaApi', () => {
     vi.mocked(postFormData).mockReset()
   })
 
-  it('keeps the original two-file request when TC INV PDF is not provided', async () => {
+  it('keeps the original two-file request when a supporting PDF is not provided', async () => {
     vi.mocked(postFormData).mockResolvedValue({ success: true, message: 'ok' })
     const invoiceFile = new File(['invoice'], 'invoice.xls', { type: 'application/vnd.ms-excel' })
     const referenceFile = new File(['reference'], 'reference.xlsx')
@@ -35,7 +35,7 @@ describe('jesscaApi', () => {
     expect(request?.formData.has('packing_file')).toBe(false)
   })
 
-  it('posts one optional TC INV PDF when provided', async () => {
+  it('posts one optional supporting PDF through the compatible backend field', async () => {
     vi.mocked(postFormData).mockResolvedValue({ success: true, message: 'ok' })
     const invoiceFile = new File(['invoice'], 'invoice.xls', { type: 'application/vnd.ms-excel' })
     const referenceFile = new File(['reference'], 'reference.xlsx')
@@ -45,7 +45,7 @@ describe('jesscaApi', () => {
       {
         invoiceFiles: [invoiceFile],
         referenceFile,
-        tcInvoiceFiles: [tcInvoiceFile],
+        supportingPdfFiles: [tcInvoiceFile],
       },
       () => undefined,
     )
@@ -55,7 +55,7 @@ describe('jesscaApi', () => {
     expect(request?.formData.has('packing_file')).toBe(false)
   })
 
-  it('posts multiple optional TC INV PDFs with repeated tc_invoice_file fields', async () => {
+  it('posts multiple optional supporting PDFs with repeated tc_invoice_file fields', async () => {
     vi.mocked(postFormData).mockResolvedValue({ success: true, message: 'ok' })
     const invoiceFile = new File(['invoice'], 'invoice.xls', { type: 'application/vnd.ms-excel' })
     const referenceFile = new File(['reference'], 'reference.xlsx')
@@ -66,7 +66,7 @@ describe('jesscaApi', () => {
       {
         invoiceFiles: [invoiceFile],
         referenceFile,
-        tcInvoiceFiles: [firstTcFile, secondTcFile],
+        supportingPdfFiles: [firstTcFile, secondTcFile],
       },
       () => undefined,
     )

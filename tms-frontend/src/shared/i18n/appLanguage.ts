@@ -947,6 +947,14 @@ const staticTextTranslations: Record<string, string> = {
   '上传核对 Excel': 'Upload Reconciliation Excel',
   '上传 PDF': 'Upload PDFs',
   '可一次选择多份 PDF': 'Select multiple PDFs at once',
+  '上传 Packing List PDF（可多选）': 'Upload Packing List PDFs (multiple)',
+  '点击或拖入一份或多份 Packing List PDF': 'Click or drop one or more Packing List PDFs',
+  'Packing List PDF 需包含 Shipment Number、Invoice Number、Total Quantity、Total Cartons 与 Ex-Factory Date；请勿上传 TC INV 或 Commercial Invoice。':
+    'Packing List PDFs must include Shipment Number, Invoice Number, Total Quantity, Total Cartons, and Ex-Factory Date. Do not upload TC INV or Commercial Invoice files.',
+  '支持 .xls / .xlsx；请包含 PO、PO NUMBER、PO# 或 PO号列':
+    'Supports .xls / .xlsx. Include a PO, PO NUMBER, or PO# column.',
+  '请选择 .xls / .xlsx 文件；不支持 .xlsm。':
+    'Choose a .xls or .xlsx file. .xlsm is not supported.',
   当前核对材料: 'Current Reconciliation Files',
   '尚未选择 Excel': 'No Excel file selected',
   '正在核对...': 'Reconciling...',
@@ -2607,6 +2615,16 @@ export function translateStaticText(value: string, language = currentLanguage.va
   const fileCountMatch = value.match(/^(\d+) 个文件已选择$/)
   if (fileCountMatch) {
     return `${fileCountMatch[1]} files selected`
+  }
+
+  const selectedPackingListPdfMatch = value.match(/^已选择 (\d+) 份 Packing List PDF$/)
+  if (selectedPackingListPdfMatch) {
+    return `${selectedPackingListPdfMatch[1]} Packing List PDFs selected`
+  }
+
+  const packingListPdfCountMatch = value.match(/^(\d+) 份 Packing List PDF$/)
+  if (packingListPdfCountMatch) {
+    return `${packingListPdfCountMatch[1]} Packing List PDFs`
   }
 
   const fileReadyMatch = value.match(/^(\d+) 个文件已就绪$/)

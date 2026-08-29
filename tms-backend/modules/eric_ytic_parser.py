@@ -21,6 +21,7 @@ from modules.eric_workbook_utils import (
     read_sheet_table,
     row_value,
 )
+from utils.public_error_utils import PublicProcessingError
 
 try:
     import xlrd
@@ -95,7 +96,7 @@ def read_workbook_rows(file_path: str) -> WorkbookRows:
     extension = os.path.splitext(file_path)[1].lower()
     if extension == ".xls":
         if xlrd is None:
-            raise ValueError("后端缺少 xlrd，无法读取 .xls 文件")
+            raise PublicProcessingError("后端缺少 xlrd，无法读取 .xls 文件")
         # .xls 读取保持原始值，后续日期输出统一走 normalize_date_output_value 处理。
         book = xlrd.open_workbook(file_path, on_demand=True)
         try:

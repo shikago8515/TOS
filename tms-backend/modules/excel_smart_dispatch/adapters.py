@@ -3,6 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Protocol
 
+from modules.excel_smart_dispatch.errors import (
+    BusinessProcessingError,
+    PublicBusinessProcessingError,
+)
 from modules.jane_bom_compare_module import JaneBomCompareModule
 from modules.jane_bom_summary_module import JaneBomSummaryModule
 from modules.jane_module import JaneModule
@@ -14,6 +18,11 @@ from modules.tms_finance_internal_reconciliation_module import (
     TmsFinanceInternalReconciliationModule,
 )
 from modules.tms_finance_work_sales_module import TmsFinanceWorkSalesModule
+from utils.public_error_utils import (
+    PROCESSING_ERROR_MESSAGE,
+    PublicProcessingError,
+    sanitize_public_text,
+)
 
 
 class ExcelBusinessAdapter(Protocol):
@@ -123,11 +132,26 @@ class WorkSalesAdapter:
         parameters: dict[str, str],
         output_dir: Path,
     ) -> dict[str, Any]:
-        result = TmsFinanceWorkSalesModule().process_files(
-            bulk_sales_path=str(files_by_role["bulk_sales_file"][0]),
-            turnover_path=str(files_by_role["turnover_file"][0]),
-            output_dir=str(output_dir),
-        )
+        bulk_sales_path = files_by_role["bulk_sales_file"][0]
+        turnover_path = files_by_role["turnover_file"][0]
+        try:
+            result = TmsFinanceWorkSalesModule().process_files(
+                bulk_sales_path=str(bulk_sales_path),
+                turnover_path=str(turnover_path),
+                output_dir=str(output_dir),
+            )
+        except PublicProcessingError as exc:
+            public_message = sanitize_public_text(
+                exc,
+                path_aliases=[
+                    (bulk_sales_path, "BULK Sales 导出表"),
+                    (bulk_sales_path.name, "BULK Sales 导出表"),
+                    (turnover_path, "TURNOVER 目标表"),
+                    (turnover_path.name, "TURNOVER 目标表"),
+                ],
+                fallback=PROCESSING_ERROR_MESSAGE,
+            )
+            raise PublicBusinessProcessingError(public_message) from exc
         return _normalize_result(
             result,
             [
@@ -269,7 +293,14 @@ def _normalize_result(
     summary_values: list[tuple[str, Any]],
 ) -> dict[str, Any]:
     if not result.get("success") or not result.get("output_path"):
-        raise ValueError(str(result.get("message") or "Excel 业务处理失败"))
+        public_error = str(result.get("public_error") or "").strip()
+        if public_error:
+            public_message = sanitize_public_text(
+                public_error,
+                fallback=PROCESSING_ERROR_MESSAGE,
+            )
+            raise PublicBusinessProcessingError(public_message)
+        raise BusinessProcessingError("Excel 业务处理失败")
     return {
         "success": True,
         "message": str(result.get("message") or "处理完成"),

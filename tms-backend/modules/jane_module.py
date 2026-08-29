@@ -6,6 +6,7 @@ Jane 成品表生成模块
 创建时间: 2026-05-18
 """
 
+import logging
 import os
 import openpyxl
 import pandas as pd
@@ -20,10 +21,14 @@ from typing import List, Dict, Any, Optional, Tuple, Set
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from utils.file_utils import ensure_dir
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
 from modules.jane_workbook_compare_module import (
     JaneDetailRecord,
     JaneWorkbookCompareModule,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class JaneModule:
@@ -393,10 +398,10 @@ class JaneModule:
                 resolved_columns[column] = found
 
         if missing_columns:
-            raise ValueError(f"TMS Result Set 缺少必要列：{', '.join(missing_columns)}")
+            raise PublicProcessingError(f"TMS Result Set 缺少必要列：{', '.join(missing_columns)}")
 
         if len(df) == 0:
-            raise ValueError("TMS Result Set 没有数据行")
+            raise PublicProcessingError("TMS Result Set 没有数据行")
 
         hard_errors: List[str] = []
         for logical_name, column in resolved_columns.items():
@@ -426,7 +431,7 @@ class JaneModule:
             hard_errors.append(f"PO Line Item # 数字格式占比 {numeric_line_rate:.1%}")
 
         if hard_errors:
-            raise ValueError(
+            raise PublicProcessingError(
                 "TMS 数据内容不符合 Jane 成品表生成要求，疑似上传了列名相同但业务数据不匹配的文件："
                 + "；".join(hard_errors)
             )
@@ -524,7 +529,7 @@ class JaneModule:
             if col is None
         ]
         if missing:
-            raise ValueError(f"country.xlsx 缺少必要列：{', '.join(missing)}")
+            raise PublicProcessingError(f"country.xlsx 缺少必要列：{', '.join(missing)}")
 
         country_lookup: Dict[str, Dict[str, str]] = {}
         default_rows: List[str] = []
@@ -616,7 +621,7 @@ class JaneModule:
             if col is None
         ]
         if missing:
-            raise ValueError(f"TMS Result Set 缺少统计必要列：{', '.join(missing)}")
+            raise PublicProcessingError(f"TMS Result Set 缺少统计必要列：{', '.join(missing)}")
 
         stats: Dict[str, Dict[str, Dict[str, float]]] = {}
         matched_rows = 0
@@ -657,7 +662,7 @@ class JaneModule:
             )
 
         if processed_rows > 0 and matched_rows == 0 and country_lookup:
-            raise ValueError(
+            raise PublicProcessingError(
                 "TMS 的 Gps Customer Number 与 country.xlsx 完全没有匹配，"
                 "疑似上传了不对应的 country 文件或客户号格式不一致。"
             )
@@ -665,7 +670,7 @@ class JaneModule:
             match_rate = matched_rows / processed_rows
             logs.append(f"  Country 匹配率：{matched_rows}/{processed_rows} 行（{match_rate:.1%}）")
             if match_rate < self.MIN_COUNTRY_MATCH_RATE:
-                raise ValueError(
+                raise PublicProcessingError(
                     f"TMS 的 Gps Customer Number 与 country.xlsx 匹配率只有 {match_rate:.1%}，"
                     "低于 80%，疑似上传了不对应的 country 文件或 TMS 数据。"
                 )
@@ -932,12 +937,12 @@ class JaneModule:
                 logs.append(f"  ⚠️ TMS 中 {wn_str} 没有可校验的 PO/Line/Article 业务键")
                 continue
             if not template_keys:
-                raise ValueError(f"模板工作表 {wn_str} 没有可校验的 PO/Line/Article 明细行")
+                raise PublicProcessingError(f"模板工作表 {wn_str} 没有可校验的 PO/Line/Article 明细行")
 
             matched_keys = tms_keys & template_keys
             if not matched_keys:
                 sample = "、".join(self._format_key(key) for key in list(tms_keys)[:5])
-                raise ValueError(
+                raise PublicProcessingError(
                     f"模板工作表 {wn_str} 与 TMS 数据没有任何 PO/Line/Article 匹配，"
                     f"疑似模板和 TMS 不是同一批数据。示例：{sample}"
                 )
@@ -950,7 +955,7 @@ class JaneModule:
             )
             if missing_rate > self.MAX_TEMPLATE_MISSING_RATE:
                 sample = "、".join(self._format_key(key) for key in list(missing_keys)[:5])
-                raise ValueError(
+                raise PublicProcessingError(
                     f"模板工作表 {wn_str} 缺少 {len(missing_keys)} 条 TMS 明细行，"
                     f"缺失比例 {missing_rate:.1%}，已停止生成。示例：{sample}"
                 )
@@ -961,7 +966,7 @@ class JaneModule:
                 )
 
         if matched_sheet_count == 0:
-            raise ValueError("模板中没有任何 Working Number 工作表能和 TMS 数据匹配")
+            raise PublicProcessingError("模板中没有任何 Working Number 工作表能和 TMS 数据匹配")
 
     def collect_template_sizes(
         self,
@@ -1047,7 +1052,7 @@ class JaneModule:
 
             available_sizes = self.collect_template_sizes(wb[wn_str])
             if not available_sizes:
-                raise ValueError(f"模板工作表 {wn_str} 未找到可识别的 sourcing size 尺码区")
+                raise PublicProcessingError(f"模板工作表 {wn_str} 未找到可识别的 sourcing size 尺码区")
 
             df_wn = df[df['Working Number'].apply(self._normalize_text) == wn_str]
             tms_sizes = {
@@ -1061,7 +1066,7 @@ class JaneModule:
             )
             if missing_sizes:
                 sample = "、".join(sorted(missing_sizes)[:10])
-                raise ValueError(
+                raise PublicProcessingError(
                     f"模板工作表 {wn_str} 缺少 TMS Technical Size 对应的 sourcing size 列：{sample}"
                 )
 
@@ -2154,10 +2159,12 @@ class JaneModule:
 
             if len(df_filtered) == 0:
                 result['message'] = '没有匹配的数据！请检查筛选条件'
+                result['public_error'] = result['message']
                 return result
 
             if not country_path or not os.path.exists(country_path):
                 result['message'] = 'Jane 生成需要上传 country.xlsx'
+                result['public_error'] = result['message']
                 log("ERROR: country.xlsx is required for Jane generation")
                 return result
 
@@ -2249,10 +2256,14 @@ class JaneModule:
             result['success'] = True
             result['message'] = f"Jane 成品表生成完成，结果文件：{output_path}"
             
-        except Exception as e:
-            log(f"\n❌ 错误：{str(e)}")
-            import traceback
-            log(traceback.format_exc())
-            result['message'] = f'处理出错：{str(e)}'
+        except PublicProcessingError as exc:
+            public_error = str(exc)
+            log(f"\n❌ {public_error}")
+            result['message'] = public_error
+            result['public_error'] = public_error
+        except Exception:
+            logger.exception("Jane workbook generation failed")
+            result['message'] = PROCESSING_ERROR_MESSAGE
+            result['logs'] = [PROCESSING_ERROR_MESSAGE]
         
         return result

@@ -35,6 +35,7 @@ from modules.excel_smart_dispatch import (
     DetectionNotFoundError,
     DetectionUpload,
     ExcelSmartDispatchService,
+    PublicBusinessProcessingError,
 )
 from modules.excel_smart_dispatch.archive_outbox import (
     DEFAULT_MAX_BYTES,
@@ -65,6 +66,7 @@ from utils.process_artifact_mirror import (
     enqueue_process_result_mirror,
     enqueue_process_source_mirror,
 )
+from utils.public_error_utils import sanitize_public_text
 
 
 excel_template_mapper_module = ExcelTemplateMapperModule()
@@ -335,6 +337,17 @@ async def dispatch_excel_business(request: ExcelSmartDispatchRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except DetectionBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PublicBusinessProcessingError as exc:
+        public_message = sanitize_public_text(
+            exc.public_message,
+            fallback=PROCESSING_ERROR_MESSAGE,
+        )
+        logger.info(
+            "Excel smart business input rejected: module_id=%s detection_id=%s",
+            request.module_id,
+            request.detection_id,
+        )
+        raise HTTPException(status_code=422, detail=public_message) from exc
     except BusinessProcessingError as exc:
         logger.error(
             "Excel smart business processing failed: module_id=%s detection_id=%s",

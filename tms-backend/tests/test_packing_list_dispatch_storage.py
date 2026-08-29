@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
+from api import packing_list_dispatch_storage_api
 from api.packing_list_dispatch_storage_api import router
 from modules.packing_list_dispatch_storage_module import (
     AUTOMATION_ID,
@@ -26,6 +30,54 @@ class PackingListDispatchStorageTests(unittest.TestCase):
         self.assertIn("/automation/packing-list-dispatch-automation/batches", paths)
         self.assertIn("/automation/packing-list-dispatch-automation/batches/{batch_id}/checkpoint", paths)
         self.assertNotIn("/automation/packing-list-auto-download/batches", paths)
+
+    def test_create_batch_accepts_xlsm_source_file(self) -> None:
+        class FakeUploadFile:
+            filename = "dispatch-source.xlsm"
+            content_type = "application/vnd.ms-excel.sheet.macroEnabled.12"
+
+            async def read(self) -> bytes:
+                return b"macro-enabled-workbook"
+
+        def fake_create_automation_batch(batch: dict) -> dict:
+            return {
+                **batch,
+                "source_file_json": json.dumps(batch["source_file"], ensure_ascii=False),
+                "checkpoint_json": json.dumps(batch["checkpoint"], ensure_ascii=False),
+            }
+
+        with (
+            patch.object(
+                packing_list_dispatch_storage_api,
+                "get_minio_bucket",
+                return_value="tos-packing-list-dispatch-automation",
+            ),
+            patch.object(
+                packing_list_dispatch_storage_api,
+                "put_object_bytes",
+                return_value={"file_size": 22, "sha256": "a" * 64},
+            ) as put_object,
+            patch.object(
+                packing_list_dispatch_storage_api,
+                "create_automation_batch",
+                side_effect=fake_create_automation_batch,
+            ),
+        ):
+            result = asyncio.run(packing_list_dispatch_storage_api.create_batch(
+                run_id="",
+                batch_name="Dispatch macro workbook",
+                source_file=FakeUploadFile(),
+            ))
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["batch"]["sourceFileName"], "dispatch-source.xlsm")
+        self.assertEqual(
+            put_object.call_args.kwargs["content_type"],
+            "application/vnd.ms-excel.sheet.macroEnabled.12",
+        )
+        self.assertTrue(
+            put_object.call_args.kwargs["object_key"].endswith("/source/dispatch-source.xlsm")
+        )
 
     def test_checkpoint_merge_keeps_dispatch_items(self) -> None:
         payload = DispatchPackingListCheckpointPayload(

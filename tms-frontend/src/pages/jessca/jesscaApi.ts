@@ -7,7 +7,7 @@ import type { ProcessHistoryResultFile } from '../../shared/process/processHisto
 export interface JesscaProcessRequest {
   invoiceFiles: File[]
   referenceFile: File
-  tcInvoiceFiles?: File[]
+  supportingPdfFiles?: File[]
 }
 
 export interface JesscaProcessResponse {
@@ -29,6 +29,9 @@ export interface JesscaProcessResponse {
   tc_summary_count?: number
   tc_summary_issue_count?: number
   tc_total_issue_count?: number
+  packing_count?: number
+  packing_matched_count?: number
+  packing_issue_count?: number
 }
 
 export async function processJesscaFiles(
@@ -41,7 +44,7 @@ export async function processJesscaFiles(
     formData.append('invoices', file)
   })
   formData.append('reference_file', request.referenceFile)
-  request.tcInvoiceFiles?.forEach((file) => {
+  request.supportingPdfFiles?.forEach((file) => {
     formData.append('tc_invoice_file', file)
   })
 
