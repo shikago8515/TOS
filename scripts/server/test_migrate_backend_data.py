@@ -2125,6 +2125,7 @@ class BackendDataMigrationTests(unittest.TestCase):
         (nested_root / "same.txt").write_bytes(b"same")
         (uploads_root / "same.txt").write_bytes(b"same")
         real_rmdir = Path.rmdir
+        real_sleep = MIGRATION_MODULE.time.sleep
         failed_once = False
 
         def rmdir_with_transient_windows_delay(path: Path) -> None:
@@ -2134,7 +2135,19 @@ class BackendDataMigrationTests(unittest.TestCase):
                 error = OSError("directory deletion is still pending")
                 error.winerror = 145
                 raise error
-            real_rmdir(path)
+            for attempt in range(MIGRATION_MODULE.WINDOWS_DIRECTORY_REMOVAL_ATTEMPTS):
+                try:
+                    real_rmdir(path)
+                    return
+                except OSError as error:
+                    if (
+                        getattr(error, "winerror", None) != 145
+                        or attempt
+                        == MIGRATION_MODULE.WINDOWS_DIRECTORY_REMOVAL_ATTEMPTS - 1
+                    ):
+                        raise
+                    # 真实 Windows 删除延迟属于测试宿主时序，不计入被测重试状态机。
+                    real_sleep(MIGRATION_MODULE.WINDOWS_DIRECTORY_REMOVAL_DELAY_SECONDS)
 
         with mock.patch.object(
             Path,
@@ -2148,9 +2161,15 @@ class BackendDataMigrationTests(unittest.TestCase):
                     "_uses_windows_directory_removal_semantics",
                     return_value=True,
                 ):
-                    digest = merge_staged_uploads(backend_root, uploads_root)
+                    with mock.patch.object(
+                        MIGRATION_MODULE,
+                        "_windows_quarantine_is_verified_empty",
+                        return_value=True,
+                    ) as verify_empty:
+                        digest = merge_staged_uploads(backend_root, uploads_root)
 
         self.assertTrue(failed_once)
+        self.assertEqual(verify_empty.call_count, 2)
         sleep.assert_called_once_with(
             MIGRATION_MODULE.WINDOWS_DIRECTORY_REMOVAL_DELAY_SECONDS
         )
