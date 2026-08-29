@@ -1,56 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.194",
-  "tag": "v1.0.0-beta.3.194",
-  "gitSha": "e6642bfd9baecda226b4332e259e3978f6823785",
+  "version": "1.0.0-beta.3.195",
+  "tag": "v1.0.0-beta.3.195",
+  "gitSha": "3acb62d761728e9a308f113689940bc2dec27037",
   "releaseDate": "2026-08-29",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.194",
+    "version": "1.0.0-beta.3.195",
     "date": "2026-08-29",
-    "noticeId": "2026-08-29-v1.0.0-beta.3.194",
-    "showPopup": true,
-    "added": [
-      "新增 Proceed with Request 独立链路",
-      "增加上传表格前置校验"
-    ],
+    "noticeId": "2026-08-29-v1.0.0-beta.3.195",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "修复私有环境权限校验",
-      "稳定长批次下载与归档",
-      "按设备组校验裕泰发票号",
-      "修复 PO 发票重试幂等性",
-      "补齐 Excel 处理统计与失败归档",
-      "支持发票下载部分成功与失败项重试"
+      "finish interrupted workbook diagnostics and automation contracts"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.194",
-    "version": "1.0.0-beta.3.194",
+    "noticeId": "v1.0.0-beta.3.195",
+    "version": "1.0.0-beta.3.195",
     "releaseDate": "2026-08-29",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "新增 Proceed with Request 独立链路",
-          "增加上传表格前置校验"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复私有环境权限校验",
-          "稳定长批次下载与归档",
-          "按设备组校验裕泰发票号",
-          "修复 PO 发票重试幂等性",
-          "补齐 Excel 处理统计与失败归档",
-          "支持发票下载部分成功与失败项重试"
+          "finish interrupted workbook diagnostics and automation contracts"
         ]
       }
     ]

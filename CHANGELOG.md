@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.195](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.194...v1.0.0-beta.3.195) (2026-08-29)
+
+### 问题修复
+
+* finish interrupted workbook diagnostics and automation contracts ([3acb62d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3acb62d761728e9a308f113689940bc2dec27037))
+
 ## [1.0.0-beta.3.194](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.193...v1.0.0-beta.3.194) (2026-08-29)
 
 ### 新增功能
