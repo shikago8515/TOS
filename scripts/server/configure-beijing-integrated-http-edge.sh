@@ -58,7 +58,13 @@ CLOUD_ROOT=/home/tosadmin/cloudreve-deploy
 CLOUD_DB="$CLOUD_ROOT/data/cloudreve.db"
 CLOUD_UNIT="$(systemctl show cloudreve-tos --property=FragmentPath --value)"
 NGINX_SITE="$(readlink -f /etc/nginx/sites-enabled/tos)"
-BACKUP="$ROOT/backups/integrated-http-edge-$STAMP"
+BACKUP_ROOT="$ROOT/backups"
+BACKUP="$BACKUP_ROOT/integrated-http-edge-$STAMP"
+
+[ -d "$BACKUP_ROOT" ] && [ ! -L "$BACKUP_ROOT" ] || \
+  fail "deployment backup root must be pre-created as a real directory"
+[ "$(stat -c '%u:%g:%a' "$BACKUP_ROOT")" = "$(stat -c '%u:%g' "$ROOT"):700" ] || \
+  fail "deployment backup root must match the deployment root owner and use mode 700"
 
 for path in \
   "$IDENTITY_ENV" \

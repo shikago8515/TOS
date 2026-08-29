@@ -56,6 +56,41 @@ async function assertPathDoesNotExist(path) {
   )
 }
 
+async function readOptionalText(path) {
+  try {
+    return await readFile(path, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return ''
+    throw error
+  }
+}
+
+async function assertFastApiPreflightFailureIsSafe(fixture, sensitiveValues = []) {
+  assert.notEqual(fixture.result.status, 0)
+  assert.match(
+    fixture.result.stderr,
+    /FastAPI identity environment failed effective Compose validation/,
+  )
+  const capturedText = [
+    fixture.result.stdout,
+    fixture.result.stderr,
+    await readOptionalText(fixture.commandLog),
+    await readOptionalText(fixture.eventLog),
+    await readOptionalText(fixture.pythonArgvLog),
+  ].join('\n')
+  for (const sensitiveValue of sensitiveValues.filter(Boolean)) {
+    assert.doesNotMatch(capturedText, new RegExp(sensitiveValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  }
+  await assertPathDoesNotExist(join(fixture.deploymentRoot, 'backups'))
+  await assertPathDoesNotExist(join(fixture.deploymentRoot, '.deploy_uploads', 'applied'))
+  await assertPathDoesNotExist(fixture.buildMarker)
+  await assertPathDoesNotExist(fixture.upMarker)
+  assert.equal(
+    await readFile(join(fixture.deploymentRoot, 'tms-backend', 'api', 'original.txt'), 'utf8'),
+    'original backend\n',
+  )
+}
+
 async function readEventLog(path) {
   return (await readFile(path, 'utf8')).trim().split(/\r?\n/)
 }
@@ -579,6 +614,9 @@ function createComposeDocument({
   containerDataDir,
   variant = 'valid',
   image = newBuildImageReference,
+  fastApiIdentity = false,
+  fastApiIdentityMode = 'server',
+  fastApiProxySecret = 'fixture-fastapi-proxy-secret-value-0001',
 }) {
   const volumes = [
     { type: 'bind', source: hostDataDir, target: containerDataDir },
@@ -604,14 +642,22 @@ function createComposeDocument({
     mount.source = `${hostUploadsDir}-private-sensitive`
   }
 
+  const backendEnvironment = {
+    TMS_BACKEND_DATA_DIR: containerDataDir,
+    TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
+  }
+  if (fastApiIdentity) {
+    backendEnvironment.TOS_FASTAPI_IDENTITY_MODE = fastApiIdentityMode
+    if (fastApiProxySecret !== null) {
+      backendEnvironment.TOS_FASTAPI_PROXY_SECRET = fastApiProxySecret
+    }
+  }
+
   return {
     services: {
       'tos-backend': {
         image,
-        environment: {
-          TMS_BACKEND_DATA_DIR: containerDataDir,
-          TOS_EXCEL_UPLOAD_BACKUP_ENABLED: 'true',
-        },
+        environment: backendEnvironment,
         volumes,
       },
       'tos-frontend': { image },
@@ -791,6 +837,10 @@ async function createApplyPackageSkeleton(packageRoot) {
   await writeText(join(packageRoot, 'run-observer', 'agent_runtime', '.fixture'), 'fixture\n')
   await writeText(join(packageRoot, 'deploy', 'run-observer.compose.yml'), 'services: {}\n')
   await writeText(join(packageRoot, 'deploy', 'run-observer.env.example'), 'fixture\n')
+  await writeText(
+    join(packageRoot, 'deploy', 'tos-identity', 'docker-compose.fastapi-identity.yml'),
+    'services:\n  tos-backend:\n    env_file:\n      - ./private/tos-fastapi-identity.env\n',
+  )
   const frontendDistFiles = [
     { path: '.fixture', sha256: sha256('fixture\n') },
     {
@@ -844,6 +894,14 @@ async function runServerApplyFixture(testContext, {
   preserveRunObserver = false,
   changeRunObserverAfterUp = false,
   formalImageDriftService = '',
+  enableFastApiIdentity = false,
+  forbidDirectFastApiEnvRead = false,
+  fastApiComposeFailure = false,
+  fastApiComposeMalformed = false,
+  fastApiComposeError = 'fixture-compose-private-error-sentinel',
+  fastApiEnvMetadata = '0:0:600',
+  fastApiIdentityMode = 'server',
+  fastApiProxySecret = 'fixture-fastapi-proxy-secret-value-0001',
 } = {}) {
   const bashCommand = resolveBehaviorBashCommand()
   const pythonCommand = resolveFixturePython()
@@ -872,6 +930,7 @@ async function runServerApplyFixture(testContext, {
   const buildImageIdFile = join(fixtureRoot, 'build-image-id.txt')
   const stoppedStateFile = join(fixtureRoot, 'stopped-state.txt')
   const packageArtifact = join(deploymentRoot, '.deploy_uploads', 'fixture-package.tar.gz')
+  const backupRoot = join(deploymentRoot, 'backups')
   const activeUpstreamFile = join(fixtureRoot, 'tos-active-upstreams.conf')
   const candidateBackendContainerId = 'd'.repeat(64)
   const candidateFrontendContainerId = 'e'.repeat(64)
@@ -901,11 +960,22 @@ async function runServerApplyFixture(testContext, {
   await writeText(stoppedStateFile, stoppedStateOutput)
   await writeText(packageArtifact, 'fixture package\n')
   const runObserverEnvFile = join(deploymentRoot, 'deploy', 'private', 'run-observer.env')
+  const fastApiEnvFile = join(deploymentRoot, 'private', 'tos-fastapi-identity.env')
   if (preserveRunObserver) {
     await writeText(
       runObserverEnvFile,
       `RUN_OBSERVER_SOURCE_AGENT_TOKEN=${'r'.repeat(48)}\n`,
     )
+  }
+  if (enableFastApiIdentity) {
+    const proxySecretEntry = fastApiProxySecret === null
+      ? ''
+      : `TOS_FASTAPI_PROXY_SECRET=${fastApiProxySecret}\n`
+    await writeText(
+      fastApiEnvFile,
+      `TOS_FASTAPI_IDENTITY_MODE=${fastApiIdentityMode}\n${proxySecretEntry}`,
+    )
+    await chmod(fastApiEnvFile, 0o600)
   }
   if (createActiveUpstreamFile) {
     await writeText(activeUpstreamFile, `upstream tos_backend_active {
@@ -926,7 +996,7 @@ upstream tos-identity-active {
   const jsonHostUploadsDir = hostUploadsDir
     ? hostUploadsDir
     : null
-  await writeJson(composeJson, createComposeDocument({
+  const composeDocument = createComposeDocument({
     hostDataDir: jsonHostDataDir,
     hostUploadsDir: jsonHostUploadsDir,
     containerDataDir,
@@ -934,7 +1004,15 @@ upstream tos-identity-active {
     image: buildImageReferenceOutput.endsWith('\n')
       ? buildImageReferenceOutput.slice(0, -1)
       : buildImageReferenceOutput,
-  }))
+    fastApiIdentity: enableFastApiIdentity,
+    fastApiIdentityMode,
+    fastApiProxySecret,
+  })
+  if (fastApiComposeMalformed) {
+    await writeText(composeJson, '{malformed compose json\n')
+  } else {
+    await writeJson(composeJson, composeDocument)
+  }
   await writeJson(inspectJson, createInspectDocument({
     hostDataDir: jsonHostDataDir,
     hostUploadsDir: jsonHostUploadsDir,
@@ -965,6 +1043,13 @@ case "$*" in
     cat "$COMPOSE_JSON"
     ;;
   *" compose "*" config --format json")
+    if [[ "$*" = *"docker-compose.fastapi-identity.yml"* ]] && [ ! -f "$BUILD_MARKER" ]; then
+      printf '%s\\n' fastapi-env-compose-read >> "$EVENT_LOG"
+      if [ "$FASTAPI_COMPOSE_FAILURE" = "1" ]; then
+        printf '%s\\n' "$FASTAPI_COMPOSE_ERROR" >&2
+        exit 87
+      fi
+    fi
     if [ -f "$BUILD_MARKER" ]; then
       printf '%s\\n' config-image >> "$EVENT_LOG"
     else
@@ -1078,6 +1163,13 @@ case "$*" in
   *" compose "*" exec -T tos-frontend "*)
     cat >/dev/null
     ;;
+  *" compose "*" exec -T tos-backend printenv TOS_FASTAPI_IDENTITY_MODE")
+    printf '%s\\n' "$FASTAPI_IDENTITY_MODE"
+    ;;
+  *"TOS_FASTAPI_PROXY_SECRET"*)
+    if [ "$FASTAPI_PROXY_SECRET_LENGTH" -ge 32 ]; then exit 0; fi
+    exit 1
+    ;;
   "docker compose -f docker-compose.tos.yml ps -q tos-backend")
     printf '%s\\n' container-id >> "$EVENT_LOG"
     printf '%s\\n' "$FIXTURE_BACKEND_CONTAINER_ID"
@@ -1123,6 +1215,10 @@ case "$*" in
     cat "$STOPPED_STATE_FILE"
     ;;
   "docker exec tos-backend printenv TMS_RELEASE_UPDATE_WRITE_TOKEN") exit 1 ;;
+  *"tos-fastapi-identity.env"*)
+    printf '%s\\n' 'privileged direct FastAPI private environment read is forbidden' >&2
+    exit 88
+    ;;
   "install -m 0644 "*)
     shift
     /usr/bin/install "$@"
@@ -1152,6 +1248,18 @@ printf '%s\\n' lock >> "$EVENT_LOG"
 exit 0
 `)
   await writeText(join(stubBin, 'stat'), `#!/bin/bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a" ] && [ "$3" = "$FASTAPI_ENV_FILE" ]; then
+  printf '%s\\n' "$FASTAPI_ENV_METADATA"
+  exit 0
+fi
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a" ] && [[ "$3" = */backups ]]; then
+  printf '%s\\n' '1000:1000:700'
+  exit 0
+fi
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g" ] && [[ "$3" = */deployment ]]; then
+  printf '%s\\n' '1000:1000'
+  exit 0
+fi
 if [ "$GRACEFUL_ENABLED" = "1" ] && [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a" ] && [ "$3" = "$ACTIVE_UPSTREAM_FILE" ]; then
   printf '%s\\n' '0:0:644'
   exit 0
@@ -1175,6 +1283,14 @@ exec /usr/bin/sleep "$@"
 printf '<call>' >> "$PYTHON_ARGV_LOG"
 printf '\\t%s' "$@" >> "$PYTHON_ARGV_LOG"
 printf '\\n' >> "$PYTHON_ARGV_LOG"
+if [ "$FORBID_DIRECT_FASTAPI_ENV_READ" = "1" ]; then
+  for argument in "$@"; do
+    if [ "$argument" = "$FASTAPI_ENV_FILE" ]; then
+      printf '%s\\n' 'direct FastAPI private environment read is forbidden' >&2
+      exit 86
+    fi
+  done
+fi
 case " $* " in
   *" --input-kind compose "*)
     "$FIXTURE_PYTHON" "$@"
@@ -1191,6 +1307,19 @@ case " $* " in
 esac
 exec "$FIXTURE_PYTHON" "$@"
 `)
+  await writeText(join(stubBin, 'cat'), `#!/bin/bash
+if [ "$FORBID_DIRECT_FASTAPI_ENV_READ" = "1" ] && [ "\${1:-}" = "$FASTAPI_ENV_FILE" ]; then
+  printf '%s\\n' 'cat: permission denied' >&2
+  exit 86
+fi
+exec /usr/bin/cat "$@"
+`)
+  await writeText(join(stubBin, 'mkdir'), `#!/bin/bash
+if [ "$*" = "-m 700 -- $BACKUP_ROOT" ]; then
+  exec /usr/bin/mkdir -p -- "$BACKUP_ROOT"
+fi
+exec /usr/bin/mkdir "$@"
+`)
   await writeText(join(stubBin, 'mv'), `#!/bin/bash
 printf '%s\\n' success >> "$EVENT_LOG"
 exec /usr/bin/mv "$@"
@@ -1206,6 +1335,8 @@ exec /usr/bin/mv "$@"
     chmod(join(stubBin, 'nginx'), 0o755),
     chmod(join(stubBin, 'systemctl'), 0o755),
     chmod(join(stubBin, 'python3'), 0o755),
+    chmod(join(stubBin, 'cat'), 0o755),
+    chmod(join(stubBin, 'mkdir'), 0o755),
     chmod(join(stubBin, 'mv'), 0o755),
   ])
 
@@ -1228,8 +1359,10 @@ exec /usr/bin/mv "$@"
       buildImageIdFile,
       stoppedStateFile,
       packageArtifact,
+      backupRoot,
       activeUpstreamFile,
       runObserverEnvFile,
+      fastApiEnvFile,
       pythonCommand,
     }).map(([key, value]) => [key, value ? toBashArgumentPath(value) : value]),
   )
@@ -1261,6 +1394,15 @@ exec /usr/bin/mv "$@"
     CHANGE_RUN_OBSERVER_AFTER_UP: changeRunObserverAfterUp ? '1' : '0',
     FORMAL_IMAGE_DRIFT_SERVICE: formalImageDriftService,
     ACTIVE_UPSTREAM_FILE: shellPaths.activeUpstreamFile,
+    FASTAPI_ENV_FILE: shellPaths.fastApiEnvFile,
+    BACKUP_ROOT: shellPaths.backupRoot,
+    DEPLOYMENT_ROOT: shellPaths.deploymentRoot,
+    FORBID_DIRECT_FASTAPI_ENV_READ: forbidDirectFastApiEnvRead ? '1' : '0',
+    FASTAPI_COMPOSE_FAILURE: fastApiComposeFailure ? '1' : '0',
+    FASTAPI_COMPOSE_ERROR: fastApiComposeError,
+    FASTAPI_ENV_METADATA: fastApiEnvMetadata,
+    FASTAPI_IDENTITY_MODE: fastApiIdentityMode,
+    FASTAPI_PROXY_SECRET_LENGTH: String(fastApiProxySecret?.length ?? 0),
     GRACEFUL_ENABLED: graceful ? '1' : '0',
     CANDIDATE_VALIDATION_ENABLED: validateCandidatesBeforeSwitch ? '1' : '0',
     GRACEFUL_FAIL_STAGE: gracefulFailStage,
@@ -1289,6 +1431,7 @@ exec /usr/bin/mv "$@"
     TOS_RUN_OBSERVER_ENABLED: preserveRunObserver ? '1' : '0',
     TOS_PRESERVE_RUN_OBSERVER: preserveRunObserver ? '1' : '0',
     TOS_RUN_OBSERVER_ENV_FILE: 'deploy/private/run-observer.env',
+    TOS_ENABLE_FASTAPI_IDENTITY: enableFastApiIdentity ? '1' : '0',
     TOS_GRACEFUL_BACKEND_CANDIDATE_PORT: candidateBackendPort,
     TOS_GRACEFUL_ACTIVE_UPSTREAM_FILE: shellPaths.activeUpstreamFile,
     TOS_GRACEFUL_DRAIN_TIMEOUT_SECONDS: '60',
@@ -1334,6 +1477,7 @@ exec /usr/bin/mv "$@"
     upMarker,
     healthMarker,
     activeUpstreamFile,
+    fastApiEnvFile,
   }
 }
 
@@ -1366,6 +1510,7 @@ async function runBeijingApplyFixture(testContext) {
   const inspectJson = join(fixtureRoot, 'inspect.json')
   const pythonArgvLog = join(fixtureRoot, 'python-argv.log')
   const commandLog = join(fixtureRoot, 'sudo.log')
+  const backupRoot = join(remoteDeployDir, 'backups')
   const buildImageReferenceFile = join(fixtureRoot, 'build-image-reference.txt')
   const buildImageIdFile = join(fixtureRoot, 'build-image-id.txt')
 
@@ -1428,7 +1573,24 @@ printf '\\t%s' "$@" >> "$PYTHON_ARGV_LOG"
 printf '\\n' >> "$PYTHON_ARGV_LOG"
 exec "$FIXTURE_PYTHON" "$@"
 `)
-  await Promise.all(['tar', 'sudo', 'docker', 'curl', 'python3'].map(
+  await writeText(join(stubBin, 'stat'), `#!/bin/bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a" ] && [[ "$3" = */backups ]]; then
+  printf '%s\\n' '1000:1000:700'
+  exit 0
+fi
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g" ] && [[ "$3" = */deployment ]]; then
+  printf '%s\\n' '1000:1000'
+  exit 0
+fi
+exec /usr/bin/stat "$@"
+`)
+  await writeText(join(stubBin, 'mkdir'), `#!/bin/bash
+if [ "$*" = "-m 700 -- $BACKUP_ROOT" ]; then
+  exec /usr/bin/mkdir -p -- "$BACKUP_ROOT"
+fi
+exec /usr/bin/mkdir "$@"
+`)
+  await Promise.all(['tar', 'sudo', 'docker', 'curl', 'python3', 'stat', 'mkdir'].map(
     (file) => chmod(join(stubBin, file), 0o755),
   ))
 
@@ -1451,6 +1613,7 @@ exec "$FIXTURE_PYTHON" "$@"
       inspectJson,
       pythonArgvLog,
       commandLog,
+      backupRoot,
       buildImageReferenceFile,
       buildImageIdFile,
       pythonCommand,
@@ -1470,6 +1633,8 @@ exec "$FIXTURE_PYTHON" "$@"
     OLD_CONTAINER_IMAGE_ID: oldContainerImageId,
     FIXTURE_BACKEND_CONTAINER_ID: backendContainerId,
     FIXTURE_PYTHON: shellPaths.pythonCommand,
+    BACKUP_ROOT: shellPaths.backupRoot,
+    REMOTE_DEPLOY_DIR: shellPaths.remoteDeployDir,
     PATH: process.platform === 'win32'
       ? `${toBashPath(bashCommand, stubBin)}:${bashUtilityPath}:/usr/bin:/bin`
       : `${shellPaths.stubBin}:${process.env.PATH ?? ''}`,
@@ -2219,6 +2384,132 @@ test('server apply rejects a changed frontend dist before any deployment mutatio
   )
 })
 
+test('server apply validates a simulated deployment-user-unreadable FastAPI environment through effective Compose config', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fastApiSecret = 'fixture-fastapi-secret-sentinel-value-0001'
+  const fixture = await runServerApplyFixture(testContext, {
+    enableFastApiIdentity: true,
+    forbidDirectFastApiEnvRead: true,
+    fastApiProxySecret: fastApiSecret,
+  })
+
+  const diagnosticLogs = [
+    fixture.result.stderr,
+    await readOptionalText(fixture.commandLog),
+    await readOptionalText(fixture.eventLog),
+    await readOptionalText(fixture.pythonArgvLog),
+  ].join('\n')
+  assert.equal(fixture.result.status, 0, diagnosticLogs)
+  const pythonCalls = await readFile(fixture.pythonArgvLog, 'utf8')
+  assert.doesNotMatch(pythonCalls, /tos-fastapi-identity\.env/)
+  const sudoCalls = await readFile(fixture.commandLog, 'utf8')
+  assert.match(
+    sudoCalls,
+    /docker-compose\.fastapi-identity\.yml[^\n]*config --format json/,
+  )
+  assert.doesNotMatch(sudoCalls, /^(?:cat|python3)(?:\s|$)/m)
+  const events = await readEventLog(fixture.eventLog)
+  assertEventsInOrder(events, ['fastapi-env-compose-read', 'build'])
+  assert.doesNotMatch(
+    [fixture.result.stdout, fixture.result.stderr, sudoCalls, events.join('\n'), pythonCalls].join('\n'),
+    new RegExp(fastApiSecret),
+  )
+})
+
+test('server apply rejects an invalid effective FastAPI identity environment before mutation', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    enableFastApiIdentity: true,
+    forbidDirectFastApiEnvRead: true,
+    fastApiIdentityMode: 'local',
+  })
+
+  await assertFastApiPreflightFailureIsSafe(fixture, ['fixture-fastapi-proxy-secret-value-0001'])
+})
+
+test('server apply rejects a short effective FastAPI proxy secret before mutation', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const shortSecret = 's'.repeat(31)
+  const fixture = await runServerApplyFixture(testContext, {
+    enableFastApiIdentity: true,
+    forbidDirectFastApiEnvRead: true,
+    fastApiProxySecret: shortSecret,
+  })
+
+  await assertFastApiPreflightFailureIsSafe(fixture, [shortSecret])
+})
+
+test('server apply rejects a missing effective FastAPI proxy secret before mutation', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    enableFastApiIdentity: true,
+    forbidDirectFastApiEnvRead: true,
+    fastApiProxySecret: null,
+  })
+
+  await assertFastApiPreflightFailureIsSafe(fixture)
+})
+
+test('server apply suppresses Compose diagnostics when effective FastAPI config rendering fails', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const composeError = 'fixture-compose-secret-error-sentinel'
+  const fastApiSecret = 'fixture-fastapi-secret-sentinel-value-0002'
+  const fixture = await runServerApplyFixture(testContext, {
+    enableFastApiIdentity: true,
+    forbidDirectFastApiEnvRead: true,
+    fastApiComposeFailure: true,
+    fastApiComposeError: composeError,
+    fastApiProxySecret: fastApiSecret,
+  })
+
+  await assertFastApiPreflightFailureIsSafe(fixture, [composeError, fastApiSecret])
+})
+
+test('server apply rejects malformed effective FastAPI Compose JSON before mutation', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, {
+    enableFastApiIdentity: true,
+    forbidDirectFastApiEnvRead: true,
+    fastApiComposeMalformed: true,
+  })
+
+  await assertFastApiPreflightFailureIsSafe(fixture)
+})
+
+test('server apply rejects a FastAPI private environment not owned by root before Compose rendering', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fastApiSecret = 'fixture-fastapi-secret-sentinel-value-0003'
+  const fixture = await runServerApplyFixture(testContext, {
+    enableFastApiIdentity: true,
+    forbidDirectFastApiEnvRead: true,
+    fastApiEnvMetadata: '1000:1000:600',
+    fastApiProxySecret: fastApiSecret,
+  })
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.match(fixture.result.stderr, /owned by root:root with mode 600/)
+  assert.doesNotMatch(
+    [
+      fixture.result.stdout,
+      fixture.result.stderr,
+      await readOptionalText(fixture.commandLog),
+      await readOptionalText(fixture.eventLog),
+      await readOptionalText(fixture.pythonArgvLog),
+    ].join('\n'),
+    new RegExp(fastApiSecret),
+  )
+  await assertPathDoesNotExist(join(fixture.deploymentRoot, 'backups'))
+  await assertPathDoesNotExist(fixture.buildMarker)
+  await assertPathDoesNotExist(fixture.upMarker)
+})
+
 test('default server apply skips persistence validation when host data directories are absent', {
   skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
 }, async (testContext) => {
@@ -2716,7 +3007,7 @@ test('server apply script requires and starts the Java identity service', async 
   )
   assert.match(deployScript, /grep -Fxq tos-identity <<<"\$BASE_COMPOSE_SERVICES"/)
   assert.match(deployScript, /effective Compose configuration must define the tos-identity service/)
-  assert.match(deployScript, /build "\$\{BUILD_ARGS\[@\]\}" tos-identity/)
+  assert.match(deployScript, /docker_compose_build_identity "\$\{BUILD_ARGS\[@\]\}"/)
   assert.match(deployScript, /up -d tos-identity/)
   assert.match(deployScript, /TOS_IDENTITY_LOCAL_READINESS_URL:-http:\/\/127\.0\.0\.1:18088\/actuator\/health\/readiness/)
   assert.match(deployScript, /validate_local_identity_readiness_url/)
@@ -2829,7 +3120,7 @@ test('server apply script enforces identity and public URL preflight before chan
   const composeGateIndex = deployScript.indexOf('grep -Fxq tos-identity <<<"$BASE_COMPOSE_SERVICES"')
   const observerGateIndex = deployScript.indexOf('Run Observer overlay or private environment is invalid')
   const publicUrlGateIndex = deployScript.search(/\r?\nvalidate_public_url_contract\r?\n/)
-  const firstCopyOrBackupIndex = deployScript.indexOf('mkdir -p backups .deploy_uploads/applied')
+  const firstCopyOrBackupIndex = deployScript.search(/\r?\nprepare_application_backup_root\r?\n/)
 
   assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
   assert.match(deployScript, /TOS_IDENTITY_PUBLIC_BASE_URL/)
@@ -2852,6 +3143,21 @@ test('server apply script enforces identity and public URL preflight before chan
   assert(composeGateIndex < firstCopyOrBackupIndex)
   assert(observerGateIndex < firstCopyOrBackupIndex)
   assert(publicUrlGateIndex < firstCopyOrBackupIndex)
+})
+
+test('server apply script creates only a deployment-owned real backup root before application backups', async () => {
+  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+  const prepareIndex = deployScript.search(/\nprepare_application_backup_root\r?\n/)
+  const firstBackupIndex = deployScript.indexOf('cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"')
+
+  assert.match(deployScript, /if \[ ! -e "\$backup_root" \] && \[ ! -L "\$backup_root" \]; then/)
+  assert.match(deployScript, /mkdir -m 700 -- "\$backup_root"/)
+  assert.match(deployScript, /\[ ! -d "\$backup_root" \] \|\| \[ -L "\$backup_root" \]/)
+  assert.match(deployScript, /stat -c '%u:%g:%a' "\$backup_root"/)
+  assert.match(deployScript, /stat -c '%u:%g' "\$ROOT"/)
+  assert.match(deployScript, /\[ ! -w "\$backup_root" \]/)
+  assert(prepareIndex > -1 && firstBackupIndex > -1 && prepareIndex < firstBackupIndex)
+  assert.doesNotMatch(deployScript, /chown[^\n]*backups/)
 })
 
 test('server apply script rejects redirects and Authelia before reporting public deployment success', async () => {
@@ -3117,6 +3423,10 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /deploy\/apply-server-update\.sh/)
   assert.match(deployScript, /deploy\/configure-beijing-integrated-http-edge\.sh/)
   assert.match(deployScript, /TOS_ACCEPT_INSECURE_HTTP_LOGIN_RISK=YES/)
+  assert.match(deployScript, /BACKUP_ROOT="\$REMOTE_DEPLOY_DIR\/backups"/)
+  assert.match(deployScript, /mkdir -m 700 -- "\$BACKUP_ROOT"/)
+  assert.match(deployScript, /stat -c '%u:%g:%a' "\$BACKUP_ROOT"/)
+  assert.match(deployScript, /Deployment backup root must match the deployment root owner and use mode 700/)
   assert.match(deployScript, /TOS_IDENTITY_COMPOSE_FILE=docker-compose\.identity-staging\.yml/)
   assert.match(deployScript, /TOS_USE_PREBUILT_IDENTITY_JAR="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
   assert.match(deployScript, /TOS_ENABLE_FASTAPI_IDENTITY="\$ALLOW_SAME_ORIGIN_CLOUDREVE"/)
@@ -3611,11 +3921,12 @@ test('server package builds the Identity JAR locally for the prebuilt runtime im
     /TOS_IDENTITY_RUNTIME_BASE:\s*\$\{TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine\}/,
   )
   assert.match(prebuiltCompose, /test:\s*\["CMD-SHELL",\s*"kill -0 1"\]/)
+  assert.doesNotMatch(applyScript, /sudo env/)
   assert.match(
     applyScript,
-    /sudo env "TOS_IDENTITY_RUNTIME_BASE=\$IDENTITY_RUNTIME_BASE"\s+docker compose/,
+    /identity_build_args\+=\(--build-arg "TOS_IDENTITY_RUNTIME_BASE=\$IDENTITY_RUNTIME_BASE"\)/,
   )
-  assert.match(applyScript, /docker_compose_with_identity_runtime build "\$\{BUILD_ARGS\[@\]\}" tos-identity/)
+  assert.match(applyScript, /docker_compose_build_identity "\$\{BUILD_ARGS\[@\]\}"/)
 })
 
 test('rejects release notes that are not synced to the app version', async () => {

@@ -204,10 +204,6 @@ EXPECTED_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1
 
 ACTIVE_COMPOSE_ARGS=(-f docker-compose.tos.yml) # 按原部署补齐已核实的私有 overlay
 docker_compose() { sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"; }
-docker_compose_with_identity_runtime() {
-  sudo env "TOS_IDENTITY_RUNTIME_BASE=${TOS_IDENTITY_RUNTIME_BASE:-eclipse-temurin:21-jre-alpine}" \
-    docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
-}
 docker_compose config >/dev/null
 
 TOS_ROOT="$PWD"
@@ -224,7 +220,7 @@ graceful_verify_backend 18001 "$EXPECTED_VERSION"
 graceful_verify_frontend 18081
 graceful_verify_identity 18090
 
-docker_compose_with_identity_runtime up -d tos-backend tos-frontend tos-identity
+docker_compose up -d tos-backend tos-frontend tos-identity
 graceful_verify_backend 18000 "$EXPECTED_VERSION"
 graceful_verify_frontend 18080
 graceful_verify_identity 18089
@@ -3045,6 +3041,22 @@ done
 北京服务器必须在私有 `/home/tosadmin/TOS/.env` 中配置 `TOS_RELEASE_UPDATE_WRITE_TOKEN`，并在服务器专用 `docker-compose.tos.yml` 的 `tos-backend.environment` 中使用 `${TOS_RELEASE_UPDATE_WRITE_TOKEN}` 注入同名变量。`.env` 权限保持 `600`，令牌只在服务器生成和保存，不写入仓库、命令参数或部署日志。包内 `apply-server-update.sh` 会在后端健康检查通过后从运行中的 `tos-backend` 容器读取该令牌到内存，用于同步版本记录和更新公告；未配置时跳过写入并输出非阻断警告。
 
 `tos-backend` 必须设置 `TMS_BACKEND_DATA_DIR=/app/backend-data`，并把宿主机 `./backend-data` bind mount 到 `/app/backend-data`。部署脚本在上传包和重建容器前检查这两个条件，部署后检查实际容器；缺少任一条件时部署失败。修改私有 Compose 前先做时间戳备份，配置与备份均不得进入 Git。
+
+北京同源 Identity 配置生成的 `private/tos-fastapi-identity.env` 固定为 `root:root`、mode `0600`。
+部署用户不需要、也不允许直接读取该文件；`apply-server-update.sh` 必须通过提权后的有效 Compose
+配置校验 `TOS_FASTAPI_IDENTITY_MODE` 和共享密钥长度，且不得输出完整环境或共享密钥。若旧包在
+Identity 构建后、应用备份创建前因该文件 `Permission denied` 退出，保持现有服务运行并改用修复后的
+新标准包重试；禁止通过放宽私有文件权限继续部署。
+
+日常部署的 sudoers 只保留已审核的 Docker 和系统服务命令，不得新增 `python3`、`cat`、`sh` 或
+`env` 这类可扩展为任意 root 执行的通配入口。预构建 Identity 的非敏感 JRE 镜像引用由
+`docker compose build --build-arg TOS_IDENTITY_RUNTIME_BASE=...` 传入，不依赖 `sudo env`；`sudo -v` 只能用于
+人工应急操作，不得作为无人值守发布的前置条件。
+
+北京 edge 提权配置前，部署用户必须先创建 `/home/tosadmin/TOS/backups`：它必须是非 symlink
+真实目录、与部署根目录拥有相同 UID/GID、mode `0700` 且对部署用户可写。edge 脚本只能在
+这个已验证的父目录下创建 `root:root 0700` 的单次回滚子目录，不得由 root 隐式创建应用备份
+父目录；否则后续应用备份会在任何正式替换前失败。
 
 本机一键打包、上传并部署：
 

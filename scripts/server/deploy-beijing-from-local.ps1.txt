@@ -434,6 +434,23 @@ export TOS_PORTAL_PUBLIC_URL="$(printf '%s' "$PORTAL_PUBLIC_URL_BASE64" | base64
 export TOS_IDENTITY_PUBLIC_BASE_URL="$(printf '%s' "$IDENTITY_PUBLIC_BASE_URL_BASE64" | base64 --decode)"
 export TOS_CLOUDREVE_PUBLIC_BASE_URL="$(printf '%s' "$CLOUDREVE_PUBLIC_BASE_URL_BASE64" | base64 --decode)"
 
+BACKUP_ROOT="$REMOTE_DEPLOY_DIR/backups"
+if [ ! -e "$BACKUP_ROOT" ] && [ ! -L "$BACKUP_ROOT" ]; then
+  mkdir -m 700 -- "$BACKUP_ROOT"
+fi
+test -d "$BACKUP_ROOT" && test ! -L "$BACKUP_ROOT" || {
+  echo "Deployment backup root must be a real directory" >&2
+  exit 1
+}
+test "$(stat -c '%u:%g:%a' "$BACKUP_ROOT")" = "$(stat -c '%u:%g' "$REMOTE_DEPLOY_DIR"):700" || {
+  echo "Deployment backup root must match the deployment root owner and use mode 700" >&2
+  exit 1
+}
+test -w "$BACKUP_ROOT" || {
+  echo "Deployment backup root is not writable" >&2
+  exit 1
+}
+
 mkdir -p "$REMOTE_DEPLOY_DIR/.deploy_uploads" "$REMOTE_DEPLOY_DIR/.deploy_uploads/work"
 cp -f "$SOURCE_PKG" "$UPLOAD_PKG"
 rm -rf "$WORK"
