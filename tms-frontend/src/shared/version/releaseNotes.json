@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.195",
+  "version": "1.0.0-beta.3.196",
   "date": "2026-08-29",
-  "noticeId": "2026-08-29-v1.0.0-beta.3.195",
+  "noticeId": "2026-08-29-v1.0.0-beta.3.196",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "finish interrupted workbook diagnostics and automation contracts"
+    "keep Beijing HTTP deploy passwordless"
   ],
   "modules": [],
   "sections": []

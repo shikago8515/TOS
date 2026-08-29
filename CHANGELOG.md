@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.196](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.195...v1.0.0-beta.3.196) (2026-08-29)
+
+### 问题修复
+
+* keep Beijing HTTP deploy passwordless ([c030de5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c030de5be5b69396550fdbfb43d37d396be2f458))
+
 ## [1.0.0-beta.3.195](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.194...v1.0.0-beta.3.195) (2026-08-29)
 
 ### 问题修复

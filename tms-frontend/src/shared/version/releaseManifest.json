@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.195",
-  "tag": "v1.0.0-beta.3.195",
-  "gitSha": "3acb62d761728e9a308f113689940bc2dec27037",
+  "version": "1.0.0-beta.3.196",
+  "tag": "v1.0.0-beta.3.196",
+  "gitSha": "c030de5be5b69396550fdbfb43d37d396be2f458",
   "releaseDate": "2026-08-29",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.195",
+    "version": "1.0.0-beta.3.196",
     "date": "2026-08-29",
-    "noticeId": "2026-08-29-v1.0.0-beta.3.195",
+    "noticeId": "2026-08-29-v1.0.0-beta.3.196",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "finish interrupted workbook diagnostics and automation contracts"
+      "keep Beijing HTTP deploy passwordless"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.195",
-    "version": "1.0.0-beta.3.195",
+    "noticeId": "v1.0.0-beta.3.196",
+    "version": "1.0.0-beta.3.196",
     "releaseDate": "2026-08-29",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "finish interrupted workbook diagnostics and automation contracts"
+          "keep Beijing HTTP deploy passwordless"
         ]
       }
     ]
