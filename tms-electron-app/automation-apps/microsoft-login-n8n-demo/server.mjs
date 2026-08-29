@@ -37,6 +37,14 @@ import {
 } from "./modules/sap-btp-login/proceed-with-request-api.mjs";
 import { planProceedWithRequestApiProbe } from "./modules/sap-btp-login/proceed-with-request-probe-plan.mjs";
 import {
+  findProceedWithRequestUiSheetName,
+  normalizeProceedWithRequestUiRows,
+  PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+  PROCEED_WITH_REQUEST_UI_WORKFLOW_LABEL,
+  PROCEED_WITH_REQUEST_UI_WORKFLOW_MODE,
+  validateProceedWithRequestUiRows,
+} from "./modules/sap-btp-login/proceed-with-request-ui-mode.mjs";
+import {
   finalizeProvideFeedbackAcceptCase,
   processProvideFeedbackAcceptCase,
 } from "./modules/sap-btp-login/provide-feedback-accept-workflow.mjs";
@@ -46,6 +54,8 @@ import {
 } from "./modules/sap-btp-login/provide-feedback-reject-workflow.mjs";
 import {
   claimTaskCenterCaseRowIfAvailable,
+  extractTaskCenterRowBindingKey,
+  findTaskCenterOpenInAppMenuItem,
   findTaskCenterCaseActionControl,
 } from "./modules/sap-btp-login/task-center-case-action.mjs";
 import { openTaskCenterFromLaunchpad } from "./modules/sap-btp-login/task-center-launch.mjs";
@@ -94,6 +104,7 @@ import {
 } from "./shared/task-center-case-search-policy.mjs";
 import {
   extractTaskCenterTaskType,
+  normalizeTaskCenterTaskType,
   PO_DECISION_TASK_INTERACTION_MODES,
   resolvePoDecisionTaskActionProfile,
   resolvePoDecisionTaskProfile,
@@ -1164,6 +1175,10 @@ function resolveWorksheetName(workbook, preferredSheetName) {
   }
 
   const sheetNames = Array.isArray(workbook?.SheetNames) ? workbook.SheetNames : [];
+  const proceedWithRequestSheetName = findProceedWithRequestUiSheetName(sheetNames);
+  if (proceedWithRequestSheetName) {
+    return proceedWithRequestSheetName;
+  }
   let bestSheetName = "";
   let bestScore = -1;
   for (const sheetName of sheetNames) {
@@ -1258,6 +1273,8 @@ async function runLogin(rows, options) {
       ? "统计 ticket 归属 自动化"
       : workflowMode === "login-only"
         ? "SAP BTP 登录自动化"
+        : workflowMode === PROCEED_WITH_REQUEST_UI_WORKFLOW_MODE
+          ? PROCEED_WITH_REQUEST_UI_WORKFLOW_LABEL
         : "SAP BTP PO Decision 自动化"
   ));
   const showRunBadge = async (message, details = {}) => {
@@ -1387,6 +1404,19 @@ async function runLogin(rows, options) {
           browserRecoveryAttempt: 1,
         });
       }
+    } else if (
+      loginSuccess &&
+      workflowMode === PROCEED_WITH_REQUEST_UI_WORKFLOW_MODE
+    ) {
+      await showRunBadge("登录完成，正在执行 Proceed with Request", {
+        phase: "task-center-proceed-with-request",
+      });
+      taskCenter = await runProceedWithRequestUiFlow(
+        page,
+        rows,
+        options,
+        showRunBadge
+      );
     } else if (loginSuccess && workflowMode !== "login-only") {
       await showRunBadge("登录完成，正在执行 Task Center PO 处理", {
         phase: "task-center",
@@ -1939,6 +1969,268 @@ function detectLoginSuccess(pageState) {
   }
 
   return !pageState.url.includes("login.microsoftonline.com");
+}
+
+async function runProceedWithRequestUiFlow(
+  page,
+  rows,
+  options,
+  showRunBadge = async () => {}
+) {
+  const validation = validateProceedWithRequestUiRows(rows);
+  if (!validation.ok) {
+    throw new Error(validation.error);
+  }
+
+  const caseEntries = normalizeProceedWithRequestUiRows(rows)
+    .sort(compareCaseEntryExecutionOrder);
+  const caseGroups = groupPoDecisionEntries(caseEntries);
+  const checkpointContext = await loadPoDecisionBatchCheckpoint(caseEntries);
+  const isCompletedInCheckpoint = (group) => {
+    const signature = createPoDecisionCaseSignature(group, resolvePoDecisionUiValue);
+    return checkpointContext.state.completedCases?.[group.caseNumber]?.signature === signature;
+  };
+  const pendingCaseGroups = caseGroups.filter((group) => !isCompletedInCheckpoint(group));
+  const taskCenterLoadTimeoutMs = normalizeTaskCenterLoadTimeoutMs(
+    options.taskCenterLoadTimeoutMs
+  );
+  let selectedTaskTypes = [];
+  let taskCenterUrl = page.url();
+
+  if (pendingCaseGroups.length > 0) {
+    await showRunBadge("正在打开 Task Center", {
+      phase: "open-task-center",
+      executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+      totalCount: caseEntries.length,
+    });
+    await openTaskCenter(page, taskCenterLoadTimeoutMs);
+    selectedTaskTypes = await configureTaskCenterFilter(page, taskCenterLoadTimeoutMs);
+    taskCenterUrl = page.url();
+  }
+
+  const searchedCases = [];
+  let completedRowCount = 0;
+  let failedRowCount = 0;
+  let resumedCaseCount = 0;
+
+  for (let index = 0; index < caseGroups.length; index += 1) {
+    const group = caseGroups[index];
+    const orderedEntries = sortCaseGroupEntriesForExecution(group.entries);
+    if (isCompletedInCheckpoint(group)) {
+      completedRowCount += orderedEntries.length;
+      resumedCaseCount += 1;
+      searchedCases.push({
+        caseNumber: group.caseNumber,
+        taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+        executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+        resumedFromCheckpoint: true,
+        rowResults: orderedEntries.map((entry) => ({
+          rowIndex: entry.rowIndex,
+          caseNumber: entry.caseNumber,
+          ok: true,
+          resumedFromCheckpoint: true,
+        })),
+        saveResult: {
+          clicked: false,
+          skipped: true,
+          verified: true,
+          reason: "Case was already completed for the same Proceed with Request workbook.",
+        },
+      });
+      continue;
+    }
+
+    await showRunBadge(`正在搜索 Case ${group.caseNumber}`, {
+      phase: "case-search",
+      caseNumber: group.caseNumber,
+      executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+      currentCount: index + 1,
+      totalCount: caseGroups.length,
+      progressCompletedCount: completedRowCount + failedRowCount,
+      progressTotalCount: caseEntries.length,
+    });
+
+    let searchResult;
+    try {
+      searchResult = await searchCaseNumber(page, group.caseNumber, {
+        selectedTaskTypes,
+        showRunBadge,
+        timeoutMs: taskCenterLoadTimeoutMs,
+      });
+    } catch (error) {
+      if (isBrowserTargetClosedError(error) || isPageClosed(page)) throw error;
+      failedRowCount += orderedEntries.length;
+      const failureReason = error.message || `Case ${group.caseNumber} 搜索失败。`;
+      searchedCases.push({
+        caseNumber: group.caseNumber,
+        taskType: "",
+        executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+        rowResults: orderedEntries.map((entry) => ({
+          rowIndex: entry.rowIndex,
+          caseNumber: entry.caseNumber,
+          ok: false,
+          skipped: true,
+          error: failureReason,
+        })),
+        saveResult: {
+          clicked: false,
+          skipped: true,
+          verified: false,
+          error: failureReason,
+        },
+      });
+      continue;
+    }
+
+    const actualTaskType = normalizeTaskCenterTaskType(searchResult.taskType);
+    if (
+      actualTaskType.toLocaleLowerCase("en-US") !==
+      PROCEED_WITH_REQUEST_TASK_TYPE.toLocaleLowerCase("en-US")
+    ) {
+      const error =
+        `Case ${group.caseNumber} 的 Task Type 是“${actualTaskType || "空"}”，` +
+        `不是“${PROCEED_WITH_REQUEST_TASK_TYPE}”，本次不会打开或提交。`;
+      failedRowCount += orderedEntries.length;
+      searchedCases.push({
+        ...searchResult,
+        taskType: actualTaskType,
+        executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+        rowResults: orderedEntries.map((entry) => ({
+          rowIndex: entry.rowIndex,
+          caseNumber: entry.caseNumber,
+          ok: false,
+          skipped: true,
+          error,
+        })),
+        saveResult: {
+          clicked: false,
+          skipped: true,
+          verified: false,
+          error,
+        },
+      });
+      continue;
+    }
+
+    let openInAppRun = null;
+    let caseResult = null;
+    try {
+      openInAppRun = await openInAppFromSearchResults(
+        page,
+        group.caseNumber,
+        options.navigationTimeoutMs,
+        searchResult,
+        showRunBadge,
+        {
+          claimTaskCenter: false,
+          claimDetail: false,
+          translationSafeMenuOnly: true,
+          badgeTitle: PROCEED_WITH_REQUEST_UI_WORKFLOW_LABEL,
+        }
+      );
+      caseResult = await processProceedWithRequestCase(
+        openInAppRun,
+        group.caseNumber,
+        orderedEntries,
+        options.navigationTimeoutMs,
+        {
+          showRunBadge,
+          completedRowCount,
+          totalRowCount: caseEntries.length,
+          badgeTitle: PROCEED_WITH_REQUEST_UI_WORKFLOW_LABEL,
+        }
+      );
+    } catch (error) {
+      if (isBrowserTargetClosedError(error) || isPageClosed(page)) throw error;
+      const failureReason = error.message || `Case ${group.caseNumber} 页面操作失败。`;
+      caseResult = {
+        complete: false,
+        rowResults: orderedEntries.map((entry) => ({
+          rowIndex: entry.rowIndex,
+          caseNumber: entry.caseNumber,
+          ok: false,
+          selectionVerified: false,
+          error: failureReason,
+        })),
+        completionResult: {
+          clicked: false,
+          verified: false,
+          verificationMode: "proceed-with-request-ui-not-confirmed",
+          error: failureReason,
+        },
+      };
+    }
+
+    if (caseResult.complete) {
+      completedRowCount += orderedEntries.length;
+      await persistPoDecisionCaseCheckpoint(
+        checkpointContext,
+        group,
+        caseResult.completionResult
+      );
+    } else {
+      failedRowCount += orderedEntries.length;
+    }
+    searchedCases.push({
+      ...searchResult,
+      taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+      interactionMode:
+        PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION,
+      executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+      openInApp: openInAppRun?.summary || {
+        opened: false,
+        skipped: true,
+      },
+      rowResults: caseResult.rowResults,
+      saveResult: caseResult.completionResult,
+      actionResult: caseResult.actionResult || null,
+    });
+
+    const hasRemainingPendingCase = caseGroups
+      .slice(index + 1)
+      .some((candidate) => !isCompletedInCheckpoint(candidate));
+    if (hasRemainingPendingCase && openInAppRun) {
+      await restoreTaskCenterAfterOpen(
+        page,
+        openInAppRun,
+        taskCenterUrl,
+        taskCenterLoadTimeoutMs,
+        PROCEED_WITH_REQUEST_UI_WORKFLOW_LABEL
+      );
+    }
+  }
+
+  const batchStatus = failedRowCount === 0
+    ? "success"
+    : completedRowCount > 0
+      ? "partial"
+      : "failed";
+  if (failedRowCount === 0) {
+    await clearPoDecisionBatchCheckpoint(checkpointContext);
+  }
+  await showRunBadge("Proceed with Request 处理已完成", {
+    phase: batchStatus === "success" ? "complete" : batchStatus,
+    executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+    completedCount: completedRowCount,
+    failedCount: failedRowCount,
+    totalCount: caseEntries.length,
+  });
+
+  return {
+    taskCenterOpened: pendingCaseGroups.length > 0,
+    selectedTaskTypes,
+    searchedCaseCount: caseEntries.length,
+    searchedCaseGroupCount: caseGroups.length,
+    completedRowCount,
+    failedRowCount,
+    resumedCaseCount,
+    checkpointPath: checkpointContext.filePath,
+    checkpointRetained: failedRowCount > 0,
+    batchStatus,
+    executionMode: PROCEED_WITH_REQUEST_UI_EXECUTION_MODE,
+    searchedCases,
+    finalTaskCenterUrl: page.url(),
+  };
 }
 
 async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async () => {}) {
@@ -3521,8 +3813,15 @@ async function openInAppFromSearchResults(
   caseNumber,
   timeoutMs,
   searchResult = null,
-  showRunBadge = null
+  showRunBadge = null,
+  navigationOptions = {}
 ) {
+  const claimTaskCenter = navigationOptions.claimTaskCenter !== false;
+  const claimDetail = navigationOptions.claimDetail !== false;
+  const translationSafeMenuOnly = navigationOptions.translationSafeMenuOnly === true;
+  const badgeTitle = String(
+    navigationOptions.badgeTitle || "SAP BTP PO Decision 自动化"
+  );
   const openInAppMenuItemSelectors = [
     "li.sapMMenuItem:has-text(\"Open in App\")",
     "[role='menuitem']:has-text(\"Open in App\")",
@@ -3585,7 +3884,13 @@ async function openInAppFromSearchResults(
   await matchedCaseRow.row.scrollIntoViewIfNeeded().catch(() => {});
   await matchedCaseRow.row.hover().catch(() => {});
 
-  const taskCenterClaimResult = await claimTaskCenterCaseRowIfAvailable(matchedCaseRow);
+  const taskCenterClaimResult = claimTaskCenter
+    ? await claimTaskCenterCaseRowIfAvailable(matchedCaseRow)
+    : {
+        clicked: false,
+        skipped: true,
+        reason: "Claim is disabled for the independent Proceed with Request UI flow.",
+      };
   log("Task Center Case claim step completed.", {
     caseNumber,
     clicked: taskCenterClaimResult.clicked,
@@ -3687,7 +3992,10 @@ async function openInAppFromSearchResults(
       continue;
     }
     await waitFor(async () => {
-      openInAppTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
+      openInAppTarget = await findTaskCenterOpenInAppMenuItem(refreshedRow);
+      if (!openInAppTarget && !translationSafeMenuOnly) {
+        openInAppTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
+      }
       return Boolean(openInAppTarget);
     }, 4000, 150).catch(() => {});
     if (!openInAppTarget) {
@@ -3767,9 +4075,15 @@ async function openInAppFromSearchResults(
 
   await resolvedOpen.appPage.waitForLoadState("domcontentloaded", { timeout: timeoutMs }).catch(() => {});
   await waitForOpenInAppReady(resolvedOpen.appPage, timeoutMs);
-  const claimResult = await claimTaskIfAvailable(resolvedOpen.appPage, timeoutMs);
+  const claimResult = claimDetail
+    ? await claimOpenInAppDetailTask(resolvedOpen, timeoutMs)
+    : {
+        clicked: false,
+        skipped: true,
+        reason: "Claim is disabled for the independent Proceed with Request UI flow.",
+      };
   await showAutomationBadge(resolvedOpen.appPage, {
-    title: "SAP BTP PO Decision 自动化",
+    title: badgeTitle,
     message: `Case ${caseNumber} 的 Open in App 页面已打开`,
     details: {
       phase: "open-in-app",
@@ -3821,6 +4135,11 @@ async function openInAppFromSearchResults(
     taskType,
     taskProfile,
   };
+}
+
+async function claimOpenInAppDetailTask(resolvedOpen, timeoutMs) {
+  const claimResult = await claimTaskIfAvailable(resolvedOpen.appPage, timeoutMs);
+  return claimResult;
 }
 
 async function claimTaskIfAvailable(page, timeoutMs) {
@@ -4102,7 +4421,13 @@ async function captureAndPersistTaskCenterCaseActionMap(page, caseNumber, reason
   return filePath;
 }
 
-async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, timeoutMs) {
+async function restoreTaskCenterAfterOpen(
+  page,
+  openInAppRun,
+  taskCenterUrl,
+  timeoutMs,
+  badgeTitle = "SAP BTP PO Decision 自动化"
+) {
   if (openInAppRun?.openedIn === "popup") {
     const popupPage = openInAppRun.appPage;
     if (popupPage && popupPage !== page) {
@@ -4111,7 +4436,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
     await page.bringToFront().catch(() => {});
     await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     await showAutomationBadge(page, {
-      title: "SAP BTP PO Decision 自动化",
+      title: badgeTitle,
       message: "已回到 Task Center，继续处理下一组 Case",
       details: {
         phase: "task-center-ready",
@@ -4123,7 +4448,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
   if (page.url().includes("taskcenter-display")) {
     await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     await showAutomationBadge(page, {
-      title: "SAP BTP PO Decision 自动化",
+      title: badgeTitle,
       message: "Task Center 已就绪，继续处理下一组 Case",
       details: {
         phase: "task-center-ready",
@@ -4139,7 +4464,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
   await waitForTaskCenterReady(page, timeoutMs);
   await configureTaskCenterFilter(page, timeoutMs);
   await showAutomationBadge(page, {
-    title: "SAP BTP PO Decision 自动化",
+    title: badgeTitle,
     message: "已重新打开 Task Center，继续处理下一组 Case",
     details: {
       phase: "task-center-ready",
@@ -5192,6 +5517,7 @@ async function processProceedWithRequestCase(
   const showRunBadge = typeof options.showRunBadge === "function"
     ? options.showRunBadge
     : async () => {};
+  const badgeTitle = String(options.badgeTitle || "SAP BTP PO Decision 自动化");
   const normalizedEntries = Array.isArray(entries) ? entries : [];
   const attemptErrors = [];
 
@@ -5230,6 +5556,7 @@ async function processProceedWithRequestCase(
           showRunBadge,
           completedRowCount: Number(options.completedRowCount || 0),
           totalRowCount: Number(options.totalRowCount || normalizedEntries.length),
+          badgeTitle,
         }
       );
       const rowResults = normalizedEntries.map((entry) => ({
@@ -5281,13 +5608,17 @@ async function processProceedWithRequestCase(
     } catch (error) {
       const errorMessage = error.message || "Proceed with Request action failed.";
       attemptErrors.push(errorMessage);
-      const retryScheduled = attempt < PROCEED_WITH_REQUEST_MAX_ATTEMPTS;
+      const submissionMayHaveOccurred = error.submissionMayHaveOccurred === true;
+      const retryScheduled =
+        !submissionMayHaveOccurred &&
+        attempt < PROCEED_WITH_REQUEST_MAX_ATTEMPTS;
       log("Proceed with Request action attempt failed.", {
         caseNumber,
         taskType: taskProfile.taskType,
         attempt,
         maxAttempts: PROCEED_WITH_REQUEST_MAX_ATTEMPTS,
         retryScheduled,
+        submissionMayHaveOccurred,
         error: errorMessage,
       });
       const retryMessage = retryScheduled
@@ -5303,18 +5634,21 @@ async function processProceedWithRequestCase(
         attempt,
         maxAttempts: PROCEED_WITH_REQUEST_MAX_ATTEMPTS,
         retryScheduled,
+        submissionMayHaveOccurred,
         error: errorMessage,
         progressCompletedCount: Number(options.completedRowCount || 0),
         progressTotalCount: Number(options.totalRowCount || normalizedEntries.length),
       };
       await showRunBadge(retryMessage, retryDetails).catch(() => {});
       await showAutomationBadge(openInAppRun.appPage, {
-        title: "SAP BTP PO Decision 自动化",
+        title: badgeTitle,
         message: retryMessage,
         details: retryDetails,
       }).catch(() => {});
       if (retryScheduled) {
         await pageWait(openInAppRun.appPage, 800);
+      } else if (submissionMayHaveOccurred) {
+        break;
       }
     }
   }
@@ -5339,6 +5673,7 @@ async function executeProceedWithRequestActionSequence(
   const showRunBadge = typeof options.showRunBadge === "function"
     ? options.showRunBadge
     : async () => {};
+  const badgeTitle = String(options.badgeTitle || "SAP BTP PO Decision 自动化");
   const initialWaitMs = Math.max(
     Number(actionSteps[0]?.waitTimeoutMs || 0),
     Math.min(Math.max(Number(timeoutMs) || 0, 30000), 120000)
@@ -5386,11 +5721,18 @@ async function executeProceedWithRequestActionSequence(
     };
     await showRunBadge(message, progressDetails).catch(() => {});
     await showAutomationBadge(appPage, {
-      title: "SAP BTP PO Decision 自动化",
+      title: badgeTitle,
       message,
       details: progressDetails,
     });
-    await match.locator.click({ timeout: Math.min(stepWaitMs, 30000) });
+    try {
+      await match.locator.click({ timeout: Math.min(stepWaitMs, 30000) });
+    } catch (error) {
+      if (step.id === "confirm-request") {
+        error.submissionMayHaveOccurred = true;
+      }
+      throw error;
+    }
     completedSteps.push({
       id: step.id,
       text: step.text,
@@ -5400,11 +5742,18 @@ async function executeProceedWithRequestActionSequence(
 
     const nextStep = actionSteps[stepIndex + 1];
     if (nextStep) {
-      await waitForExactTaskProfileActionStep(
-        appPage,
-        nextStep,
-        Math.max(10000, Math.min(Number(nextStep.waitTimeoutMs || timeoutMs), 120000))
-      );
+      try {
+        await waitForExactTaskProfileActionStep(
+          appPage,
+          nextStep,
+          Math.max(10000, Math.min(Number(nextStep.waitTimeoutMs || timeoutMs), 120000))
+        );
+      } catch (error) {
+        if (step.id === "confirm-request") {
+          error.submissionMayHaveOccurred = true;
+        }
+        throw error;
+      }
     } else {
       await waitForTaskProfileActionStepHidden(appPage, step, 30000);
     }
@@ -5426,11 +5775,7 @@ async function waitForVisibleTaskProfileActionStep(appPage, actionSteps, timeout
     }
     for (let index = actionSteps.length - 1; index >= 0; index -= 1) {
       const step = actionSteps[index];
-      const match = await findExactVisibleTextTarget(
-        appPage,
-        step.selectors,
-        step.text
-      );
+      const match = await findVisibleTaskProfileActionStep(appPage, step);
       if (match) {
         return { stepIndex: index, step, match };
       }
@@ -5457,12 +5802,61 @@ async function waitForTaskProfileActionStepHidden(appPage, step, timeoutMs) {
     if (isPageClosed(appPage)) {
       return true;
     }
-    return !(await findExactVisibleTextTarget(
-      appPage,
-      step.selectors,
-      step.text
-    ));
+    return !(await findVisibleTaskProfileActionStep(appPage, step));
   }, timeoutMs, 250);
+}
+
+async function findVisibleTaskProfileActionStep(appPage, step) {
+  if (step?.matchStrategy === "selector-only") {
+    const match = await firstVisibleTarget(appPage, step.selectors || []);
+    if (!match || !Array.isArray(step.requiredUi5TextTokens)) {
+      return match;
+    }
+    const dialogText = await readOriginalUi5DialogText(match.locator);
+    const normalizedDialogText = dialogText.toLocaleLowerCase("en-US");
+    const requiredTokensPresent = step.requiredUi5TextTokens.every((token) => {
+      return normalizedDialogText.includes(
+        String(token || "").toLocaleLowerCase("en-US")
+      );
+    });
+    return requiredTokensPresent ? { ...match, originalUi5DialogText: dialogText } : null;
+  }
+  return await findExactVisibleTextTarget(
+    appPage,
+    step?.selectors || [],
+    step?.text || ""
+  );
+}
+
+async function readOriginalUi5DialogText(locator) {
+  return await locator.evaluate((node) => {
+    const dialogNode = node.closest(".sapMDialog[role='dialog'], .sapMDialog");
+    if (!dialogNode) return "";
+    const core = window.sap?.ui?.getCore?.();
+    const dialogId = dialogNode.getAttribute("data-sap-ui") || dialogNode.id;
+    const rootControl = core?.byId?.(dialogId);
+    const values = [];
+    const visited = new Set();
+    const normalize = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+    const visit = (control, depth = 0) => {
+      if (!control || depth > 5 || visited.has(control)) return;
+      visited.add(control);
+      for (const getterName of ["getText", "getTitle", "getDescription"]) {
+        if (typeof control[getterName] !== "function") continue;
+        const value = normalize(control[getterName]());
+        if (value) values.push(value);
+      }
+      for (const collectionName of ["getContent", "getItems", "getButtons"]) {
+        if (typeof control[collectionName] !== "function") continue;
+        const children = control[collectionName]();
+        for (const child of Array.isArray(children) ? children : [children]) {
+          visit(child, depth + 1);
+        }
+      }
+    };
+    visit(rootControl);
+    return values.join(" ") || normalize(dialogNode.textContent);
+  }).catch(() => "");
 }
 
 function buildProceedWithRequestCaseFailure(
@@ -9700,7 +10094,10 @@ async function searchCaseNumber(page, caseNumber, options = {}) {
       attempt,
       maxAttempts
     );
-    const taskType = extractTaskCenterTaskType(
+    const matchedCaseRow = evaluation.pageMatchedCaseNumber
+      ? await findTaskCenterCaseRow(page, caseNumber, selectedTaskTypes)
+      : null;
+    const taskType = matchedCaseRow?.taskType || extractTaskCenterTaskType(
       evaluation.matchingRowText,
       caseNumber,
       selectedTaskTypes
@@ -9899,19 +10296,66 @@ async function findTaskCenterCaseRow(page, caseNumber, knownTaskTypes = []) {
         if (!await row.isVisible().catch(() => false)) continue;
         const rowText = normalizeSnippet(await row.innerText().catch(() => ""), 500);
         if (!taskCenterRowMatchesCaseNumber(rowText, caseNumber)) continue;
+        const rowId = await row.getAttribute("id").catch(() => "");
+        const originalTaskType = await readOriginalTaskCenterTaskType(
+          target,
+          rowId
+        );
         return {
           target,
           selector,
           row,
           rowIndex: index,
-          rowId: await row.getAttribute("id").catch(() => ""),
+          rowId,
           rowText,
-          taskType: extractTaskCenterTaskType(rowText, caseNumber, knownTaskTypes),
+          taskType: originalTaskType || extractTaskCenterTaskType(
+            rowText,
+            caseNumber,
+            knownTaskTypes
+          ),
         };
       }
     }
   }
   return null;
+}
+
+async function readOriginalTaskCenterTaskType(target, rowId) {
+  const bindingKey = extractTaskCenterRowBindingKey(rowId);
+  if (!bindingKey) return "";
+
+  const selector = `[id*='taskTypeNameStatus-${bindingKey}']`;
+  const candidates = target.locator(selector);
+  const count = await candidates.count().catch(() => 0);
+  for (let index = 0; index < Math.min(count, 10); index += 1) {
+    const candidate = candidates.nth(index);
+    if (!await candidate.isVisible().catch(() => false)) continue;
+    const taskType = await candidate.evaluate((node) => {
+      const normalize = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+      const controlId = node.getAttribute("data-sap-ui") || node.id;
+      const control = window.sap?.ui?.getCore?.()?.byId?.(controlId);
+      for (const getterName of ["getText", "getTitle", "getValue"]) {
+        if (typeof control?.[getterName] !== "function") continue;
+        const value = normalize(control[getterName]());
+        if (value) return value;
+      }
+      const bindingObject = control?.getBindingContext?.()?.getObject?.();
+      if (bindingObject && typeof bindingObject === "object") {
+        for (const key of [
+          "TaskDefinitionName",
+          "TaskDefinitionTitle",
+          "TaskType",
+          "taskType",
+        ]) {
+          const value = normalize(bindingObject[key]);
+          if (value) return value;
+        }
+      }
+      return normalize(node.textContent);
+    }).catch(() => "");
+    if (taskType) return normalizeTaskCenterTaskType(taskType);
+  }
+  return "";
 }
 
 async function waitForNoBlockingLayer(page, timeoutMs) {

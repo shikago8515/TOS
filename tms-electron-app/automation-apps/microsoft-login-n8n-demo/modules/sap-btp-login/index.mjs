@@ -3,6 +3,12 @@ import {
   applyGoogleChromeBrowserMetadata,
   createGoogleChromeBrowserRunOptions,
 } from "../../shared/google-chrome-browser-policy.mjs";
+import {
+  isProceedWithRequestUiSheetName,
+  PROCEED_WITH_REQUEST_UI_WORKFLOW_LABEL,
+  PROCEED_WITH_REQUEST_UI_WORKFLOW_MODE,
+  validateProceedWithRequestUiRows,
+} from "./proceed-with-request-ui-mode.mjs";
 
 export const moduleDefinition = {
   id: "sap-btp-login",
@@ -23,6 +29,19 @@ export function createSapBtpLoginHandler(deps) {
     moduleDefinition,
     runWorkflow: async ({ activeRun, rows, runOptions }) => {
       const chromeRunOptions = createGoogleChromeBrowserRunOptions(runOptions);
+      const proceedWithRequestUiMode = isProceedWithRequestUiSheetName(
+        rows?.sourceSheetName
+      );
+      if (proceedWithRequestUiMode) {
+        const validation = validateProceedWithRequestUiRows(rows);
+        if (!validation.ok) {
+          const error = new Error(validation.error);
+          error.statusCode = 400;
+          throw error;
+        }
+        chromeRunOptions.workflowMode = PROCEED_WITH_REQUEST_UI_WORKFLOW_MODE;
+        chromeRunOptions.workflowLabel = PROCEED_WITH_REQUEST_UI_WORKFLOW_LABEL;
+      }
       applyGoogleChromeBrowserMetadata(activeRun, chromeRunOptions);
       return deps.runLogin(rows, { ...chromeRunOptions, activeRun });
     },

@@ -30,7 +30,7 @@ export function buildTaskCenterCaseActionSelectors(rowId, control) {
 
   if (bindingKey) {
     selectors.push(
-      `button[id*='${ACTION_CONTROL_ID_MARKER}-${bindingKey}'][id$='${suffix}']`
+      `button[id$='${ACTION_CONTROL_ID_MARKER}-${bindingKey}${suffix}']`
     );
   }
 
@@ -48,6 +48,16 @@ export function buildTaskCenterCaseActionSelectors(rowId, control) {
   }
 
   return selectors;
+}
+
+export function buildTaskCenterOpenInAppMenuSelectors(rowId) {
+  const bindingKey = extractTaskCenterRowBindingKey(rowId);
+  if (!bindingKey) return [];
+
+  return [
+    `[id$='ResponseOptionsMenu-${bindingKey}-menuWrapper'] li[role='menuitem']`,
+    `[id$='ResponseOptionsMenu-${bindingKey}'] li[role='menuitem']`,
+  ];
 }
 
 async function firstVisibleLocator(root, selectors) {
@@ -85,6 +95,35 @@ export async function findTaskCenterCaseActionControl(matchedCaseRow, control) {
   if (!insideFrame) return null;
 
   return { ...insideFrame, target: matchedCaseRow.target, scope: "frame-binding" };
+}
+
+export async function findTaskCenterOpenInAppMenuItem(matchedCaseRow) {
+  if (!matchedCaseRow?.target) return null;
+  const rowId = matchedCaseRow.rowId
+    || await matchedCaseRow.row?.getAttribute("id").catch(() => "");
+  const selectors = buildTaskCenterOpenInAppMenuSelectors(rowId);
+
+  for (const selector of selectors) {
+    const candidates = matchedCaseRow.target.locator(selector);
+    const count = await candidates.count().catch(() => 0);
+    const enabledVisible = [];
+    for (let index = 0; index < Math.min(count, 10); index += 1) {
+      const candidate = candidates.nth(index);
+      if (!await candidate.isVisible().catch(() => false)) continue;
+      if (!await candidate.isEnabled().catch(() => true)) continue;
+      enabledVisible.push(candidate);
+    }
+    if (enabledVisible.length === 1) {
+      return {
+        target: matchedCaseRow.target,
+        selector,
+        locator: enabledVisible[0],
+        scope: "row-binding-menu-wrapper",
+      };
+    }
+  }
+
+  return null;
 }
 
 export async function claimTaskCenterCaseRowIfAvailable(matchedCaseRow) {
