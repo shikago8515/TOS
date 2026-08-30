@@ -285,6 +285,34 @@ class ProcessHistoryApiTests(unittest.TestCase):
 
         self.assertEqual(context.exception.status_code, 400)
 
+    def test_read_one_process_history_record_is_independent_from_list_pagination(self):
+        row = build_history_row({"record_id": "a" * 32})
+        with patch.object(
+            process_history_api,
+            "get_process_history_record",
+            return_value=row,
+        ) as get_record:
+            response = process_history_api.read_process_history_record("a" * 32)
+
+        get_record.assert_called_once_with("a" * 32)
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["record"]["id"], "a" * 32)
+        self.assertEqual(
+            response["record"]["resultDownloadPath"],
+            "/api/process-history/files/42/download",
+        )
+
+    def test_read_one_process_history_record_returns_404_when_missing(self):
+        with patch.object(
+            process_history_api,
+            "get_process_history_record",
+            return_value=None,
+        ):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.read_process_history_record("b" * 32)
+
+        self.assertEqual(context.exception.status_code, 404)
+
     def test_process_history_store_filters_person_time_and_downloadable_only(self):
         created_from = datetime(2026, 6, 1, 0, 0, 0)
         created_to = datetime(2026, 7, 1, 0, 0, 0)
@@ -368,11 +396,22 @@ class ProcessHistoryApiTests(unittest.TestCase):
             process_history_api,
             "get_object_response",
             return_value=response_obj,
-        ) as get_object:
+        ) as get_object, patch.object(
+            process_history_api,
+            "mark_process_history_file_availability_if_unchanged",
+            return_value=True,
+        ) as mark_available:
             response = process_history_api.download_process_history_result_file(42)
 
         get_file.assert_called_once_with(42)
         get_object.assert_called_once_with(row["bucket"], row["object_key"])
+        mark_available.assert_called_once_with(
+            42,
+            "available",
+            expected_status="unknown",
+            expected_checked_at=None,
+            scope=process_history_api.LEGACY_LOCAL_DATA_SCOPE,
+        )
         self.assertEqual(response.media_type, row["content_type"])
         self.assertIn("filename*=UTF-8''result.xlsx", response.headers["content-disposition"])
 
@@ -386,6 +425,17 @@ class ProcessHistoryApiTests(unittest.TestCase):
                 process_history_api.download_process_history_result_file(404)
 
         self.assertEqual(context.exception.status_code, 404)
+
+    def test_download_process_history_result_file_reports_database_outage(self):
+        with patch.object(
+            process_history_api,
+            "get_process_history_result_file",
+            side_effect=RuntimeError("mysql unavailable"),
+        ), patch.object(process_history_api.logger, "exception"):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.download_process_history_result_file(42)
+
+        self.assertEqual(context.exception.status_code, 503)
 
     def test_download_process_history_result_file_reports_storage_failure(self):
         row = {
@@ -475,7 +525,7 @@ class ProcessHistoryApiTests(unittest.TestCase):
             response = process_history_api.save_process_history_result_file(
                 moduleId="jessca",
                 requestId="req-remote-1",
-                originalFilename="../result.xlsx",
+                originalFilename="result.xlsx",
                 moduleName="Jessica",
                 status="success",
                 durationMs=1234,
@@ -499,6 +549,7 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(history_record["module_name"], "Jessica")
         self.assertEqual(history_record["input_files"], ["source.xlsx"])
         self.assertEqual(history_record["summary"], [{"label": "Rows", "value": "18"}])
+        self.assertTrue(store_file.call_args.kwargs["allow_existing_tenant_actor"])
         self.assertTrue(response["ok"])
         self.assertEqual(response["history_id"], "req-remote-1")
         self.assertEqual(response["result_download_path"], "/api/process-history/files/84/download")
@@ -548,6 +599,7 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(scope.user_id, user_id)
         self.assertEqual(scope.username, "jane")
         self.assertEqual(scope.visibility, "tenant")
+        self.assertTrue(store_file.call_args.kwargs["allow_existing_tenant_actor"])
 
     def test_save_failure_uses_scope_bound_to_archive_writer(self):
         tenant_id = "61e7980c-6616-47ec-a8fc-83d44d33ae67"
@@ -595,6 +647,7 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(scope.user_id, user_id)
         self.assertEqual(scope.username, "jane")
         self.assertEqual(scope.visibility, "tenant")
+        self.assertTrue(failure_kwargs["allow_existing_tenant_actor"])
         self.assertTrue(response["ok"])
         self.assertEqual(response["record"]["status"], "error")
 
@@ -870,6 +923,191 @@ class ProcessHistoryApiTests(unittest.TestCase):
                 )
 
         self.assertEqual(context.exception.status_code, 503)
+
+    def test_result_archive_content_conflict_is_a_permanent_409(self):
+        upload = FakeUpload("result.xlsx")
+        conflict = process_history_api.ProcessHistoryArchiveConflictError(
+            "同一 archiveKey 已归档不同内容。"
+        )
+        with patch.dict(
+            os.environ,
+            {"TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token"},
+            clear=True,
+        ), patch.object(
+            process_history_api,
+            "store_uploaded_process_result_file",
+            side_effect=conflict,
+        ):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.save_process_history_result_file(
+                    moduleId="jane",
+                    requestId="a" * 32,
+                    originalFilename="result.xlsx",
+                    archiveKey="b" * 32,
+                    moduleName="Jane",
+                    status="success",
+                    durationMs=0,
+                    message="",
+                    inputFiles="[]",
+                    outputFile="result.xlsx",
+                    summary="[]",
+                    createdAt=None,
+                    contentType="",
+                    file=upload,
+                    history_write_token="server-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_result_archive_tombstone_is_a_permanent_conflict(self):
+        upload = FakeUpload("result.xlsx")
+        with patch.dict(
+            os.environ,
+            {"TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token"},
+            clear=True,
+        ), patch.object(
+            process_history_api,
+            "store_uploaded_process_result_file",
+            side_effect=process_history_api.ProcessHistoryRecordDeletedError(
+                "deleted"
+            ),
+        ):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.save_process_history_result_file(
+                    moduleId="jane",
+                    requestId="a" * 32,
+                    originalFilename="result.xlsx",
+                    moduleName="Jane",
+                    status="success",
+                    durationMs=0,
+                    message="",
+                    inputFiles="[]",
+                    outputFile="result.xlsx",
+                    summary="[]",
+                    createdAt=None,
+                    contentType="",
+                    file=upload,
+                    history_write_token="server-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_archive_job_status_retry_and_readiness_endpoints_delegate_safely(self):
+        status = {
+            "request_id": "a" * 32,
+            "status": "retry_wait",
+            "message": "后台将自动重试",
+            "history_warnings": [],
+        }
+        readiness = {
+            "mode": "remote",
+            "ready": False,
+            "worker": "running",
+            "queued_count": 2,
+            "oldest_job_at": "2026-08-30T01:02:03+00:00",
+            "issue_code": "archive_config_incomplete",
+        }
+        with patch.object(
+            process_history_api,
+            "get_process_history_archive_job",
+            return_value=status,
+        ) as get_status, patch.object(
+            process_history_api,
+            "retry_process_history_archive_job",
+            return_value={**status, "status": "queued"},
+        ) as retry_status, patch.object(
+            process_history_api,
+            "process_history_archive_readiness",
+            return_value=readiness,
+        ):
+            read_response = process_history_api.read_process_history_archive_job("a" * 32)
+            retry_response = process_history_api.retry_process_history_archive("a" * 32)
+            readiness_response = process_history_api.read_process_history_archive_readiness()
+
+        self.assertEqual(read_response["status"], "retry_wait")
+        self.assertEqual(retry_response["status"], "queued")
+        self.assertEqual(readiness_response, {"ok": True, **readiness})
+        get_status.assert_called_once()
+        retry_status.assert_called_once()
+
+    def test_download_marks_confirmed_missing_object_and_returns_404(self):
+        row = {
+            "id": 42,
+            "bucket": "tos-results",
+            "object_key": "process-results/missing.xlsx",
+            "original_filename": "missing.xlsx",
+            "availability_status": "unknown",
+        }
+        with patch.object(
+            process_history_api,
+            "get_process_history_result_file",
+            return_value=row,
+        ), patch.object(
+            process_history_api,
+            "get_object_response",
+            side_effect=process_history_api.ObjectStorageNotFoundError("missing"),
+        ), patch.object(
+            process_history_api,
+            "mark_process_history_file_availability_if_unchanged",
+            return_value=True,
+        ) as mark_missing:
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.download_process_history_result_file(42)
+
+        self.assertEqual(context.exception.status_code, 404)
+        mark_missing.assert_called_once_with(
+            42,
+            "missing",
+            "object_not_found",
+            expected_status="unknown",
+            expected_checked_at=None,
+            scope=process_history_api.LEGACY_LOCAL_DATA_SCOPE,
+        )
+
+    def test_download_does_not_mark_missing_when_object_storage_is_unavailable(self):
+        row = {
+            "id": 42,
+            "bucket": "tos-results",
+            "object_key": "process-results/result.xlsx",
+            "original_filename": "result.xlsx",
+            "availability_status": "unknown",
+        }
+        with patch.object(
+            process_history_api,
+            "get_process_history_result_file",
+            return_value=row,
+        ), patch.object(
+            process_history_api,
+            "get_object_response",
+            side_effect=process_history_api.ObjectStorageUnavailableError("offline"),
+        ), patch.object(
+            process_history_api,
+            "mark_process_history_file_availability_if_unchanged",
+        ) as mark_availability, patch.object(process_history_api.logger, "exception"):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.download_process_history_result_file(42)
+
+        self.assertEqual(context.exception.status_code, 503)
+        mark_availability.assert_not_called()
+
+    def test_result_file_upload_rejects_path_traversal_before_storage(self):
+        upload = FakeUpload("result.xlsx")
+        with patch.dict(
+            os.environ,
+            {"TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token"},
+            clear=True,
+        ), patch.object(process_history_api, "store_uploaded_process_result_file") as store_file:
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.save_process_history_result_file(
+                    moduleId="jane",
+                    requestId="a" * 32,
+                    originalFilename="../result.xlsx",
+                    file=upload,
+                    history_write_token="server-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 400)
+        store_file.assert_not_called()
 
 
 def build_history_row(overrides=None):

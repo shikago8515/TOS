@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Callable, Iterator, TypeVar
 
 from utils.request_identity import DataScope, can_access_legacy_unscoped_data
@@ -24,6 +24,10 @@ _DEFAULT_DATABASE = object()
 _T = TypeVar("_T")
 _mysql_pools_lock = threading.Lock()
 _mysql_pools: dict[tuple[Any, ...], "_MySqlConnectionPool"] = {}
+
+
+class ProcessHistoryRecordDeletedError(ValueError):
+    """处理历史编号已有删除墓碑，后台任务不得重新写回。"""
 
 
 @dataclass(slots=True)
@@ -801,6 +805,42 @@ DOWNLOAD_CENTER_RETENTION_INDEXES = (
         ("artifact_refs_synced_at", "updated_at"),
     ),
 )
+PROCESS_HISTORY_FILE_STATE_MIGRATION_KEY = "20260830_process_history_file_state"
+PROCESS_HISTORY_FILE_STATE_COLUMNS = (
+    (
+        "tos_activity_files",
+        "archive_key",
+        "CHAR(32) NULL COMMENT '处理结果归档幂等键'",
+    ),
+    (
+        "tos_activity_files",
+        "availability_status",
+        "VARCHAR(16) NOT NULL DEFAULT 'unknown' COMMENT '对象可用性状态'",
+    ),
+    (
+        "tos_activity_files",
+        "availability_checked_at",
+        "DATETIME NULL COMMENT '最近一次对象可用性核对时间'",
+    ),
+    (
+        "tos_activity_files",
+        "unavailable_reason",
+        "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '对象不可用的脱敏原因'",
+    ),
+)
+PROCESS_HISTORY_FILE_STATE_INDEXES = (
+    (
+        "tos_activity_files",
+        "idx_tos_activity_file_available",
+        ("activity_id", "file_role", "storage_provider", "availability_status", "file_id"),
+    ),
+)
+PROCESS_HISTORY_FILE_ARCHIVE_UNIQUE_INDEX = "uq_tos_activity_file_archive"
+
+
+PROCESS_HISTORY_FILE_AVAILABILITY_STATUSES = frozenset(
+    {"unknown", "available", "missing", "superseded"}
+)
 
 
 def _apply_schema_migrations(cursor: Any) -> None:
@@ -836,6 +876,7 @@ def _apply_schema_migrations(cursor: Any) -> None:
         columns=DOWNLOAD_CENTER_RETENTION_COLUMNS,
         indexes=DOWNLOAD_CENTER_RETENTION_INDEXES,
     )
+    apply_process_history_file_state_migration(cursor)
     apply_credential_tenant_unique_migration(cursor)
 
 
@@ -859,7 +900,9 @@ def assert_activity_not_deleted(cursor: Any, activity_id: str) -> None:
         (normalized_id,),
     )
     if cursor.fetchone():
-        raise ValueError("执行记录已被管理员删除，请使用新的执行编号重新运行。")
+        raise ProcessHistoryRecordDeletedError(
+            "执行记录已被管理员删除，请使用新的执行编号重新运行。"
+        )
 
 
 @contextmanager
@@ -971,6 +1014,54 @@ def apply_credential_tenant_unique_migration(cursor: Any) -> bool:
     cursor.execute(
         "INSERT IGNORE INTO tos_schema_migrations (migration_key) VALUES (%s)",
         (CREDENTIAL_TENANT_UNIQUE_MIGRATION_KEY,),
+    )
+    return True
+
+
+def apply_process_history_file_state_migration(cursor: Any) -> bool:
+    """为历史结果文件补充幂等键和可用性状态，兼容已有数据。"""
+
+    cursor.execute(
+        "SELECT migration_key FROM tos_schema_migrations WHERE migration_key = %s",
+        (PROCESS_HISTORY_FILE_STATE_MIGRATION_KEY,),
+    )
+    if cursor.fetchone():
+        return False
+
+    for table_name, column_name, column_definition in PROCESS_HISTORY_FILE_STATE_COLUMNS:
+        if _schema_column_exists(cursor, table_name, column_name):
+            continue
+        cursor.execute(
+            f"ALTER TABLE `{_escape_identifier(table_name)}` "
+            f"ADD COLUMN `{_escape_identifier(column_name)}` {column_definition}"
+        )
+
+    for table_name, index_name, index_columns in PROCESS_HISTORY_FILE_STATE_INDEXES:
+        if _schema_index_exists(cursor, table_name, index_name):
+            continue
+        quoted_columns = ", ".join(
+            f"`{_escape_identifier(column_name)}`"
+            for column_name in index_columns
+        )
+        cursor.execute(
+            f"ALTER TABLE `{_escape_identifier(table_name)}` "
+            f"ADD INDEX `{_escape_identifier(index_name)}` ({quoted_columns})"
+        )
+
+    if not _schema_index_exists(
+        cursor,
+        "tos_activity_files",
+        PROCESS_HISTORY_FILE_ARCHIVE_UNIQUE_INDEX,
+    ):
+        cursor.execute(
+            "ALTER TABLE `tos_activity_files` "
+            f"ADD UNIQUE INDEX `{PROCESS_HISTORY_FILE_ARCHIVE_UNIQUE_INDEX}` "
+            "(`activity_id`, `file_role`, `archive_key`)"
+        )
+
+    cursor.execute(
+        "INSERT IGNORE INTO tos_schema_migrations (migration_key) VALUES (%s)",
+        (PROCESS_HISTORY_FILE_STATE_MIGRATION_KEY,),
     )
     return True
 
@@ -2160,10 +2251,180 @@ def upsert_process_history_record(
     *,
     preserve_existing_details: bool = False,
     scope: DataScope | None = None,
+    allow_existing_tenant_actor: bool = False,
 ) -> dict[str, Any]:
     ensure_schema()
+    module = get_tos_module(record["module_id"]) or {}
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            _upsert_process_history_record_in_transaction(
+                cursor,
+                record,
+                module=module,
+                preserve_existing_details=preserve_existing_details,
+                scope=scope,
+                include_local_path_file=True,
+                allow_existing_tenant_actor=allow_existing_tenant_actor,
+            )
+        connection.commit()
+    read_scope = scope
+    if allow_existing_tenant_actor and scope and not scope.is_legacy_all:
+        read_scope = DataScope(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            username=scope.username,
+            permissions=scope.permissions,
+            visibility="shared",
+        )
+    return get_process_history_record(record["record_id"], read_scope) or {}
+
+
+def assert_process_history_write_scope(
+    record_id: str,
+    scope: DataScope | None,
+    *,
+    allow_existing_tenant_actor: bool = False,
+) -> None:
+    """在对象上传前预检已有 activity 的租户和服务账号绑定。"""
+
+    normalized_record_id = str(record_id or "").strip()
+    if not normalized_record_id:
+        raise ValueError("执行记录编号不能为空。")
+    if scope is not None and not scope.is_legacy_all and (
+        not scope.tenant_id or not scope.user_id
+    ):
+        raise ValueError("生产数据范围缺少 tenant_id 或 user_id。")
+
+    ensure_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT activity_id
+                FROM tos_activity_deletion_tombstones
+                WHERE activity_id = %s
+                LIMIT 1
+                """,
+                (normalized_record_id,),
+            )
+            if cursor.fetchone():
+                raise ProcessHistoryRecordDeletedError(
+                    "执行记录已被管理员删除，请使用新的执行编号重新运行。"
+                )
+            if scope is None or scope.is_legacy_all:
+                return
+            cursor.execute(
+                """
+                SELECT tenant_id, actor_user_id
+                FROM tos_activity_records
+                WHERE activity_id = %s
+                LIMIT 1
+                """,
+                (normalized_record_id,),
+            )
+            _assert_process_history_scope_matches(
+                cursor.fetchone(),
+                tenant_id=str(scope.tenant_id or ""),
+                actor_user_id=str(scope.user_id or ""),
+                allow_actor_mismatch=allow_existing_tenant_actor,
+            )
+
+
+def upsert_process_history_with_result_file(
+    record: dict[str, Any],
+    file_record: dict[str, Any],
+    *,
+    preserve_existing_details: bool = False,
+    scope: DataScope | None = None,
+    allow_existing_tenant_actor: bool = False,
+) -> dict[str, Any]:
+    """在一个事务内写入处理记录及其幂等结果文件索引。"""
+
+    ensure_schema()
+    module = get_tos_module(record["module_id"]) or {}
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            result_file = upsert_process_history_with_result_file_in_transaction(
+                cursor,
+                record,
+                file_record,
+                module=module,
+                preserve_existing_details=preserve_existing_details,
+                scope=scope,
+                allow_existing_tenant_actor=allow_existing_tenant_actor,
+            )
+        connection.commit()
+    return result_file
+
+
+def upsert_process_history_with_result_file_in_transaction(
+    cursor: Any,
+    record: dict[str, Any],
+    file_record: dict[str, Any],
+    *,
+    module: dict[str, Any],
+    preserve_existing_details: bool = False,
+    scope: DataScope | None = None,
+    allow_existing_tenant_actor: bool = False,
+) -> dict[str, Any]:
+    """在调用方持有的事务内原子写活动记录与结果文件。"""
+
+    record_id = str(record.get("record_id") or "").strip()
+    file_request_id = str(file_record.get("request_id") or "").strip()
+    if not record_id or file_request_id != record_id:
+        raise ValueError("处理记录与结果文件必须使用相同的 request_id。")
+    _upsert_process_history_record_in_transaction(
+        cursor,
+        record,
+        module=module,
+        preserve_existing_details=preserve_existing_details,
+        scope=scope,
+        include_local_path_file=False,
+        allow_existing_tenant_actor=allow_existing_tenant_actor,
+    )
+    return _upsert_process_result_file_in_transaction(cursor, file_record)
+
+
+def get_process_history_result_file_by_archive_key(
+    request_id: str,
+    archive_key: str,
+) -> dict[str, Any] | None:
+    """用短查询读取已存在的幂等结果文件索引。"""
+
+    normalized_archive_key = _normalize_process_history_archive_key(archive_key)
+    ensure_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT file_id AS id, activity_id AS request_id, file_role,
+                       bucket, object_key, file_name AS original_filename,
+                       content_type, file_size, sha256, archive_key,
+                       availability_status, availability_checked_at, unavailable_reason,
+                       created_at, UNIX_TIMESTAMP(created_at) AS created_at_epoch
+                FROM tos_activity_files
+                WHERE activity_id = %s
+                  AND file_role = 'result_file'
+                  AND archive_key = %s
+                LIMIT 1
+                """,
+                (str(request_id or "").strip(), normalized_archive_key),
+            )
+            row = cursor.fetchone()
+    return row or None
+
+
+def _upsert_process_history_record_in_transaction(
+    cursor: Any,
+    record: dict[str, Any],
+    *,
+    module: dict[str, Any],
+    preserve_existing_details: bool,
+    scope: DataScope | None,
+    include_local_path_file: bool,
+    allow_existing_tenant_actor: bool = False,
+) -> None:
     module_id = record["module_id"]
-    module = get_tos_module(module_id) or {}
     status = record.get("status", "success")
     output_file = record.get("output_file", "")
     metadata = {
@@ -2174,102 +2435,118 @@ def upsert_process_history_record(
     tenant_id = scope.tenant_id if scope and not scope.is_legacy_all else record.get("tenant_id")
     actor_user_id = scope.user_id if scope and not scope.is_legacy_all else record.get("actor_user_id")
     actor_username = scope.username if scope else str(record.get("actor_username_snapshot") or "")
-    with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            assert_activity_not_deleted(cursor, record["record_id"])
-            cursor.execute(
-                """
-                SELECT tenant_id, actor_user_id
-                FROM tos_activity_records
-                WHERE activity_id = %s
-                FOR UPDATE
-                """,
-                (record["record_id"],),
-            )
-            existing_scope = cursor.fetchone()
-            if scope and not scope.is_legacy_all and existing_scope:
-                if (
-                    str(existing_scope.get("tenant_id") or "") != str(tenant_id or "")
-                    or str(existing_scope.get("actor_user_id") or "") != str(actor_user_id or "")
-                ):
-                    raise PermissionError("执行记录编号已属于其他数据范围。")
-            cursor.execute(
-                """
-                INSERT INTO tos_activity_records
-                  (activity_id, module_id, person_id, activity_type, activity_name,
-                   status, status_label, message, technical_message, metadata_json,
-                   duration_ms, created_at, source_system,
-                   tenant_id, actor_user_id, actor_username_snapshot)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s)
-                ON DUPLICATE KEY UPDATE
-                  module_id = VALUES(module_id),
-                  person_id = VALUES(person_id),
-                  activity_type = VALUES(activity_type),
-                  activity_name = VALUES(activity_name),
-                  status_label = IF(
-                    %s AND LOWER(status) IN ('success', 'failed', 'error', 'dead'),
-                    status_label,
-                    VALUES(status_label)
-                  ),
-                  status = IF(
-                    %s AND LOWER(status) IN ('success', 'failed', 'error', 'dead'),
-                    status,
-                    VALUES(status)
-                  ),
-                  duration_ms = IF(%s, duration_ms, VALUES(duration_ms)),
-                  message = IF(%s, message, VALUES(message)),
-                  technical_message = IF(%s, technical_message, VALUES(technical_message)),
-                  metadata_json = IF(%s, metadata_json, VALUES(metadata_json)),
-                  created_at = IF(%s, created_at, VALUES(created_at)),
-                  updated_at = CURRENT_TIMESTAMP
-                """,
-                (
-                    record["record_id"],
-                    module_id,
-                    module.get("person_id") or _owner_key_for_module(module_id),
-                    module.get("module_type") or "excel",
-                    record.get("module_name") or module.get("module_name") or module_id,
-                    status,
-                    _activity_status_label(status),
-                    record.get("message", ""),
-                    record.get("message", ""),
-                    json.dumps(metadata, ensure_ascii=False),
-                    max(0, int(record.get("duration_ms") or 0)),
-                    record.get("created_at"),
-                    record.get("source_system") or "frontend.process-history",
-                    tenant_id,
-                    actor_user_id,
-                    actor_username,
-                    preserve_existing_details,
-                    preserve_existing_details,
-                    preserve_existing_details,
-                    preserve_existing_details,
-                    preserve_existing_details,
-                    preserve_existing_details,
-                    preserve_existing_details,
-                ),
-            )
-            if output_file:
-                cursor.execute(
-                    """
-                    INSERT INTO tos_activity_files
-                      (activity_id, file_role, file_role_label, storage_provider,
-                       object_key, file_name, created_at)
-                    VALUES (%s, 'result_file', '结果文件', 'local-path', %s, %s, %s)
-                    ON DUPLICATE KEY UPDATE
-                      object_key = VALUES(object_key),
-                      file_name = VALUES(file_name)
-                    """,
-                    (
-                        record["record_id"],
-                        output_file,
-                        _read_file_name(output_file),
-                        record.get("created_at"),
-                    ),
-                )
-        connection.commit()
-    return get_process_history_record(record["record_id"], scope) or {}
+
+    assert_activity_not_deleted(cursor, record["record_id"])
+    cursor.execute(
+        """
+        SELECT tenant_id, actor_user_id
+        FROM tos_activity_records
+        WHERE activity_id = %s
+        FOR UPDATE
+        """,
+        (record["record_id"],),
+    )
+    existing_scope = cursor.fetchone()
+    if scope and not scope.is_legacy_all and existing_scope:
+        _assert_process_history_scope_matches(
+            existing_scope,
+            tenant_id=str(tenant_id or ""),
+            actor_user_id=str(actor_user_id or ""),
+            allow_actor_mismatch=allow_existing_tenant_actor,
+        )
+    cursor.execute(
+        """
+        INSERT INTO tos_activity_records
+          (activity_id, module_id, person_id, activity_type, activity_name,
+           status, status_label, message, technical_message, metadata_json,
+           duration_ms, created_at, source_system,
+           tenant_id, actor_user_id, actor_username_snapshot)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+          module_id = VALUES(module_id),
+          person_id = VALUES(person_id),
+          activity_type = VALUES(activity_type),
+          activity_name = VALUES(activity_name),
+          status_label = IF(
+            %s AND LOWER(status) IN ('success', 'failed', 'error', 'dead'),
+            status_label,
+            VALUES(status_label)
+          ),
+          status = IF(
+            %s AND LOWER(status) IN ('success', 'failed', 'error', 'dead'),
+            status,
+            VALUES(status)
+          ),
+          duration_ms = IF(%s, duration_ms, VALUES(duration_ms)),
+          message = IF(%s, message, VALUES(message)),
+          technical_message = IF(%s, technical_message, VALUES(technical_message)),
+          metadata_json = IF(%s, metadata_json, VALUES(metadata_json)),
+          created_at = IF(%s, created_at, VALUES(created_at)),
+          updated_at = CURRENT_TIMESTAMP
+        """,
+        (
+            record["record_id"],
+            module_id,
+            module.get("person_id") or _owner_key_for_module(module_id),
+            module.get("module_type") or "excel",
+            record.get("module_name") or module.get("module_name") or module_id,
+            status,
+            _activity_status_label(status),
+            record.get("message", ""),
+            record.get("message", ""),
+            json.dumps(metadata, ensure_ascii=False),
+            max(0, int(record.get("duration_ms") or 0)),
+            record.get("created_at"),
+            record.get("source_system") or "frontend.process-history",
+            tenant_id,
+            actor_user_id,
+            actor_username,
+            preserve_existing_details,
+            preserve_existing_details,
+            preserve_existing_details,
+            preserve_existing_details,
+            preserve_existing_details,
+            preserve_existing_details,
+            preserve_existing_details,
+        ),
+    )
+    if include_local_path_file and output_file:
+        cursor.execute(
+            """
+            INSERT INTO tos_activity_files
+              (activity_id, file_role, file_role_label, storage_provider,
+               object_key, file_name, created_at)
+            VALUES (%s, 'result_file', '结果文件', 'local-path', %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+              object_key = VALUES(object_key),
+              file_name = VALUES(file_name)
+            """,
+            (
+                record["record_id"],
+                output_file,
+                _read_file_name(output_file),
+                record.get("created_at"),
+            ),
+        )
+
+
+def _assert_process_history_scope_matches(
+    existing_scope: dict[str, Any] | None,
+    *,
+    tenant_id: str,
+    actor_user_id: str,
+    allow_actor_mismatch: bool = False,
+) -> None:
+    if not existing_scope:
+        return
+    if str(existing_scope.get("tenant_id") or "") != str(tenant_id or ""):
+        raise PermissionError("执行记录编号已属于其他数据范围。")
+    if (
+        not allow_actor_mismatch
+        and str(existing_scope.get("actor_user_id") or "") != str(actor_user_id or "")
+    ):
+        raise PermissionError("执行记录编号已属于其他数据范围。")
 
 
 def get_process_history_record(
@@ -2293,12 +2570,20 @@ def get_process_history_record(
                        af.content_type AS result_file_content_type,
                        af.file_size AS result_file_size,
                        af.sha256 AS result_file_sha256,
+                       af.availability_status AS result_file_availability_status,
+                       af.availability_checked_at AS result_file_availability_checked_at,
+                       af.unavailable_reason AS result_file_unavailable_reason,
                        ar.created_at, ar.updated_at
                 FROM tos_activity_records ar
                 LEFT JOIN tos_activity_files af
-                  ON af.activity_id = ar.activity_id
-                 AND af.file_role = 'result_file'
-                 AND af.storage_provider = 'minio'
+                  ON af.file_id = (
+                    SELECT MAX(af_candidate.file_id)
+                    FROM tos_activity_files af_candidate
+                    WHERE af_candidate.activity_id = ar.activity_id
+                      AND af_candidate.file_role = 'result_file'
+                      AND af_candidate.storage_provider = 'minio'
+                      AND af_candidate.availability_status IN ('unknown', 'available')
+                  )
                 WHERE ar.activity_id = %s AND ar.activity_type <> 'automation'
                   {scope_sql}
                 LIMIT 1
@@ -2349,12 +2634,20 @@ def list_process_history_records(
                        af_download.content_type AS result_file_content_type,
                        af_download.file_size AS result_file_size,
                        af_download.sha256 AS result_file_sha256,
+                       af_download.availability_status AS result_file_availability_status,
+                       af_download.availability_checked_at AS result_file_availability_checked_at,
+                       af_download.unavailable_reason AS result_file_unavailable_reason,
                        ar.created_at, ar.updated_at
                 FROM tos_activity_records ar
                 LEFT JOIN tos_activity_files af_download
-                  ON af_download.activity_id = ar.activity_id
-                 AND af_download.file_role = 'result_file'
-                 AND af_download.storage_provider = 'minio'
+                  ON af_download.file_id = (
+                    SELECT MAX(af_candidate.file_id)
+                    FROM tos_activity_files af_candidate
+                    WHERE af_candidate.activity_id = ar.activity_id
+                      AND af_candidate.file_role = 'result_file'
+                      AND af_candidate.storage_provider = 'minio'
+                      AND af_candidate.availability_status IN ('unknown', 'available')
+                  )
                 {where_clause}
                 ORDER BY ar.created_at DESC, ar.id DESC
                 LIMIT %s OFFSET %s
@@ -2392,9 +2685,14 @@ def count_process_history_records(
                 SELECT COUNT(DISTINCT ar.activity_id) AS total
                 FROM tos_activity_records ar
                 LEFT JOIN tos_activity_files af_download
-                  ON af_download.activity_id = ar.activity_id
-                 AND af_download.file_role = 'result_file'
-                 AND af_download.storage_provider = 'minio'
+                  ON af_download.file_id = (
+                    SELECT MAX(af_candidate.file_id)
+                    FROM tos_activity_files af_candidate
+                    WHERE af_candidate.activity_id = ar.activity_id
+                      AND af_candidate.file_role = 'result_file'
+                      AND af_candidate.storage_provider = 'minio'
+                      AND af_candidate.availability_status IN ('unknown', 'available')
+                  )
                 {where_clause}
                 """,
                 tuple(params),
@@ -2449,6 +2747,7 @@ def _build_process_history_filters(
     if downloadable_only:
         conditions.append("af_download.file_role = 'result_file'")
         conditions.append("af_download.storage_provider = 'minio'")
+        conditions.append("af_download.availability_status IN ('unknown', 'available')")
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     return where_clause, params
 
@@ -2636,66 +2935,499 @@ def insert_process_result_file(file_record: dict[str, Any]) -> dict[str, Any]:
     ensure_schema()
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
-            assert_activity_not_deleted(cursor, file_record["request_id"])
+            row = _upsert_process_result_file_in_transaction(cursor, file_record)
+        connection.commit()
+    return row or {}
+
+
+def _upsert_process_result_file_in_transaction(
+    cursor: Any,
+    file_record: dict[str, Any],
+) -> dict[str, Any]:
+    request_id = str(file_record.get("request_id") or "").strip()
+    if not request_id:
+        raise ValueError("处理结果文件缺少 request_id。")
+    archive_key = _normalize_process_history_archive_key(file_record.get("archive_key"))
+    availability_status, unavailable_reason = _normalize_process_history_file_availability(
+        file_record.get("availability_status") or "available",
+        file_record.get("unavailable_reason") or "",
+    )
+    checked_at = file_record.get("availability_checked_at")
+    if checked_at is None and availability_status != "unknown":
+        checked_at = datetime.now(UTC).replace(tzinfo=None)
+
+    assert_activity_not_deleted(cursor, request_id)
+    cursor.execute(
+        """
+        INSERT INTO tos_activity_files
+          (activity_id, file_role, file_role_label, storage_provider,
+           bucket, object_key, file_name, content_type, file_size, sha256,
+           archive_key, availability_status, availability_checked_at, unavailable_reason)
+        VALUES (%s, 'result_file', '结果文件', 'minio', %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+          file_id = LAST_INSERT_ID(file_id),
+          bucket = IF(archive_key IS NULL, VALUES(bucket), bucket),
+          object_key = IF(archive_key IS NULL, VALUES(object_key), object_key),
+          file_name = IF(archive_key IS NULL, VALUES(file_name), file_name),
+          content_type = IF(archive_key IS NULL, VALUES(content_type), content_type),
+          file_size = IF(archive_key IS NULL, VALUES(file_size), file_size),
+          sha256 = IF(archive_key IS NULL, VALUES(sha256), sha256),
+          archive_key = COALESCE(VALUES(archive_key), archive_key),
+          availability_status = VALUES(availability_status),
+          availability_checked_at = VALUES(availability_checked_at),
+          unavailable_reason = VALUES(unavailable_reason)
+        """,
+        (
+            request_id,
+            file_record["bucket"],
+            file_record["object_key"],
+            file_record.get("original_filename", ""),
+            file_record.get("content_type", ""),
+            max(0, int(file_record.get("file_size") or 0)),
+            str(file_record.get("sha256") or ""),
+            archive_key,
+            availability_status,
+            checked_at,
+            unavailable_reason,
+        ),
+    )
+    file_id = int(cursor.lastrowid or 0)
+    if not file_id:
+        if archive_key:
             cursor.execute(
                 """
-                INSERT INTO tos_activity_files
-                  (activity_id, file_role, file_role_label, storage_provider,
-                   bucket, object_key, file_name, content_type, file_size, sha256)
-                VALUES (%s, 'result_file', '结果文件', 'minio', %s, %s, %s, %s, %s, %s)
-                ON DUPLICATE KEY UPDATE
-                  bucket = VALUES(bucket),
-                  object_key = VALUES(object_key),
-                  file_name = VALUES(file_name),
-                  content_type = VALUES(content_type),
-                  file_size = VALUES(file_size),
-                  sha256 = VALUES(sha256)
+                SELECT file_id AS id
+                FROM tos_activity_files
+                WHERE activity_id = %s
+                  AND file_role = 'result_file'
+                  AND archive_key = %s
+                LIMIT 1
+                """,
+                (request_id, archive_key),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT file_id AS id
+                FROM tos_activity_files
+                WHERE activity_id = %s
+                  AND file_role = 'result_file'
+                  AND object_key = %s
+                  AND file_name = %s
+                LIMIT 1
                 """,
                 (
-                    file_record["request_id"],
-                    file_record["bucket"],
+                    request_id,
                     file_record["object_key"],
                     file_record.get("original_filename", ""),
-                    file_record.get("content_type", ""),
-                    file_record.get("file_size", 0),
-                    file_record.get("sha256", ""),
                 ),
             )
-            file_id = cursor.lastrowid
-            if not file_id:
+        existing = cursor.fetchone() or {}
+        file_id = int(existing.get("id") or 0)
+    cursor.execute(
+        """
+        SELECT file_id AS id, activity_id AS request_id, file_role,
+               bucket, object_key, file_name AS original_filename,
+               content_type, file_size, sha256, archive_key,
+               availability_status, availability_checked_at, unavailable_reason,
+               created_at, UNIX_TIMESTAMP(created_at) AS created_at_epoch
+        FROM tos_activity_files
+        WHERE file_id = %s
+        LIMIT 1
+        """,
+        (file_id,),
+    )
+    return cursor.fetchone() or {}
+
+
+def _normalize_process_history_archive_key(value: object) -> str | None:
+    archive_key = str(value or "").strip().lower()
+    if not archive_key:
+        return None
+    if not re.fullmatch(r"[a-f0-9]{32}", archive_key):
+        raise ValueError("archive_key 必须是 32 位小写十六进制字符串。")
+    return archive_key
+
+
+def _normalize_process_history_file_availability(
+    status: object,
+    reason: object = "",
+) -> tuple[str, str]:
+    normalized_status = str(status or "").strip().lower()
+    if normalized_status not in PROCESS_HISTORY_FILE_AVAILABILITY_STATUSES:
+        raise ValueError("结果文件可用性状态无效。")
+    normalized_reason = str(reason or "").strip()[:255]
+    if normalized_status in {"unknown", "available"}:
+        normalized_reason = ""
+    return normalized_status, normalized_reason
+
+
+def mark_process_history_file_availability(
+    file_id: int,
+    status: str,
+    reason: str = "",
+    scope: DataScope | None = None,
+) -> bool:
+    return mark_process_history_files_availability(
+        [{"file_id": file_id, "status": status, "reason": reason}],
+        scope=scope,
+    ) > 0
+
+
+def mark_process_history_file_availability_if_unchanged(
+    file_id: int,
+    status: str,
+    reason: str = "",
+    *,
+    expected_status: str,
+    expected_checked_at: Any,
+    scope: DataScope | None = None,
+) -> bool:
+    """仅在下载探测所读快照未变化时更新可用性，避免覆盖恢复结果。"""
+
+    normalized_file_id = int(file_id or 0)
+    if normalized_file_id <= 0:
+        raise ValueError("结果文件编号无效。")
+    normalized_status, normalized_reason = _normalize_process_history_file_availability(
+        status,
+        reason,
+    )
+    normalized_expected_status = str(expected_status or "unknown").strip().lower()
+    if normalized_expected_status not in PROCESS_HISTORY_FILE_AVAILABILITY_STATUSES:
+        raise ValueError("结果文件预期可用性状态无效。")
+
+    ensure_schema()
+    scope_sql, scope_params = _activity_data_scope_condition(scope, "ar")
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                UPDATE tos_activity_files af
+                INNER JOIN tos_activity_records ar ON ar.activity_id = af.activity_id
+                SET af.availability_status = %s,
+                    af.availability_checked_at = IF(%s = 'unknown', NULL, CURRENT_TIMESTAMP),
+                    af.unavailable_reason = %s
+                WHERE af.file_id = %s
+                  AND af.file_role = 'result_file'
+                  AND ar.activity_type <> 'automation'
+                  AND COALESCE(af.availability_status, 'unknown') = %s
+                  AND af.availability_checked_at <=> %s
+                  {scope_sql}
+                """,
+                (
+                    normalized_status,
+                    normalized_status,
+                    normalized_reason,
+                    normalized_file_id,
+                    normalized_expected_status,
+                    expected_checked_at,
+                    *scope_params,
+                ),
+            )
+            updated = max(0, int(cursor.rowcount or 0))
+        connection.commit()
+    return updated > 0
+
+
+def mark_process_history_files_availability(
+    updates: list[dict[str, Any]],
+    *,
+    scope: DataScope | None = None,
+) -> int:
+    """在一个事务内批量更新结果文件状态，供下载探测和对账复用。"""
+
+    normalized_updates: list[tuple[int, str, str]] = []
+    for update in updates:
+        file_id = int(update.get("file_id") or 0)
+        if file_id <= 0:
+            raise ValueError("结果文件编号无效。")
+        status, reason = _normalize_process_history_file_availability(
+            update.get("status"),
+            update.get("reason") or "",
+        )
+        normalized_updates.append((file_id, status, reason))
+    if not normalized_updates:
+        return 0
+
+    ensure_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            updated_count = _mark_process_history_files_availability_in_transaction(
+                cursor,
+                normalized_updates,
+                scope=scope,
+            )
+        connection.commit()
+    return updated_count
+
+
+def apply_process_history_reconciliation_batch(
+    *,
+    new_file_records: list[dict[str, Any]],
+    availability_updates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """原子写入旧文件重归档索引并应用同批可用性核对结果。"""
+
+    normalized_updates: list[tuple[int, str, str, str, Any]] = []
+    for update in availability_updates:
+        file_id = int(update.get("file_id") or 0)
+        if file_id <= 0:
+            raise ValueError("结果文件编号无效。")
+        status, reason = _normalize_process_history_file_availability(
+            update.get("status"),
+            update.get("reason") or "",
+        )
+        expected_status = str(update.get("expected_status") or "unknown").strip().lower()
+        if expected_status not in PROCESS_HISTORY_FILE_AVAILABILITY_STATUSES:
+            raise ValueError("结果文件预期可用性状态无效。")
+        normalized_updates.append(
+            (
+                file_id,
+                status,
+                reason,
+                expected_status,
+                update.get("expected_checked_at"),
+            )
+        )
+
+    ensure_schema()
+    stored_files: list[dict[str, Any]] = []
+    conflict_count = 0
+    skipped_update_file_ids: set[int] = set()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            for file_record in new_file_records:
+                activity_id = str(file_record.get("request_id") or "").strip()
+                expected_latest_file_id = int(
+                    file_record.get("reconciliation_expected_latest_file_id") or 0
+                )
+                snapshot_file_ids = {
+                    int(file_id)
+                    for file_id in (
+                        file_record.get("reconciliation_snapshot_file_ids") or []
+                    )
+                    if int(file_id) > 0
+                }
+                if not activity_id or expected_latest_file_id <= 0:
+                    raise ValueError("旧结果重归档缺少并发校验快照。")
+
+                # 锁定 activity 行，使正常归档事务的 activity upsert 与本次重验串行。
                 cursor.execute(
                     """
-                    SELECT file_id AS id
+                    SELECT activity_id
+                    FROM tos_activity_records
+                    WHERE activity_id = %s
+                    LIMIT 1
+                    FOR UPDATE
+                    """,
+                    (activity_id,),
+                )
+                activity_row = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT file_id
                     FROM tos_activity_files
                     WHERE activity_id = %s
                       AND file_role = 'result_file'
-                      AND object_key = %s
-                      AND file_name = %s
+                    ORDER BY file_id DESC
                     LIMIT 1
                     """,
+                    (activity_id,),
+                )
+                latest_file_row = cursor.fetchone()
+                current_latest_file_id = int(
+                    (latest_file_row or {}).get("file_id") or 0
+                )
+                if activity_row is None or current_latest_file_id != expected_latest_file_id:
+                    conflict_count += 1
+                    skipped_update_file_ids.update(snapshot_file_ids)
+                    continue
+
+                stored_record = {
+                    key: value
+                    for key, value in file_record.items()
+                    if not key.startswith("reconciliation_")
+                }
+                stored_files.append(
+                    _upsert_process_result_file_in_transaction(cursor, stored_record)
+                )
+            updated_count = 0
+            availability_conflict_count = 0
+            for (
+                file_id,
+                status,
+                reason,
+                expected_status,
+                expected_checked_at,
+            ) in normalized_updates:
+                if file_id in skipped_update_file_ids:
+                    continue
+                cursor.execute(
+                    """
+                    UPDATE tos_activity_files af
+                    INNER JOIN tos_activity_records ar ON ar.activity_id = af.activity_id
+                    SET af.availability_status = %s,
+                        af.availability_checked_at = IF(%s = 'unknown', NULL, CURRENT_TIMESTAMP),
+                        af.unavailable_reason = %s
+                    WHERE af.file_id = %s
+                      AND af.file_role = 'result_file'
+                      AND ar.activity_type <> 'automation'
+                      AND af.availability_status = %s
+                      AND af.availability_checked_at <=> %s
+                    """,
                     (
-                        file_record["request_id"],
-                        file_record["object_key"],
-                        file_record.get("original_filename", ""),
+                        status,
+                        status,
+                        reason,
+                        file_id,
+                        expected_status,
+                        expected_checked_at,
                     ),
                 )
-                existing = cursor.fetchone() or {}
-                file_id = int(existing.get("id") or 0)
-            cursor.execute(
-                """
-                SELECT file_id AS id, activity_id AS request_id, file_role,
-                       bucket, object_key, file_name AS original_filename,
-                       content_type, file_size, sha256, created_at,
-                       UNIX_TIMESTAMP(created_at) AS created_at_epoch
-                FROM tos_activity_files
-                WHERE file_id = %s
-                LIMIT 1
-                """,
-                (file_id,),
-            )
-            row = cursor.fetchone()
+                affected_rows = max(0, int(cursor.rowcount or 0))
+                updated_count += affected_rows
+                if affected_rows == 0:
+                    availability_conflict_count += 1
         connection.commit()
-    return row or {}
+    return {
+        "files": stored_files,
+        "updated_count": updated_count,
+        "conflict_count": conflict_count + availability_conflict_count,
+    }
+
+
+def _mark_process_history_files_availability_in_transaction(
+    cursor: Any,
+    updates: list[tuple[int, str, str]],
+    *,
+    scope: DataScope | None,
+) -> int:
+    scope_sql, scope_params = _activity_data_scope_condition(scope, "ar")
+    updated_count = 0
+    for file_id, status, reason in updates:
+        cursor.execute(
+            f"""
+            UPDATE tos_activity_files af
+            INNER JOIN tos_activity_records ar ON ar.activity_id = af.activity_id
+            SET af.availability_status = %s,
+                af.availability_checked_at = IF(%s = 'unknown', NULL, CURRENT_TIMESTAMP),
+                af.unavailable_reason = %s
+            WHERE af.file_id = %s
+              AND af.file_role = 'result_file'
+              AND ar.activity_type <> 'automation'
+              {scope_sql}
+            """,
+            (status, status, reason, file_id, *scope_params),
+        )
+        updated_count += max(0, int(cursor.rowcount or 0))
+    return updated_count
+
+
+def list_process_history_reconciliation_batch(
+    *,
+    after_activity_id: int = 0,
+    limit: int = 500,
+    tenant_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """按 activity 主键分页读取对账快照，避免多文件 JOIN 破坏分页边界。"""
+
+    safe_after_id = max(0, int(after_activity_id or 0))
+    safe_limit = max(1, min(int(limit or 500), 5000))
+    normalized_tenant_id = str(tenant_id or "").strip()
+    tenant_condition = "AND tenant_id = %s" if normalized_tenant_id else ""
+    activity_params: list[Any] = [safe_after_id]
+    if normalized_tenant_id:
+        activity_params.append(normalized_tenant_id)
+    activity_params.append(safe_limit)
+
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT id AS activity_row_id, activity_id, module_id, tenant_id,
+                       created_at, updated_at
+                FROM tos_activity_records
+                WHERE id > %s
+                  AND activity_type <> 'automation'
+                  {tenant_condition}
+                ORDER BY id ASC
+                LIMIT %s
+                """,
+                tuple(activity_params),
+            )
+            activities = cursor.fetchall() or []
+            if not activities:
+                return []
+
+            activity_ids = [str(row.get("activity_id") or "") for row in activities]
+            placeholders = ", ".join(["%s"] * len(activity_ids))
+            cursor.execute(
+                f"""
+                SELECT file_id, activity_id, file_role, storage_provider,
+                       bucket, object_key, file_name, content_type, file_size, sha256,
+                       archive_key, availability_status, availability_checked_at,
+                       unavailable_reason, created_at
+                FROM tos_activity_files
+                WHERE activity_id IN ({placeholders})
+                  AND file_role = 'result_file'
+                ORDER BY activity_id ASC, file_id ASC
+                """,
+                tuple(activity_ids),
+            )
+            file_rows = cursor.fetchall() or []
+
+    files_by_activity: dict[str, list[dict[str, Any]]] = {
+        activity_id: [] for activity_id in activity_ids
+    }
+    for file_row in file_rows:
+        activity_id = str(file_row.get("activity_id") or "")
+        if activity_id in files_by_activity:
+            files_by_activity[activity_id].append(file_row)
+    return [
+        {**activity, "files": files_by_activity.get(str(activity.get("activity_id") or ""), [])}
+        for activity in activities
+    ]
+
+
+def list_indexed_process_history_object_keys(
+    bucket: str,
+    object_keys: list[str],
+) -> set[str]:
+    """只读查询一页对象键是否已有结果文件索引，不触发建表或迁移。"""
+
+    normalized_bucket = str(bucket or "").strip()
+    normalized_keys = sorted(
+        {
+            str(object_key or "").strip()
+            for object_key in object_keys
+            if str(object_key or "").strip()
+        }
+    )
+    if not normalized_bucket or not normalized_keys:
+        return set()
+    if len(normalized_keys) > 5000:
+        raise ValueError("单次对象索引查询数量过多。")
+
+    placeholders = ", ".join(["%s"] * len(normalized_keys))
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT DISTINCT object_key
+                FROM tos_activity_files
+                WHERE file_role = 'result_file'
+                  AND bucket = %s
+                  AND object_key IN ({placeholders})
+                """,
+                (normalized_bucket, *normalized_keys),
+            )
+            rows = cursor.fetchall() or []
+    return {
+        str(row.get("object_key") or "").strip()
+        for row in rows
+        if str(row.get("object_key") or "").strip()
+    }
 
 
 def get_process_history_result_file(
@@ -2710,13 +3442,16 @@ def get_process_history_result_file(
                 f"""
                 SELECT af.file_id AS id, af.activity_id AS record_id, af.file_role,
                        af.bucket, af.object_key, af.file_name AS original_filename,
-                       af.content_type, af.file_size, af.sha256, af.created_at
+                       af.content_type, af.file_size, af.sha256, af.archive_key,
+                       af.availability_status, af.availability_checked_at,
+                       af.unavailable_reason, af.created_at
                 FROM tos_activity_files af
                 INNER JOIN tos_activity_records ar
                   ON ar.activity_id = af.activity_id
                 WHERE af.file_id = %s
                   AND af.file_role = 'result_file'
                   AND af.storage_provider = 'minio'
+                  AND af.availability_status IN ('unknown', 'available')
                   AND ar.activity_type <> 'automation'
                   {scope_sql}
                 LIMIT 1
@@ -3171,9 +3906,16 @@ SCHEMA_DDL = [
       content_type VARCHAR(128) NOT NULL DEFAULT '',
       file_size BIGINT UNSIGNED NOT NULL DEFAULT 0,
       sha256 CHAR(64) NOT NULL DEFAULT '',
+      archive_key CHAR(32) NULL COMMENT '处理结果归档幂等键',
+      availability_status VARCHAR(16) NOT NULL DEFAULT 'unknown' COMMENT '对象可用性状态',
+      availability_checked_at DATETIME NULL COMMENT '最近一次对象可用性核对时间',
+      unavailable_reason VARCHAR(255) NOT NULL DEFAULT '' COMMENT '对象不可用的脱敏原因',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       KEY idx_tos_activity_files_activity (activity_id, created_at),
       KEY idx_tos_activity_files_created (created_at, file_id),
+      KEY idx_tos_activity_file_available
+        (activity_id, file_role, storage_provider, availability_status, file_id),
+      UNIQUE KEY uq_tos_activity_file_archive (activity_id, file_role, archive_key),
       UNIQUE KEY uq_tos_activity_file_object (activity_id, file_role, object_key(191), file_name(191))
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,

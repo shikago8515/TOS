@@ -5,6 +5,8 @@ import ipaddress
 import os
 import re
 import shutil
+import tempfile
+from bisect import insort
 from collections.abc import Iterable
 from datetime import datetime
 from io import BytesIO
@@ -47,6 +49,22 @@ class ArtifactDownloadTooLargeError(ValueError):
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
         super().__init__("Automation artifact exceeds the configured size limit.")
+
+
+class ObjectStorageError(RuntimeError):
+    """对象存储访问失败的公共基类。"""
+
+
+class ObjectStorageNotFoundError(ObjectStorageError):
+    """对象或存储桶明确不存在。"""
+
+    def __init__(self, message: str, *, code: str = "NoSuchObject") -> None:
+        self.code = code
+        super().__init__(message)
+
+
+class ObjectStorageUnavailableError(ObjectStorageError):
+    """对象存储当前不可用，不能据此判定对象缺失。"""
 
 
 class _NoArtifactRedirectHandler(HTTPRedirectHandler):
@@ -106,9 +124,9 @@ def put_object_bytes(
             length=len(content),
             content_type=content_type or "application/octet-stream",
         )
-    except Exception:
+    except Exception as exc:
         if not _minio_fallback_to_local_files():
-            raise
+            raise ObjectStorageUnavailableError("Object storage is unavailable.") from exc
         return _put_local_object_bytes(bucket=bucket, object_key=object_key, content=content)
 
     return {
@@ -149,9 +167,9 @@ def put_object_file(
                 length=file_size,
                 content_type=content_type or "application/octet-stream",
             )
-    except Exception:
+    except Exception as exc:
         if not _minio_fallback_to_local_files():
-            raise
+            raise ObjectStorageUnavailableError("Object storage is unavailable.") from exc
         return _put_local_object_file(
             bucket=bucket,
             object_key=object_key,
@@ -173,8 +191,14 @@ def get_object_response(bucket: str, object_key: str) -> Any:
     if local_path.exists():
         return LocalObjectResponse(local_path)
 
-    client = _build_minio_client()
-    return client.get_object(bucket, object_key)
+    if _local_files_enabled():
+        raise ObjectStorageNotFoundError("Object storage item was not found.")
+
+    try:
+        client = _build_minio_client()
+        return client.get_object(bucket, object_key)
+    except Exception as exc:
+        _raise_classified_object_storage_error(exc)
 
 
 def delete_object(bucket: str, object_key: str) -> None:
@@ -243,20 +267,28 @@ def list_object_names(
     prefix: str = "",
     recursive: bool = True,
     limit: int | None = None,
+    start_after: str | None = None,
 ) -> tuple[str, ...]:
     if limit is not None and limit <= 0:
         return ()
+    normalized_start_after = str(start_after or "").replace("\\", "/").strip() or None
     if _local_files_enabled():
         return _list_local_object_names(
             bucket,
             prefix=prefix,
             recursive=recursive,
             limit=limit,
+            start_after=normalized_start_after,
         )
 
     try:
         client = _build_minio_client()
-        objects = client.list_objects(bucket, prefix=prefix, recursive=recursive)
+        objects = client.list_objects(
+            bucket,
+            prefix=prefix,
+            recursive=recursive,
+            start_after=normalized_start_after,
+        )
         names: list[str] = []
         for item in objects:
             object_name = str(getattr(item, "object_name", "") or "")
@@ -266,14 +298,17 @@ def list_object_names(
             if limit is not None and len(names) >= limit:
                 break
         return tuple(names)
-    except Exception:
+    except Exception as exc:
         if not _minio_fallback_to_local_files():
-            raise
+            if isinstance(exc, ObjectStorageUnavailableError):
+                raise
+            raise ObjectStorageUnavailableError("Object storage is unavailable.") from exc
         return _list_local_object_names(
             bucket,
             prefix=prefix,
             recursive=recursive,
             limit=limit,
+            start_after=normalized_start_after,
         )
 
 
@@ -281,12 +316,36 @@ def object_exists(bucket: str, object_key: str) -> bool:
     if _local_object_path(bucket, object_key).exists():
         return True
 
-    client = _build_minio_client()
-    try:
-        client.stat_object(bucket, object_key)
-    except Exception:
+    if _local_files_enabled():
         return False
+
+    try:
+        client = _build_minio_client()
+        client.stat_object(bucket, object_key)
+    except Exception as exc:
+        if _is_object_not_found_error(exc):
+            return False
+        raise ObjectStorageUnavailableError("Object storage is unavailable.") from exc
     return True
+
+
+def _raise_classified_object_storage_error(error: Exception) -> NoReturn:
+    if _is_object_not_found_error(error):
+        error_code = str(getattr(error, "code", "") or "NoSuchObject")
+        raise ObjectStorageNotFoundError(
+            "Object storage item was not found.",
+            code=error_code,
+        ) from error
+    raise ObjectStorageUnavailableError("Object storage is unavailable.") from error
+
+
+def _is_object_not_found_error(error: Exception) -> bool:
+    if isinstance(error, (FileNotFoundError, ObjectStorageNotFoundError)):
+        return True
+    error_code = str(getattr(error, "code", "") or "").strip()
+    # 只有明确指向对象 key 的 S3 错误才可判定为缺失。桶不存在、网关路由
+    # 404 或含糊的 NotFound 都属于存储配置/服务故障，不能据此污染可用状态。
+    return error_code in {"NoSuchKey", "NoSuchObject"}
 
 
 def download_url_bytes(
@@ -429,8 +488,7 @@ def _ensure_bucket(client: Any, bucket: str) -> None:
 
 def _put_local_object_bytes(*, bucket: str, object_key: str, content: bytes) -> dict[str, Any]:
     path = _local_object_path(bucket, object_key)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
+    _write_local_object_atomically(path, content=content)
     return {
         "bucket": bucket,
         "object_key": object_key,
@@ -449,8 +507,7 @@ def _put_local_object_file(
     file_hash: str,
 ) -> dict[str, Any]:
     path = _local_object_path(bucket, object_key)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(file_path, path)
+    _write_local_object_atomically(path, source_path=file_path)
     return {
         "bucket": bucket,
         "object_key": object_key,
@@ -458,6 +515,42 @@ def _put_local_object_file(
         "sha256": file_hash,
         "storage_provider": "local-files",
     }
+
+
+def _write_local_object_atomically(
+    target_path: Path,
+    *,
+    content: bytes | None = None,
+    source_path: Path | None = None,
+) -> None:
+    """同目录落盘并原子替换，避免下载者读到归档半成品。"""
+
+    if (content is None) == (source_path is None):
+        raise ValueError("本地对象写入必须且只能提供一种内容来源。")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            prefix=f".{target_path.name}.",
+            suffix=".part",
+            dir=target_path.parent,
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            if content is not None:
+                temporary_file.write(content)
+            else:
+                assert source_path is not None
+                with source_path.open("rb") as source_file:
+                    shutil.copyfileobj(source_file, temporary_file, length=1024 * 1024)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        os.replace(temporary_path, target_path)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def _local_object_path(bucket: str, object_key: str) -> Path:
@@ -477,6 +570,7 @@ def _list_local_object_names(
     prefix: str,
     recursive: bool,
     limit: int | None,
+    start_after: str | None,
 ) -> tuple[str, ...]:
     bucket_root = _local_object_storage_root() / sanitize_object_segment(bucket)
     cleaned_prefix = str(prefix or "").replace("\\", "/").strip("/")
@@ -484,16 +578,64 @@ def _list_local_object_names(
     if not search_root.exists():
         return ()
 
-    iterator = search_root.rglob("*") if recursive else search_root.glob("*")
     names: list[str] = []
-    for path in sorted(candidate for candidate in iterator if candidate.is_file()):
+    path_iterator = (
+        _iter_local_object_paths_unordered(search_root, recursive=recursive)
+        if limit is not None
+        else _iter_local_object_paths(search_root, recursive=recursive)
+    )
+    for path in path_iterator:
         object_name = path.relative_to(bucket_root).as_posix()
         if cleaned_prefix and not object_name.startswith(cleaned_prefix):
             continue
-        names.append(object_name)
-        if limit is not None and len(names) >= limit:
-            break
+        if start_after and object_name <= start_after:
+            continue
+        if limit is None:
+            names.append(object_name)
+            continue
+        # 本地回退存储无法依赖文件系统枚举顺序。只保留游标之后最小的
+        # limit 个对象名，避免全量对账时把百万级对象名一次载入内存。
+        if len(names) < limit:
+            insort(names, object_name)
+        elif object_name < names[-1]:
+            insort(names, object_name)
+            names.pop()
     return tuple(names)
+
+
+def _iter_local_object_paths(root: Path, *, recursive: bool) -> Iterable[Path]:
+    """按对象名顺序惰性遍历，分页无需把整棵对象树一次载入内存。"""
+
+    try:
+        entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    for entry in entries:
+        if entry.is_file():
+            if entry.name.startswith(".") and entry.name.endswith(".part"):
+                continue
+            yield entry
+        elif recursive and entry.is_dir():
+            yield from _iter_local_object_paths(entry, recursive=True)
+
+
+def _iter_local_object_paths_unordered(root: Path, *, recursive: bool) -> Iterable[Path]:
+    """常量枚举内存遍历；排序与分页由调用方的有界候选集合完成。"""
+
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.is_file(follow_symlinks=False):
+                    if entry.name.startswith(".") and entry.name.endswith(".part"):
+                        continue
+                    yield Path(entry.path)
+                elif recursive and entry.is_dir(follow_symlinks=False):
+                    yield from _iter_local_object_paths_unordered(
+                        Path(entry.path),
+                        recursive=True,
+                    )
+    except (FileNotFoundError, NotADirectoryError):
+        return
 
 
 def _local_object_storage_root() -> Path:

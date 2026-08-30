@@ -77,13 +77,13 @@ class ProcessArtifactMirrorTests(unittest.TestCase):
             self.assertEqual(manifest["payload_name"], "payload.pdf")
             self.assertNotIn("token", manifest_path.read_text(encoding="utf-8").lower())
 
-    def test_result_history_enqueues_mirror_without_replacing_local_archive(self) -> None:
+    def test_result_history_enqueues_independent_mirror_and_main_outbox(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             result_path = Path(temp_dir) / "result.xlsx"
             result_path.write_bytes(b"result")
             archive_payload = {
-                "resultFileId": 7,
-                "resultDownloadPath": "/api/process-history/files/7/download",
+                "archiveJobId": "c" * 32,
+                "archiveStatus": "queued",
                 "historyWarnings": [],
             }
             with patch.object(
@@ -92,9 +92,9 @@ class ProcessArtifactMirrorTests(unittest.TestCase):
                 return_value=True,
             ) as enqueue_mirror, patch.object(
                 excel_result_history,
-                "store_excel_result_history",
+                "enqueue_process_history_result",
                 return_value=archive_payload,
-            ) as store_local, patch.dict(os.environ, {}, clear=False):
+            ) as enqueue_main, patch.dict(os.environ, {}, clear=False):
                 os.environ.pop(excel_result_history.REMOTE_ARCHIVE_URL_ENV, None)
                 os.environ.pop(excel_result_history.REMOTE_ARCHIVE_TOKEN_ENV, None)
                 os.environ.pop(excel_result_history.DISABLE_LOCAL_ARCHIVE_ENV, None)
@@ -106,7 +106,7 @@ class ProcessArtifactMirrorTests(unittest.TestCase):
                 )
 
             enqueue_mirror.assert_called_once()
-            store_local.assert_called_once()
+            enqueue_main.assert_called_once()
             self.assertEqual(response, archive_payload)
 
     def test_start_reports_incomplete_enabled_configuration(self) -> None:
