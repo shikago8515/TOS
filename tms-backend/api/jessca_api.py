@@ -7,6 +7,7 @@ Jessca API Router
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import List, NoReturn, Optional
 from uuid import uuid4
 
@@ -22,7 +23,11 @@ from modules.jessca_execution_service import JesscaExecutionRequest, JesscaExecu
 from modules.jessca_module import JesscaModule
 from modules.jessca_tc_inv_template_module import JesscaTcInvTemplateModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -92,6 +97,31 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 def _raise_processing_error(exc: Exception) -> NoReturn:
     logger.exception("Jessca processing failed")
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
+
+
+def _record_process_failure(
+    *,
+    module_id: str,
+    request_id: str,
+    started_at: float,
+    message: object,
+    scope: DataScope,
+) -> None:
+    try:
+        record_process_history_failure(
+            module_id=module_id,
+            request_id=request_id,
+            message=str(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Process history failure recording failed: module_id=%s request_id=%s",
+            module_id,
+            request_id,
+            exc_info=True,
+        )
 
 
 def _public_message(message: str, output_path: str, output_filename: str) -> str:
@@ -195,9 +225,10 @@ async def process_jessca(
     """
 
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jessca_process_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
     try:
+        os.makedirs(work_dir, exist_ok=True)
         invoice_paths = _save_uploads(
             invoices,
             work_dir,
@@ -231,15 +262,42 @@ async def process_jessca(
                 invoice_paths=tuple(invoice_paths),
                 reference_path=ref_path,
                 tc_invoice_paths=tuple(tc_invoice_paths),
-                output_dir=output_dir if output_dir else UPLOAD_DIR,
+                # 结果模块使用唯一 request ID 文件名并原子发布到受控下载目录；
+                # 输入文件仍留在本次请求的临时子目录，并在请求结束后清理。
+                output_dir=UPLOAD_DIR,
                 request_id=request_id,
                 data_scope=scope,
             ),
         )
+        if not execution_result.success:
+            _record_process_failure(
+                module_id=MODULE_ID,
+                request_id=request_id,
+                started_at=started_at,
+                message=execution_result.response_payload.get(
+                    "message",
+                    PROCESSING_ERROR_MESSAGE,
+                ),
+                scope=scope,
+            )
         return execution_result.response_payload
-    except HTTPException:
+    except HTTPException as exc:
+        _record_process_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            started_at=started_at,
+            message=exc.detail,
+            scope=scope,
+        )
         raise
     except Exception as exc:
+        _record_process_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            started_at=started_at,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -254,10 +312,11 @@ async def process_jessca_tc_inv_template(
     """从单个 TC INV PDF 生成 TMS Commercial Invoice Excel。"""
 
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jessca_tc_inv_template_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
 
     try:
+        os.makedirs(work_dir, exist_ok=True)
         safe_name = _validate_pdf_filename(tc_invoice_file.filename, "TC INV PDF")
         tc_invoice_path = os.path.join(work_dir, f"tc_invoice_{safe_name}")
         copy_upload_to_path(
@@ -274,7 +333,8 @@ async def process_jessca_tc_inv_template(
 
         result = jessca_tc_inv_template_module.process_pdf(
             tc_invoice_path,
-            output_dir if output_dir else UPLOAD_DIR,
+            work_dir,
+            request_id=request_id,
         )
         output_path = result["output_path"]
         output_filename = _copy_output_to_upload_dir(output_path)
@@ -296,13 +356,47 @@ async def process_jessca_tc_inv_template(
                 request_id=request_id,
                 output_filename=output_filename,
                 data_scope=scope,
+                history_record=build_process_history_success_record(
+                    module_name=TC_INV_TEMPLATE_MODULE_ID,
+                    duration_ms=int((perf_counter() - started_at) * 1000),
+                    message=result.get("message", "处理完成"),
+                    input_files=[safe_name],
+                    output_file=output_filename,
+                    summary=[
+                        {"label": "发票号", "value": result.get("invoice_number", "")},
+                        {"label": "明细行数", "value": result.get("line_count", 0)},
+                        {"label": "总数量", "value": result.get("total_quantity", 0)},
+                        {"label": "发票总额", "value": result.get("invoice_total", 0)},
+                    ],
+                ),
             ),
         }
-    except HTTPException:
+    except HTTPException as exc:
+        _record_process_failure(
+            module_id=TC_INV_TEMPLATE_MODULE_ID,
+            request_id=request_id,
+            started_at=started_at,
+            message=exc.detail,
+            scope=scope,
+        )
         raise
     except ValueError as exc:
+        _record_process_failure(
+            module_id=TC_INV_TEMPLATE_MODULE_ID,
+            request_id=request_id,
+            started_at=started_at,
+            message=exc,
+            scope=scope,
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        _record_process_failure(
+            module_id=TC_INV_TEMPLATE_MODULE_ID,
+            request_id=request_id,
+            started_at=started_at,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

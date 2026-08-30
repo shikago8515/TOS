@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { JasonResultSetExcelProcessResponse } from './jasonResultSetExcelApi'
 
 export const jasonResultSetExcelModuleId = 'jason-result-set-excel'
@@ -129,7 +129,7 @@ export function buildJasonResultSetExcelSummary(
     },
     {
       label: '结果文件',
-      value: response.output_file
+      value: readProcessOutputFilename(response)
         ? '已生成'
         : response.success
           ? '可下载'

@@ -3,20 +3,36 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   appendModuleHistory,
   buildProcessHistoryResultDownloadUrl,
+  fetchPersistedProcessHistoryRecord,
   fetchPersistedProcessHistoryRecordPage,
   fetchPersistedProcessHistoryRecords,
   findLatestDownloadableHistoryRecord,
   loadModuleHistory,
   readProcessHistoryMetadata,
+  readProcessOutputFilename,
   updateModuleHistoryRecord,
 } from './processHistory'
 
 describe('processHistory', () => {
+  it('reads both legacy output_file and structured result_file response contracts', () => {
+    expect(readProcessOutputFilename({ output_file: 'legacy.xlsx' })).toBe('legacy.xlsx')
+    expect(readProcessOutputFilename({
+      result_file: {
+        id: 42,
+        filename: 'archived.xlsx',
+        downloadPath: '/api/process-history/files/42/download',
+      },
+    })).toBe('archived.xlsx')
+  })
+
   it('maps backend snake_case process history fields for local records', () => {
     const metadata = readProcessHistoryMetadata({
       history_id: 'server-history-2',
       result_download_path: '/api/process-history/files/84/download',
       result_download_backend_target: 'local',
+      archive_job_id: 'server-history-2',
+      archive_status: 'queued',
+      archive_message: '结果已进入归档队列',
       history_warnings: ['历史结果未保存。'],
       result_file: {
         id: 84,
@@ -32,6 +48,9 @@ describe('processHistory', () => {
       id: 'server-history-2',
       resultDownloadPath: '/api/process-history/files/84/download',
       resultDownloadBackendTarget: 'local',
+      archiveJobId: 'server-history-2',
+      archiveStatus: 'queued',
+      archiveMessage: '结果已进入归档队列',
       historyWarnings: ['历史结果未保存。'],
       resultFile: {
         id: 84,
@@ -55,6 +74,72 @@ describe('processHistory', () => {
       id: 'server-history-3',
       resultDownloadPath: '/api/process-history/files/85/download',
     })
+  })
+
+  it('does not let localStorage access or quota errors interrupt a successful process result', () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    const warningEvents: CustomEvent[] = []
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { pathname: '/' },
+        dispatchEvent: (event: CustomEvent) => warningEvents.push(event),
+        localStorage: {
+          getItem: () => null,
+          setItem: () => {
+            throw new DOMException('quota', 'QuotaExceededError')
+          },
+          removeItem: () => undefined,
+        },
+      },
+    })
+
+    try {
+      const records = appendModuleHistory({
+        id: 'quota-safe-request',
+        moduleId: 'jane',
+        moduleName: 'Jane',
+        status: 'success',
+        durationMs: 10,
+        message: 'completed',
+        inputFiles: ['source.xlsx'],
+        outputFile: 'result.xlsx',
+        summary: [],
+      })
+
+      expect(records[0].id).toBe('quota-safe-request')
+      expect(warningEvents.at(-1)?.detail.issueCode).toBe('storage_quota_exceeded')
+    } finally {
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
+  it('returns an empty cache when localStorage is blocked by the browser', () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { pathname: '/' },
+        dispatchEvent: () => true,
+        get localStorage() {
+          throw new DOMException('blocked', 'SecurityError')
+        },
+      },
+    })
+
+    try {
+      expect(loadModuleHistory('jane')).toEqual([])
+    } finally {
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
   })
 
   it('keeps backend history id and result download metadata in local history', () => {
@@ -294,6 +379,58 @@ describe('processHistory', () => {
         method: 'GET',
         url: 'https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/records?moduleIds=jane&page=1&limit=1',
       })
+    } finally {
+      globalThis.fetch = originalFetch
+      vi.unstubAllEnvs()
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
+  it('confirms one archived request id without depending on the current list page', async () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    const originalFetch = globalThis.fetch
+    const requests: string[] = []
+    vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { pathname: '/' } },
+    })
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      return new Response(JSON.stringify({
+        record: {
+          id: 'a'.repeat(32),
+          moduleId: 'excel-jane',
+          moduleName: 'Jane',
+          status: 'success',
+          durationMs: 10,
+          message: 'completed',
+          inputFiles: [],
+          resultDownloadPath: '/api/process-history/files/91/download',
+          resultFile: {
+            id: 91,
+            filename: 'result.xlsx',
+            downloadPath: '/api/process-history/files/91/download',
+          },
+          summary: [],
+          createdAt: '2026-08-30T00:00:00Z',
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as typeof fetch
+
+    try {
+      const record = await fetchPersistedProcessHistoryRecord('a'.repeat(32), 'remote')
+
+      expect(requests).toEqual([
+        `https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/records/${'a'.repeat(32)}`,
+      ])
+      expect(record?.resultFile?.id).toBe(91)
+      expect(record?.resultDownloadBackendTarget).toBe('remote')
     } finally {
       globalThis.fetch = originalFetch
       vi.unstubAllEnvs()

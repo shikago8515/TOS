@@ -64,7 +64,10 @@ class EricApiContractTests(unittest.TestCase):
             "logs": ["bad pack"],
         }
 
-        with patch.object(eric_api.eric_module, "process_file", return_value=failure_result):
+        with patch.object(eric_api.eric_module, "process_file", return_value=failure_result), patch.object(
+            eric_api,
+            "record_process_history_failure",
+        ) as record_failure:
             response = self.client.post(
                 "/api/eric/process",
                 files={
@@ -85,6 +88,11 @@ class EricApiContractTests(unittest.TestCase):
                 "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
+        failure_call = record_failure.call_args.kwargs
+        self.assertEqual(failure_call["module_id"], "eric")
+        self.assertEqual(failure_call["message"], PROCESSING_ERROR_MESSAGE)
+        self.assertRegex(failure_call["request_id"], r"^[a-f0-9]{32}$")
+        self.assertGreaterEqual(failure_call["duration_ms"], 0)
 
     def test_reconcile_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
@@ -93,7 +101,11 @@ class EricApiContractTests(unittest.TestCase):
             "logs": ["bad ytic"],
         }
 
-        with patch.object(eric_api.eric_module, "process_reconciliation", return_value=failure_result):
+        with patch.object(
+            eric_api.eric_module,
+            "process_reconciliation",
+            return_value=failure_result,
+        ), patch.object(eric_api, "record_process_history_failure") as record_failure:
             response = self.client.post(
                 "/api/eric/reconcile",
                 files={
@@ -119,6 +131,8 @@ class EricApiContractTests(unittest.TestCase):
                 "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
+        self.assertEqual(record_failure.call_count, 1)
+        self.assertEqual(record_failure.call_args.kwargs["message"], PROCESSING_ERROR_MESSAGE)
 
 
 if __name__ == "__main__":

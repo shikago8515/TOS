@@ -22,4 +22,10 @@ describe('ExcelSmartProcessPanel archive polling source', () => {
     expect(source).toContain('v-model="preferredModuleId"')
     expect(source).toMatch(/preferredModuleId:\s*preferredModuleId\.value \|\| undefined/)
   })
+
+  it('keeps an output filename when the backend only returns structured result_file', () => {
+    expect(source).toContain(
+      "outputFile: response?.output_file ?? metadata.resultFile?.filename ?? ''",
+    )
+  })
 })

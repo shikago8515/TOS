@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { JaneBomSummaryProcessResponse } from './janeBomSummaryApi'
 
 export const janeBomSummaryModuleId = 'excel-jane-bom-summary'
@@ -32,7 +32,7 @@ export function buildJaneBomSummary(
     },
     {
       label: '结果文件',
-      value: response.output_file || response.result_file
+      value: readProcessOutputFilename(response)
         ? '已生成'
         : response.success
           ? '可下载'

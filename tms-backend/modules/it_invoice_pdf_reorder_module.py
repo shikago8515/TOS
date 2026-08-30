@@ -21,6 +21,10 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from utils.file_utils import (
+    build_generated_output_filename,
+    write_generated_output_atomically,
+)
 from utils.public_error_utils import PublicProcessingError
 
 
@@ -581,9 +585,11 @@ def build_reordered_pdf(
         for page_num in po_pages.get(entry.po, []):
             writer.add_page(po_reader.pages[page_num - 1])
 
-    output_pdf.parent.mkdir(parents=True, exist_ok=True)
-    with output_pdf.open("wb") as fh:
-        writer.write(fh)
+    def write_pdf(temporary_path: str) -> None:
+        with Path(temporary_path).open("wb") as file_handle:
+            writer.write(file_handle)
+
+    write_generated_output_atomically(str(output_pdf), write_pdf)
 
     return result
 
@@ -681,8 +687,10 @@ def find_default_pdfs(base_dir: Path) -> tuple[Path, Path]:
 
 
 def default_output_path(base_dir: Path) -> Path:
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return base_dir / "输出结果" / f"PO按发票顺序重排_含汇总页_{timestamp}.pdf"
+    return base_dir / "输出结果" / build_generated_output_filename(
+        "jason_pdf_reorder",
+        extension=".pdf",
+    )
 
 
 def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:

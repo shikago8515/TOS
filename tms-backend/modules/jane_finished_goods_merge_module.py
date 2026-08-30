@@ -19,7 +19,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
-from utils.file_utils import ensure_dir
+from utils.file_utils import build_generated_output_filename, ensure_dir, write_generated_output_atomically
 from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
 from modules.jane_workbook_compare_module import JaneWorkbookCompareModule
 
@@ -1370,6 +1370,7 @@ class JaneFinishedGoodsMergeModule:
         new_order_path: str,
         output_dir: str,
         order_date: str | None = None,
+        request_id: str = "",
     ) -> dict[str, Any]:
         logs: list[str] = []
         try:
@@ -1472,12 +1473,14 @@ class JaneFinishedGoodsMergeModule:
                     f"重复键 {comparison_stats.duplicate_key_count}"
                 )
 
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                output_path = os.path.join(output_dir, f"jane_finished_goods_merge_{timestamp}.xlsx")
+                output_path = os.path.join(
+                    output_dir,
+                    build_generated_output_filename("jane_finished_goods_merge", request_id),
+                )
                 original_wb.calculation.calcMode = "auto"
                 original_wb.calculation.fullCalcOnLoad = True
                 original_wb.calculation.forceFullCalc = True
-                original_wb.save(output_path)
+                write_generated_output_atomically(output_path, original_wb.save)
 
             duplicate_count = len({issue.po_number for issue in context.duplicate_issues})
             message = "Jane 成品表合并完成"

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -40,9 +42,14 @@ class ShippingPdfReconciliationResponse(BaseModel):
     trigger_mode: str
     output_file: str
     download_path: str
+    history_id: str | None = None
     result_download_path: str = ""
     result_download_backend_target: str = ""
     result_file_id: int | None = None
+    result_file: dict[str, Any] | None = None
     history_warnings: list[str] = Field(default_factory=list)
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
     summary: ShippingPdfReconciliationSummary
     rows: list[ShippingPdfReconciliationRow] = Field(default_factory=list)

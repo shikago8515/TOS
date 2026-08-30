@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { JaneOutboundCompareProcessResponse } from './janeOutboundCompareApi'
 
 export const janeOutboundCompareModuleId = 'excel-jane-outbound-compare'
@@ -48,7 +48,7 @@ export function buildJaneOutboundCompareSummary(
     },
     {
       label: '结果文件',
-      value: response.output_file || response.result_file
+      value: readProcessOutputFilename(response)
         ? '已生成'
         : response.success
           ? '可下载'

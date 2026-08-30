@@ -22,7 +22,12 @@ from typing import Callable, DefaultDict, List, Dict, Tuple, Any, Optional, Set
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from utils.excel_utils import safe_float, ExcelRowAdapter, XlrdAdapter, OpenpyxlAdapter
-from utils.file_utils import ensure_dir, create_thin_border
+from utils.file_utils import (
+    build_generated_output_filename,
+    create_thin_border,
+    ensure_dir,
+    write_generated_output_atomically,
+)
 from utils.public_error_utils import PublicProcessingError
 from modules.jessca_invoice_identity import (
     InvoiceIdentityCandidate,
@@ -4599,6 +4604,7 @@ class JesscaModule:
         packing_paths: Optional[List[str]] = None,
         tc_invoice_path: Optional[str] = None,
         tc_invoice_paths: Optional[List[str]] = None,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         """主处理流程"""
 
@@ -4713,27 +4719,25 @@ class JesscaModule:
                 )
                 result['matches'] = matches
 
-            default_name = (
-                os.path.splitext(os.path.basename(ref_path))[0] +
-                "_批量核对结果_" +
-                datetime.now().strftime('%Y%m%d_%H%M%S') +
-                ".xlsx"
-            )
+            default_name = build_generated_output_filename("jessca_invoice_check", request_id)
 
             output_path = os.path.join(output_dir, default_name)
 
-            save_result = self.save_excel_with_summary(
-                result_df,
-                all_invoice_data,
-                invoice_file_names,
-                invoice_file_paths,
-                ref_df,
+            save_result = write_generated_output_atomically(
                 output_path,
-                amount_words_rows=amount_words_rows,
-                tc_comparison_rows=tc_comparison_rows,
-                tc_summary_rows=tc_summary_rows,
-                tc_confirmed_invoice_keys=confirmed_invoice_keys,
-                packing_comparison_rows=packing_comparison_rows,
+                lambda temporary_path: self.save_excel_with_summary(
+                    result_df,
+                    all_invoice_data,
+                    invoice_file_names,
+                    invoice_file_paths,
+                    ref_df,
+                    temporary_path,
+                    amount_words_rows=amount_words_rows,
+                    tc_comparison_rows=tc_comparison_rows,
+                    tc_summary_rows=tc_summary_rows,
+                    tc_confirmed_invoice_keys=confirmed_invoice_keys,
+                    packing_comparison_rows=packing_comparison_rows,
+                ),
             )
 
             result['output_path'] = output_path

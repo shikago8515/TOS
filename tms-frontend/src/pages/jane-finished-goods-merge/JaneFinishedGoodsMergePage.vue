@@ -72,6 +72,7 @@ import {
   downloadCurrentProcessResult,
   loadModuleHistory,
   readProcessHistoryMetadata,
+  readProcessOutputFilename,
   type BackendProcessHistoryMetadata,
   type ProcessHistoryRecord,
   type ProcessHistoryStatus,
@@ -265,7 +266,7 @@ async function startProcess(): Promise<void> {
     )
 
     success.value = response.success
-    resultFile.value = response.output_file ?? response.result_file?.filename ?? ''
+    resultFile.value = readProcessOutputFilename(response)
     message.value = response.error
       ? `${response.message} - ${response.error}`
       : response.message

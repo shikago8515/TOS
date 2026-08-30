@@ -6,9 +6,13 @@ TMS 工具 - 文件工具模块
 """
 
 import os
+import re
 import shutil
 import logging
-from typing import BinaryIO, Iterable, List, Mapping, Optional, Protocol, Set
+import tempfile
+from datetime import datetime, timezone
+from typing import BinaryIO, Callable, Iterable, List, Mapping, Optional, Protocol, Set, TypeVar
+from uuid import uuid4
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -19,6 +23,10 @@ logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
 UPLOAD_BACKUP_ENABLED_VALUES = frozenset({"1", "true", "yes", "on", "enabled"})
+ALLOWED_GENERATED_OUTPUT_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".xls", ".pdf"})
+_OUTPUT_PREFIX_PATTERN = re.compile(r"[^A-Za-z0-9_-]+")
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Fa-f0-9]{32}$")
+_WriterResult = TypeVar("_WriterResult")
 
 
 class UploadFileLike(Protocol):
@@ -139,11 +147,89 @@ def copy_output_to_directory(output_path: str, target_dir: str) -> str:
         # 避免处理器未真正生成文件却向前端返回可下载文件名。
         raise ValueError("输出文件不存在")
 
-    target_path = os.path.abspath(os.path.join(target_dir, output_filename))
-    if os.path.abspath(os.path.dirname(output_path)) != os.path.abspath(target_dir):
-        shutil.copy2(output_path, target_path)
+    extension = os.path.splitext(output_filename)[1].lower()
+    if extension not in ALLOWED_GENERATED_OUTPUT_EXTENSIONS:
+        raise ValueError("输出文件格式无效")
+
+    target_root = os.path.abspath(target_dir)
+    ensure_dir(target_root)
+    target_path = os.path.abspath(os.path.join(target_root, output_filename))
+    if os.path.commonpath([target_root, target_path]) != target_root:
+        raise ValueError("输出文件名无效")
+    if os.path.abspath(os.path.dirname(output_path)) != target_root:
+        temporary_path = _temporary_sibling_path(target_path)
+        try:
+            shutil.copy2(output_path, temporary_path)
+            if not os.path.isfile(temporary_path) or os.path.getsize(temporary_path) <= 0:
+                raise ValueError("输出文件为空")
+            os.replace(temporary_path, target_path)
+        finally:
+            if os.path.exists(temporary_path):
+                os.remove(temporary_path)
+
+    if not os.path.isfile(target_path) or os.path.getsize(target_path) <= 0:
+        raise ValueError("输出文件为空")
 
     return output_filename
+
+
+def build_generated_output_filename(
+    business_prefix: str,
+    request_id: str = "",
+    extension: str = ".xlsx",
+) -> str:
+    """生成并发安全的业务结果文件名，不接受用户文件名作为前缀。"""
+
+    normalized_extension = extension.lower()
+    if normalized_extension not in ALLOWED_GENERATED_OUTPUT_EXTENSIONS:
+        raise ValueError("输出文件格式无效")
+
+    normalized_prefix = _OUTPUT_PREFIX_PATTERN.sub("_", business_prefix.strip()).strip("_")
+    if not normalized_prefix:
+        raise ValueError("输出文件前缀无效")
+
+    normalized_request_id = request_id.strip()
+    if not _REQUEST_ID_PATTERN.fullmatch(normalized_request_id):
+        normalized_request_id = uuid4().hex
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    return f"{normalized_prefix}_{timestamp}_{normalized_request_id}{normalized_extension}"
+
+
+def write_generated_output_atomically(
+    output_path: str,
+    writer: Callable[[str], _WriterResult],
+) -> _WriterResult:
+    """先写同目录临时文件，再原子替换为最终结果，避免暴露半成品。"""
+
+    final_path = os.path.abspath(output_path)
+    extension = os.path.splitext(final_path)[1].lower()
+    if extension not in ALLOWED_GENERATED_OUTPUT_EXTENSIONS:
+        raise ValueError("输出文件格式无效")
+
+    ensure_dir(os.path.dirname(final_path))
+    temporary_path = _temporary_sibling_path(final_path)
+    try:
+        writer_result = writer(temporary_path)
+        if not os.path.isfile(temporary_path):
+            raise ValueError("输出文件不存在")
+        if os.path.getsize(temporary_path) <= 0:
+            raise ValueError("输出文件为空")
+        os.replace(temporary_path, final_path)
+        return writer_result
+    finally:
+        if os.path.exists(temporary_path):
+            os.remove(temporary_path)
+
+
+def _temporary_sibling_path(final_path: str) -> str:
+    extension = os.path.splitext(final_path)[1]
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix=f".{os.path.basename(final_path)}.",
+        suffix=f".part{extension}",
+        dir=os.path.dirname(final_path),
+    )
+    os.close(descriptor)
+    return temporary_path
 
 
 def sanitize_output_reference(text: str, output_path: str, output_filename: str) -> str:

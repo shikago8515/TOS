@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { JesscaTcInvTemplateResponse } from './jesscaTcInvTemplateApi'
 
 export const jesscaTcInvTemplateModuleId = 'jessca-tc-inv-template'
@@ -57,7 +57,7 @@ export function buildJesscaTcInvTemplateSummary(
     },
     {
       label: '结果文件',
-      value: response.output_file ? '已生成' : response.success ? '可下载' : '未生成',
+      value: readProcessOutputFilename(response) ? '已生成' : response.success ? '可下载' : '未生成',
     },
   ]
 }

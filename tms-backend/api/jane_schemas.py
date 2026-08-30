@@ -25,6 +25,9 @@ class JaneProcessResponse(BaseModel):
     result_download_backend_target: str | None = None
     result_file: JaneResultFile | None = None
     history_warnings: list[str] | None = None
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
 
 
 class JaneBomSummaryProcessResponse(BaseModel):
@@ -41,6 +44,9 @@ class JaneBomSummaryProcessResponse(BaseModel):
     result_download_backend_target: str | None = None
     result_file: JaneResultFile | None = None
     history_warnings: list[str] | None = None
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
 
 
 class JaneFinishedGoodsMergeProcessResponse(BaseModel):
@@ -60,6 +66,9 @@ class JaneFinishedGoodsMergeProcessResponse(BaseModel):
     result_download_backend_target: str | None = None
     result_file: JaneResultFile | None = None
     history_warnings: list[str] | None = None
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
 
 
 class JaneBomCompareProcessResponse(BaseModel):
@@ -83,6 +92,9 @@ class JaneBomCompareProcessResponse(BaseModel):
     result_download_backend_target: str | None = None
     result_file: JaneResultFile | None = None
     history_warnings: list[str] | None = None
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
 
 
 class JaneOutboundCompareProcessResponse(BaseModel):
@@ -103,3 +115,6 @@ class JaneOutboundCompareProcessResponse(BaseModel):
     result_download_backend_target: str | None = None
     result_file: JaneResultFile | None = None
     history_warnings: list[str] | None = None
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None

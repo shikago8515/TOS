@@ -7,6 +7,7 @@ Sophia & Tina API Router
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import List, NoReturn, Optional
 from uuid import uuid4
 
@@ -20,7 +21,11 @@ import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from modules.sophia_tina_module import SophiaTinaModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -71,6 +76,30 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 def _raise_processing_error(exc: Exception) -> NoReturn:
     logger.exception("Sophia/Tina processing failed")
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
+
+
+def _record_process_failure(
+    *,
+    request_id: str,
+    started_at: float,
+    message: object,
+    scope: DataScope,
+) -> None:
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=str(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Process history failure recording failed: module_id=%s request_id=%s",
+            MODULE_ID,
+            request_id,
+            exc_info=True,
+        )
 
 
 def _backup_context(
@@ -137,9 +166,10 @@ async def process_sophia_tina(
     """
 
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"sophia_tina_process_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
     try:
+        os.makedirs(work_dir, exist_ok=True)
         tms_paths = _save_uploads(
             tms_files,
             work_dir,
@@ -203,9 +233,10 @@ async def process_sophia_tina(
             tms_price_paths,
             price_paths, 
             pack_paths,
-            output_dir if output_dir else UPLOAD_DIR,
+            work_dir,
             allocation_paths=allocation_paths,
             shipment_method_paths=shipment_method_paths,
+            request_id=request_id,
         )
         input_path_aliases = [
             *((path, os.path.basename(upload.filename or path)) for path, upload in zip(tms_paths, tms_files)),
@@ -235,13 +266,47 @@ async def process_sophia_tina(
                     request_id=request_id,
                     output_filename=output_filename,
                     data_scope=scope,
+                    history_record=build_process_history_success_record(
+                        module_name=MODULE_ID,
+                        duration_ms=int((perf_counter() - started_at) * 1000),
+                        message=result["message"],
+                        input_files=[alias[1] for alias in input_path_aliases],
+                        output_file=output_filename,
+                        summary=[
+                            {"label": "Working 数量", "value": result["working_count"]},
+                            {"label": "结果数量", "value": result.get("result_count", 0)},
+                            {"label": "诊断数量", "value": result.get("diagnostics_count", 0)},
+                        ],
+                    ),
                 ),
             }
         else:
-            return public_failure_payload(result, path_aliases=input_path_aliases)
-    except HTTPException:
+            failure_payload = public_failure_payload(
+                result,
+                path_aliases=input_path_aliases,
+            )
+            _record_process_failure(
+                request_id=request_id,
+                started_at=started_at,
+                message=failure_payload["message"],
+                scope=scope,
+            )
+            return failure_payload
+    except HTTPException as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=exc.detail,
+            scope=scope,
+        )
         raise
     except Exception as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { TmsFinanceWorkSalesResponse } from './tmsFinanceWorkSalesApi'
 
 export const tmsFinanceWorkSalesModuleId = 'excel-tms-finance-work-sales'
@@ -71,7 +71,7 @@ export function buildTmsFinanceWorkSalesSummary(
     {
       label: '结果文件',
       value:
-        response.output_file || response.result_file
+        readProcessOutputFilename(response)
           ? '已生成'
           : response.success
             ? '可下载'

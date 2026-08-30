@@ -11,6 +11,8 @@ from typing import Any
 import openpyxl
 from openpyxl.worksheet.cell_range import CellRange, MultiCellRange
 
+from utils.file_utils import build_generated_output_filename, write_generated_output_atomically
+
 
 @dataclass(frozen=True)
 class TcInvTemplateExtractedPage:
@@ -63,9 +65,14 @@ class JesscaTcInvTemplateModule:
     def _default_template_path(cls) -> Path:
         return Path(__file__).resolve().parent.parent / "templates" / cls.TEMPLATE_FILENAME
 
-    def process_pdf(self, tc_invoice_path: str | Path, output_dir: str | Path) -> dict[str, Any]:
+    def process_pdf(
+        self,
+        tc_invoice_path: str | Path,
+        output_dir: str | Path,
+        request_id: str = "",
+    ) -> dict[str, Any]:
         document = self.read_pdf(tc_invoice_path)
-        return self.fill_template(document, output_dir)
+        return self.fill_template(document, output_dir, request_id=request_id)
 
     def read_pdf(self, tc_invoice_path: str | Path) -> TcInvTemplateDocument:
         import pdfplumber
@@ -145,7 +152,12 @@ class JesscaTcInvTemplateModule:
             warnings=warnings,
         )
 
-    def fill_template(self, document: TcInvTemplateDocument, output_dir: str | Path) -> dict[str, Any]:
+    def fill_template(
+        self,
+        document: TcInvTemplateDocument,
+        output_dir: str | Path,
+        request_id: str = "",
+    ) -> dict[str, Any]:
         if not self.template_path.exists():
             raise ValueError("Jessca TMS Invoice 模板不存在")
 
@@ -180,9 +192,9 @@ class JesscaTcInvTemplateModule:
             self._write_detail_rows(sheet, document.lines, total_row)
             self._write_total_rows(sheet, document, total_row)
 
-            output_path = self._build_output_path(document, output_dir)
+            output_path = self._build_output_path(document, output_dir, request_id=request_id)
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            workbook.save(output_path)
+            write_generated_output_atomically(str(output_path), workbook.save)
         finally:
             workbook.close()
 
@@ -555,9 +567,17 @@ class JesscaTcInvTemplateModule:
             return "Cartons"
 
     @classmethod
-    def _build_output_path(cls, document: TcInvTemplateDocument, output_dir: str | Path) -> Path:
+    def _build_output_path(
+        cls,
+        document: TcInvTemplateDocument,
+        output_dir: str | Path,
+        request_id: str = "",
+    ) -> Path:
         invoice_number = re.sub(r"[^A-Za-z0-9_-]+", "_", document.invoice_number or "tc_inv").strip("_")
-        return Path(output_dir) / f"TMS INV-{invoice_number}.xlsx"
+        return Path(output_dir) / build_generated_output_filename(
+            f"TMS_INV_{invoice_number}",
+            request_id,
+        )
 
     @classmethod
     def _amount_to_rmb_words(cls, amount: Any) -> str:

@@ -24,7 +24,7 @@ from utils.excel_header_detection import (
     scan_openpyxl_sheet_for_header,
 )
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
-from utils.file_utils import ensure_dir
+from utils.file_utils import build_generated_output_filename, ensure_dir, write_generated_output_atomically
 from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
 
 
@@ -891,6 +891,7 @@ class JaneBomCompareModule:
         production_path: str,
         bom_source: Union[str, os.PathLike, Sequence[str]],
         output_dir: str,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         logs: List[str] = []
         try:
@@ -1020,9 +1021,11 @@ class JaneBomCompareModule:
                 inserted_rows,
             )
 
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = os.path.join(output_dir, f"production_compare_{timestamp}.xlsx")
-            production_wb.save(output_path)
+            output_path = os.path.join(
+                output_dir,
+                build_generated_output_filename("jane_production_compare", request_id),
+            )
+            write_generated_output_atomically(output_path, production_wb.save)
 
             return {
                 "success": True,

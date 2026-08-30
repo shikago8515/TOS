@@ -9,6 +9,7 @@ import os
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
+from time import perf_counter
 from typing import Any, NoReturn, Optional
 from uuid import uuid4
 
@@ -45,7 +46,11 @@ from modules.excel_smart_dispatch.archive_outbox import (
 )
 from modules.excel_smart_dispatch.archive_uploader import ExcelSmartArchiveUploader
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import (
     ExcelUploadBackupContext,
@@ -277,6 +282,30 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
 
 
+def _record_process_failure(
+    *,
+    request_id: str,
+    started_at: float,
+    message: object,
+    scope: DataScope,
+) -> None:
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=str(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Process history failure recording failed: module_id=%s request_id=%s",
+            MODULE_ID,
+            request_id,
+            exc_info=True,
+        )
+
+
 @router.post("/detect", response_model=ExcelSmartDetectionResponse)
 async def detect_excel_business(
     files: list[UploadFile] = File(...),
@@ -474,10 +503,11 @@ async def process_excel_template_mapper_files(
     scope: DataScope = Depends(require_portal_data_scope),
 ):
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"excel_template_mapper_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
 
     try:
+        os.makedirs(work_dir, exist_ok=True)
         template_record = _prevalidate_process_template_source(
             template_file,
             template_id,
@@ -508,7 +538,8 @@ async def process_excel_template_mapper_files(
             source_path=source_path,
             template_path=template_path,
             config=config,
-            output_dir=output_dir if output_dir else UPLOAD_DIR,
+            output_dir=work_dir,
+            request_id=request_id,
         )
         output_path = result["output_path"]
         output_filename = _copy_output_to_upload_dir(output_path)
@@ -533,13 +564,47 @@ async def process_excel_template_mapper_files(
                 request_id=request_id,
                 output_filename=output_filename,
                 data_scope=scope,
+                history_record=build_process_history_success_record(
+                    module_name=MODULE_ID,
+                    duration_ms=int((perf_counter() - started_at) * 1000),
+                    message=public_message,
+                    input_files=[source_name, Path(template_path).name],
+                    output_file=output_filename,
+                    summary=[
+                        {"label": "源数据行数", "value": result["source_row_count"]},
+                        {"label": "写入行数", "value": result["written_row_count"]},
+                        {"label": "映射字段数", "value": result["mapped_field_count"]},
+                        {
+                            "label": "未映射必填字段数",
+                            "value": len(result["unmapped_required_fields"]),
+                        },
+                    ],
+                ),
             ),
         }
-    except HTTPException:
+    except HTTPException as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=exc.detail,
+            scope=scope,
+        )
         raise
     except ValueError as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=exc,
+            scope=scope,
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

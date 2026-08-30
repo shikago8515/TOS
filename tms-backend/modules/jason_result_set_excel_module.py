@@ -6,13 +6,15 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
-from uuid import uuid4
-
 import openpyxl
 from openpyxl.styles import Font, PatternFill
 
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.excel_header_detection import locate_openpyxl_header, normalize_whitespace_header
+from utils.file_utils import (
+    build_generated_output_filename,
+    write_generated_output_atomically,
+)
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,7 @@ class JasonResultSetExcelModule:
         date_from: str | date | None = None,
         date_to: str | date | None = None,
         order_type_filter: str = "bulk",
+        request_id: str = "",
     ) -> dict[str, Any]:
         resolved_date_filter = self._resolve_date_filter(
             target_month=target_month,
@@ -231,12 +234,18 @@ class JasonResultSetExcelModule:
         )
         warnings = [*conversion_warnings, *warnings]
 
-        output_path = Path(output_dir) / f"jason_result_set_excel_{uuid4().hex}.xlsx"
-        self._write_output_workbook(
-            template_context["workbook"],
-            target_rows,
-            output_path,
-            order_type_label=order_type_label,
+        output_path = Path(output_dir) / build_generated_output_filename(
+            "jason_result_set_excel",
+            request_id,
+        )
+        write_generated_output_atomically(
+            str(output_path),
+            lambda temporary_path: self._write_output_workbook(
+                template_context["workbook"],
+                target_rows,
+                Path(temporary_path),
+                order_type_label=order_type_label,
+            ),
         )
 
         return {
@@ -648,8 +657,10 @@ class JasonResultSetExcelModule:
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         self._ensure_workbook_sheet_order(workbook)
-        workbook.save(output_path)
-        workbook.close()
+        try:
+            workbook.save(output_path)
+        finally:
+            workbook.close()
 
     def _write_sheet1_summary(
         self,

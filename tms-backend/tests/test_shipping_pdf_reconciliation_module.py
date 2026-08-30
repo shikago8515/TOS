@@ -82,7 +82,7 @@ Payment Terms NET 30
         self.assertEqual(result.failed_count, 1)
         self.assertRegex(
             result.output_filename,
-            r"^YUEN TAI\+XO-\d{8}_\d{6}_\d{6}-最终结果\.xlsx$",
+            r"^YUEN_TAI_XO_final_result_\d{8}_\d{6}_\d{6}_[a-f0-9]{32}\.xlsx$",
         )
         row = result.rows[0]
         self.assertEqual(row.excel_quantity, Decimal("380"))
@@ -124,7 +124,7 @@ Payment Terms NET 30
         self.assertTrue(result.rows[0].overall_passed)
         self.assertRegex(
             result.output_filename,
-            r"^VENT-\d{8}_\d{6}_\d{6}-最终结果\.xlsx$",
+            r"^VENT_final_result_\d{8}_\d{6}_\d{6}_[a-f0-9]{32}\.xlsx$",
         )
 
         output = openpyxl.load_workbook(result.output_path, data_only=False)

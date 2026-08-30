@@ -25,7 +25,12 @@ from xml.sax.saxutils import escape
 # 导入工具模块
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from utils.file_utils import ensure_dir, create_thin_border
+from utils.file_utils import (
+    build_generated_output_filename,
+    create_thin_border,
+    ensure_dir,
+    write_generated_output_atomically,
+)
 from utils.excel_header_detection import HeaderDetectionError, normalize_alnum_header, scan_rows_for_header
 from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
 
@@ -6829,6 +6834,7 @@ try {
         output_dir: Optional[str] = None,
         allocation_paths: Optional[List[str]] = None,
         shipment_method_paths: Optional[List[str]] = None,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         """主处理流程"""
 
@@ -7040,15 +7046,19 @@ try {
 
             ensure_dir(output_dir)
 
-            default_name = (
-                "Sophia_Tina_Result_" +
-                datetime.now().strftime('%Y%m%d_%H%M%S') +
-                ".xlsx"
-            )
+            default_name = build_generated_output_filename("sophia_tina_result", request_id)
 
             output_path = os.path.join(output_dir, default_name)
 
-            self.save_st_result(results, output_path, diagnostics, development_style_rows)
+            write_generated_output_atomically(
+                output_path,
+                lambda temporary_path: self.save_st_result(
+                    results,
+                    temporary_path,
+                    diagnostics,
+                    development_style_rows,
+                ),
+            )
 
             result['output_path'] = output_path
 

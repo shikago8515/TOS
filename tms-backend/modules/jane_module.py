@@ -12,7 +12,6 @@ import openpyxl
 import pandas as pd
 import re
 from collections import Counter
-from datetime import datetime
 from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from typing import List, Dict, Any, Optional, Tuple, Set
@@ -20,7 +19,7 @@ from typing import List, Dict, Any, Optional, Tuple, Set
 # 导入工具模块
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from utils.file_utils import ensure_dir
+from utils.file_utils import build_generated_output_filename, ensure_dir, write_generated_output_atomically
 from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
 from modules.jane_workbook_compare_module import (
     JaneDetailRecord,
@@ -2119,7 +2118,8 @@ class JaneModule:
         )
 
     def process_reports(self, tms_path: str, country_path: Optional[str] = None,
-                        working_filters: Optional[List[str]] = None, output_dir: str = None) -> Dict[str, Any]:
+                        working_filters: Optional[List[str]] = None, output_dir: str = None,
+                        request_id: str = "") -> Dict[str, Any]:
         """主处理流程"""
         
         result = {
@@ -2231,18 +2231,13 @@ class JaneModule:
             
             ensure_dir(output_dir)
             
-            default_name = (
-                os.path.splitext(os.path.basename(tms_path))[0] +
-                "_成品表_" +
-                datetime.now().strftime('%Y%m%d_%H%M%S') +
-                ".xlsx"
-            )
+            default_name = build_generated_output_filename("jane_finished_goods", request_id)
             
             output_path = os.path.join(output_dir, default_name)
             wb.calculation.calcMode = 'auto'
             wb.calculation.fullCalcOnLoad = True
             wb.calculation.forceFullCalc = True
-            wb.save(output_path)
+            write_generated_output_atomically(output_path, wb.save)
             
             result['output_path'] = output_path
             result['working_count'] = len(working_order)

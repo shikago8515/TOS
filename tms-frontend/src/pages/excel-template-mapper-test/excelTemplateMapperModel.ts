@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 
 export const excelTemplateMapperModuleId = 'excel-template-mapper-test'
 export const excelTemplateMapperModuleName = '通用 Excel 处理'
@@ -185,7 +185,7 @@ export function buildExcelTemplateMapperSummary(response: {
     },
     {
       label: '结果文件',
-      value: response.output_file ? '已生成' : '未生成',
+      value: readProcessOutputFilename(response) ? '已生成' : '未生成',
     },
   ]
 }

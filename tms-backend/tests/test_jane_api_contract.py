@@ -58,7 +58,10 @@ class JaneApiContractTests(unittest.TestCase):
             "working_count": 0,
         }
 
-        with patch.object(jane_api.jane_module, "process_reports", return_value=failure_result):
+        with patch.object(jane_api.jane_module, "process_reports", return_value=failure_result), patch.object(
+            jane_api,
+            "record_process_history_failure",
+        ) as record_failure:
             response = self.client.post(
                 "/api/jane/process",
                 files={
@@ -84,6 +87,11 @@ class JaneApiContractTests(unittest.TestCase):
                 "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
+        failure_call = record_failure.call_args.kwargs
+        self.assertEqual(failure_call["module_id"], "jane")
+        self.assertEqual(failure_call["message"], PROCESSING_ERROR_MESSAGE)
+        self.assertRegex(failure_call["request_id"], r"^[a-f0-9]{32}$")
+        self.assertGreaterEqual(failure_call["duration_ms"], 0)
 
     def test_process_keeps_explicit_public_workbook_diagnostic(self) -> None:
         public_error = "copy-of-tms.xlsx / Result Set 缺少必要列：PO Number"
@@ -94,7 +102,10 @@ class JaneApiContractTests(unittest.TestCase):
             "public_error": public_error,
         }
 
-        with patch.object(jane_api.jane_module, "process_reports", return_value=failure_result):
+        with patch.object(jane_api.jane_module, "process_reports", return_value=failure_result), patch.object(
+            jane_api,
+            "record_process_history_failure",
+        ) as record_failure:
             response = self.client.post(
                 "/api/jane/process",
                 files={
@@ -106,6 +117,7 @@ class JaneApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["message"], public_error)
         self.assertEqual(response.json()["logs"], [public_error])
+        self.assertEqual(record_failure.call_args.kwargs["message"], public_error)
 
 
 if __name__ == "__main__":

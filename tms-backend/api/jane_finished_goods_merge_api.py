@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import NoReturn
 from uuid import uuid4
 
@@ -16,7 +17,11 @@ from starlette.concurrency import run_in_threadpool
 from api.jane_schemas import JaneFinishedGoodsMergeProcessResponse
 from modules.jane_finished_goods_merge_module import JaneFinishedGoodsMergeModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
@@ -67,6 +72,31 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
 
 
+def _record_failed_process(
+    *,
+    request_id: str,
+    message: object,
+    started_at: float,
+    scope: DataScope,
+) -> None:
+    """记录公开失败摘要；归档异常不得覆盖原始处理结果。"""
+
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=sanitize_public_text(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Jane finished goods merge failure history could not be queued: request_id=%s",
+            request_id,
+            exc_info=True,
+        )
+
+
 def _backup_context(
     upload: UploadFile,
     safe_name: str,
@@ -87,6 +117,11 @@ def _archive_result_history(
     output_filename: str,
     request_id: str,
     scope: DataScope,
+    *,
+    started_at: float,
+    message: object,
+    input_files: list[str],
+    summary: list[dict[str, object]],
 ) -> dict[str, object]:
     return archive_process_output_history(
         upload_dir=UPLOAD_DIR,
@@ -94,6 +129,14 @@ def _archive_result_history(
         request_id=request_id,
         output_filename=output_filename,
         data_scope=scope,
+        history_record=build_process_history_success_record(
+            module_name=MODULE_ID,
+            duration_ms=int((perf_counter() - started_at) * 1000),
+            message=message,
+            input_files=input_files,
+            output_file=output_filename,
+            summary=summary,
+        ),
     )
 
 
@@ -111,6 +154,7 @@ async def process_jane_finished_goods_merge(
     """合并 Jane 成品表和新下单部分。"""
 
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jane_finished_goods_merge_{request_id}")
     os.makedirs(work_dir, exist_ok=True)
 
@@ -147,6 +191,7 @@ async def process_jane_finished_goods_merge(
             new_order_path=new_order_path,
             output_dir=UPLOAD_DIR,
             order_date=order_date,
+            request_id=request_id,
         )
 
         if result.get("success") and result.get("output_path"):
@@ -167,10 +212,23 @@ async def process_jane_finished_goods_merge(
                 "duplicate_po_count": result.get("duplicate_po_count"),
                 "error_count": result.get("error_count"),
                 "output_file": output_filename,
-                **_archive_result_history(output_filename, request_id, scope),
+                **_archive_result_history(
+                    output_filename,
+                    request_id,
+                    scope,
+                    started_at=started_at,
+                    message=result.get("message", "处理完成"),
+                    input_files=[original_name, new_order_name],
+                    summary=[
+                        {"label": "合并 Sheet 数", "value": result.get("merged_sheet_count", 0)},
+                        {"label": "追加行数", "value": result.get("appended_row_count", 0)},
+                        {"label": "新增 Sheet 数", "value": result.get("new_sheet_count", 0)},
+                        {"label": "重复 PO 数", "value": result.get("duplicate_po_count", 0)},
+                    ],
+                ),
             }
 
-        return {
+        failure_payload = {
             **public_failure_payload(
                 result,
                 path_aliases=((original_path, original_name), (new_order_path, new_order_name)),
@@ -181,9 +239,28 @@ async def process_jane_finished_goods_merge(
             "duplicate_po_count": result.get("duplicate_po_count"),
             "error_count": result.get("error_count"),
         }
-    except HTTPException:
+        _record_failed_process(
+            request_id=request_id,
+            message=failure_payload.get("message", PROCESSING_ERROR_MESSAGE),
+            started_at=started_at,
+            scope=scope,
+        )
+        return failure_payload
+    except HTTPException as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=exc.detail,
+            started_at=started_at,
+            scope=scope,
+        )
         raise
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

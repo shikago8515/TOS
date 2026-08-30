@@ -6,6 +6,7 @@ Eric Excel integration API router.
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import Optional, Set
 from uuid import uuid4
 
@@ -15,10 +16,14 @@ from fastapi.responses import FileResponse
 from api.eric_schemas import EricProcessResponse
 from modules.eric_module import EricModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
-from utils.file_utils import copy_upload_to_path
+from utils.file_utils import copy_output_to_directory, copy_upload_to_path
 from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 
 
@@ -92,12 +97,32 @@ def _copy_upload(
 
 
 def _copy_output_to_upload_dir(output_path: str) -> str:
-    output_path = os.path.abspath(output_path)
-    output_filename = os.path.basename(output_path)
-    upload_output_path = os.path.join(UPLOAD_DIR, output_filename)
-    if os.path.abspath(os.path.dirname(output_path)) != os.path.abspath(UPLOAD_DIR):
-        shutil.copy2(output_path, upload_output_path)
-    return output_filename
+    return copy_output_to_directory(output_path, UPLOAD_DIR)
+
+
+def _record_failed_process(
+    *,
+    request_id: str,
+    message: object,
+    started_at: float,
+    scope: DataScope,
+) -> None:
+    """记录公开失败摘要；归档异常不得覆盖原始处理结果。"""
+
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=sanitize_public_text(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Eric failure history could not be queued: request_id=%s",
+            request_id,
+            exc_info=True,
+        )
 
 
 @router.post("/process", response_model=EricProcessResponse, response_model_exclude_none=True)
@@ -108,16 +133,17 @@ async def process_eric(
 ):
     """Process one Eric source workbook and return a normalized Final_Data workbook."""
 
-    safe_name = _validate_excel_filename(
-        excel_file.filename,
-        ALLOWED_PACK_EXTENSIONS,
-        "Pack Size breakdown 文件",
-    )
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"eric_upload_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
-    file_path = os.path.join(work_dir, safe_name)
     try:
+        safe_name = _validate_excel_filename(
+            excel_file.filename,
+            ALLOWED_PACK_EXTENSIONS,
+            "Pack Size breakdown 文件",
+        )
+        os.makedirs(work_dir, exist_ok=True)
+        file_path = os.path.join(work_dir, safe_name)
         _copy_upload(
             excel_file,
             file_path,
@@ -129,7 +155,8 @@ async def process_eric(
             ),
         )
 
-        target_output_dir = output_dir if output_dir else UPLOAD_DIR
+        # 兼容接收旧 output_dir 字段，但结果只能写入受控下载目录。
+        target_output_dir = work_dir
         result = eric_module.process_file(file_path, target_output_dir)
         if result["success"] and result["output_path"]:
             output_path = str(result["output_path"])
@@ -148,10 +175,42 @@ async def process_eric(
                     request_id=request_id,
                     output_filename=output_filename,
                     data_scope=scope,
+                    history_record=build_process_history_success_record(
+                        module_name=MODULE_ID,
+                        duration_ms=int((perf_counter() - started_at) * 1000),
+                        message=result["message"],
+                        input_files=[safe_name],
+                        output_file=output_filename,
+                        summary=[{"label": "处理行数", "value": result["row_count"]}],
+                    ),
                 ),
             }
-        return public_failure_payload(result, path_aliases=((file_path, safe_name),))
+        failure_payload = public_failure_payload(
+            result,
+            path_aliases=((file_path, safe_name),),
+        )
+        _record_failed_process(
+            request_id=request_id,
+            message=failure_payload.get("message", PROCESSING_ERROR_MESSAGE),
+            started_at=started_at,
+            scope=scope,
+        )
+        return failure_payload
+    except HTTPException as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=exc.detail,
+            started_at=started_at,
+            scope=scope,
+        )
+        raise
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
+            scope=scope,
+        )
         logger.exception("Eric processing failed")
         raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
     finally:
@@ -167,24 +226,24 @@ async def reconcile_eric(
 ):
     """Generate Final_Data, parse the YTIC check workbook, and return a reconciliation package."""
 
-    pack_name = _validate_excel_filename(
-        pack_file.filename,
-        ALLOWED_PACK_EXTENSIONS,
-        "Pack Size breakdown 文件",
-    )
-    ytic_name = _validate_excel_filename(
-        ytic_file.filename,
-        ALLOWED_YTIC_EXTENSIONS,
-        "YTIC check 文件",
-    )
-
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"eric_reconcile_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
-    pack_path = os.path.join(work_dir, pack_name)
-    ytic_path = os.path.join(work_dir, ytic_name)
 
     try:
+        pack_name = _validate_excel_filename(
+            pack_file.filename,
+            ALLOWED_PACK_EXTENSIONS,
+            "Pack Size breakdown 文件",
+        )
+        ytic_name = _validate_excel_filename(
+            ytic_file.filename,
+            ALLOWED_YTIC_EXTENSIONS,
+            "YTIC check 文件",
+        )
+        os.makedirs(work_dir, exist_ok=True)
+        pack_path = os.path.join(work_dir, pack_name)
+        ytic_path = os.path.join(work_dir, ytic_name)
         _copy_upload(
             pack_file,
             pack_path,
@@ -206,7 +265,8 @@ async def reconcile_eric(
             ),
         )
 
-        target_output_dir = output_dir if output_dir else UPLOAD_DIR
+        # 兼容接收旧 output_dir 字段，但结果只能写入受控下载目录。
+        target_output_dir = work_dir
         result = eric_module.process_reconciliation(
             pack_path,
             ytic_path,
@@ -235,14 +295,48 @@ async def reconcile_eric(
                     request_id=request_id,
                     output_filename=output_filename,
                     data_scope=scope,
+                    history_record=build_process_history_success_record(
+                        module_name=MODULE_ID,
+                        duration_ms=int((perf_counter() - started_at) * 1000),
+                        message=result["message"],
+                        input_files=[pack_name, ytic_name],
+                        output_file=output_filename,
+                        summary=[
+                            {"label": "处理行数", "value": result["row_count"]},
+                            {"label": "差异数", "value": result["difference_count"]},
+                            {"label": "PO 差异数", "value": result["po_difference_count"]},
+                            {"label": "尺码核对数", "value": result["size_check_count"]},
+                        ],
+                    ),
                 ),
             }
 
-        return public_failure_payload(
+        failure_payload = public_failure_payload(
             result,
             path_aliases=((pack_path, pack_name), (ytic_path, ytic_name)),
         )
+        _record_failed_process(
+            request_id=request_id,
+            message=failure_payload.get("message", PROCESSING_ERROR_MESSAGE),
+            started_at=started_at,
+            scope=scope,
+        )
+        return failure_payload
+    except HTTPException as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=exc.detail,
+            started_at=started_at,
+            scope=scope,
+        )
+        raise
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
+            scope=scope,
+        )
         logger.exception("Eric reconciliation failed")
         raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
     finally:

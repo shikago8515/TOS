@@ -138,6 +138,7 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
             legacy.json()["downloadUrl"],
             r"^/api/it-invoice-pdf-reorder/download/[0-9a-f]+$",
         )
+        self.assertEqual(canonical.json()["output_file"], canonical.json()["fileName"])
 
     def test_process_accepts_manual_po_order_without_invoice_pdf(self) -> None:
         response = self.client.post(
@@ -174,6 +175,10 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("PO", response.text)
+        self.record_failure.assert_called_once()
+        failure_kwargs = self.record_failure.call_args.kwargs
+        self.assertIn("PO", failure_kwargs["message"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
 
     def test_unrecognized_invoice_keeps_actionable_message_without_temporary_path(self) -> None:
         def fail_with_public_error(invoice_path: Path | None, *_args: object, **_kwargs: object) -> ParseResult:
@@ -190,6 +195,7 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
         failure_kwargs = self.record_failure.call_args.kwargs
         self.assertEqual(failure_kwargs["module_id"], "jason-pdf-reorder")
         self.assertNotIn(self.temp_dir.name, failure_kwargs["message"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
         self.assertIsInstance(failure_kwargs["data_scope"], DataScope)
 
     def test_unknown_processing_error_is_generic_and_does_not_leak_secret(self) -> None:
@@ -208,6 +214,7 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
         self.assertEqual(failure_kwargs["module_id"], "jason-pdf-reorder")
         self.assertEqual(failure_kwargs["message"], PROCESSING_ERROR_MESSAGE)
         self.assertTrue(failure_kwargs["request_id"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
         self.assertIsInstance(failure_kwargs["data_scope"], DataScope)
 
     def test_openapi_exposes_canonical_and_compat_response_schemas(self) -> None:

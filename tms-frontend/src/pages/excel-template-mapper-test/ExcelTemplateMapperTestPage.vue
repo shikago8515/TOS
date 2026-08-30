@@ -234,6 +234,7 @@ import {
   clearModuleHistory,
   loadModuleHistory,
   readProcessHistoryMetadata,
+  readProcessOutputFilename,
   type ProcessHistoryRecord,
   type ProcessHistoryStatus,
   type ProcessSummaryItem,
@@ -748,7 +749,7 @@ async function startProcess(): Promise<void> {
     )
     if (!isProcessResponseCurrent(requestGeneration, requestedContextKey)) return
     success.value = response.success
-    resultFile.value = response.output_file ?? ''
+    resultFile.value = readProcessOutputFilename(response)
     messageTone.value = response.success ? 'success' : 'error'
     message.value = response.message
     summaryItems.value = buildExcelTemplateMapperSummary(response)

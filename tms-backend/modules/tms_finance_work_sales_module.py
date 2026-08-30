@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
-from uuid import uuid4
-
 import openpyxl
 import xlrd
 from openpyxl.formula.translate import Translator
@@ -26,6 +24,10 @@ from utils.excel_header_detection import (
     scan_rows_for_header,
 )
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
+from utils.file_utils import (
+    build_generated_output_filename,
+    write_generated_output_atomically,
+)
 from utils.public_error_utils import PublicProcessingError
 
 
@@ -110,6 +112,7 @@ class TmsFinanceWorkSalesModule:
         bulk_sales_path: Optional[str] = None,
         turnover_path: Optional[str] = None,
         output_dir: Optional[str] = None,
+        request_id: str = "",
         **legacy_kwargs: Any,
     ) -> Dict[str, Any]:
         bulk_sales_path = bulk_sales_path or legacy_kwargs.get("iplix_path")
@@ -138,9 +141,12 @@ class TmsFinanceWorkSalesModule:
                 workbook,
                 source_rows,
             )
-            output_filename = f"{self.OUTPUT_PREFIX}_{uuid4().hex}.xlsx"
+            output_filename = build_generated_output_filename(
+                self.OUTPUT_PREFIX,
+                request_id,
+            )
             output_path = os.path.join(output_root, output_filename)
-            workbook.save(output_path)
+            write_generated_output_atomically(output_path, workbook.save)
         finally:
             workbook.close()
 

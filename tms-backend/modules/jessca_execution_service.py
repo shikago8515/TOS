@@ -3,10 +3,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from typing import Callable, Mapping, Protocol
 
 from modules.jessca_module import JesscaModule
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+)
 from utils.file_utils import (
     copy_output_to_directory,
     sanitize_output_reference,
@@ -60,6 +64,7 @@ class JesscaProcessor(Protocol):
         packing_paths: list[str] | None = None,
         tc_invoice_path: str | None = None,
         tc_invoice_paths: list[str] | None = None,
+        request_id: str = "",
     ) -> Mapping[str, object]: ...
 
 
@@ -85,6 +90,7 @@ class JesscaExecutionService:
 
     def execute(self, request: JesscaExecutionRequest) -> JesscaExecutionResult:
         """不管理调用方的临时输入文件，避免越过其上传生命周期边界。"""
+        started_at = perf_counter()
         tc_invoice_paths = list(request.tc_invoice_paths)
         result = self._module.process_invoices(
             list(request.invoice_paths),
@@ -92,6 +98,7 @@ class JesscaExecutionService:
             request.output_dir,
             tc_invoice_path=tc_invoice_paths[0] if len(tc_invoice_paths) == 1 else None,
             tc_invoice_paths=tc_invoice_paths if len(tc_invoice_paths) > 1 else None,
+            request_id=request.request_id,
         )
 
         if not result.get("success") or not result.get("output_path"):
@@ -141,6 +148,30 @@ class JesscaExecutionService:
                 request_id=request.request_id,
                 output_filename=output_filename,
                 data_scope=request.data_scope,
+                history_record=build_process_history_success_record(
+                    module_name=MODULE_ID,
+                    duration_ms=int((perf_counter() - started_at) * 1000),
+                    message=payload["message"],
+                    input_files=[
+                        *request.invoice_paths,
+                        request.reference_path,
+                        *request.tc_invoice_paths,
+                    ],
+                    output_file=output_filename,
+                    summary=[
+                        {"label": "发票数", "value": result.get("invoice_count", 0)},
+                        {"label": "商品数", "value": result.get("total_items", 0)},
+                        {
+                            "label": "大写金额异常数",
+                            "value": result.get("amount_words_issue_count", 0),
+                        },
+                        {"label": "TC 异常数", "value": result.get("tc_total_issue_count", 0)},
+                        {
+                            "label": "Packing 异常数",
+                            "value": result.get("packing_issue_count", 0),
+                        },
+                    ],
+                ),
             )
         )
         return JesscaExecutionResult(

@@ -47,7 +47,12 @@ class EricReconciliationTests(unittest.TestCase):
                 self.process_file_calls = 0
                 self.workbook_calls = 0
 
-            def process_file(self, input_file: str, output_dir: str) -> dict[str, object]:
+            def process_file(
+                self,
+                input_file: str,
+                output_dir: str,
+                request_id: str = "",
+            ) -> dict[str, object]:
                 self.process_file_calls += 1
                 return {"success": True, "output_path": "final.xlsx", "message": ""}
 
@@ -96,6 +101,7 @@ class EricReconciliationTests(unittest.TestCase):
                 summary_rows: list[list[object]],
             ) -> str:
                 self.workbook_calls += 1
+                Path(output_file).write_bytes(b"generated workbook")
                 return output_file
 
         module = DispatchingEricModule()
@@ -145,4 +151,10 @@ class EricReconciliationTests(unittest.TestCase):
             self.assertEqual(module.helper_calls[0][1], "pack.xlsx")
             self.assertEqual(module.helper_calls[1][1], module.helper_calls[0][2])
             self.assertEqual(module.helper_calls[2][1], module.helper_calls[1][2])
-            self.assertEqual(Path(result["output_path"]), Path(module.helper_calls[2][2]))
+            final_path = Path(result["output_path"])
+            temporary_path = Path(module.helper_calls[2][2])
+            self.assertTrue(final_path.is_file())
+            self.assertGreater(final_path.stat().st_size, 0)
+            self.assertEqual(final_path.parent, temporary_path.parent)
+            self.assertIn(".part", temporary_path.name)
+            self.assertFalse(temporary_path.exists())

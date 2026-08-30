@@ -35,6 +35,9 @@ class JasonResultSetExcelProcessResponse(BaseModel):
     result_download_backend_target: str | None = None
     result_file: JasonResultSetExcelResultFile | None = None
     history_warnings: list[str] = Field(default_factory=list)
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
     requestId: str | None = None
     historyId: str | None = None
     resultFileId: int | None = None

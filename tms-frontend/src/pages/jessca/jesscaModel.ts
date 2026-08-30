@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { JesscaProcessResponse } from './jesscaApi'
 
 export const jesscaModuleId = 'excel-jessca'
@@ -39,7 +39,7 @@ export function buildJesscaSummary(
     {
       label: '结果文件',
       value:
-        response.output_file || response.result_file
+        readProcessOutputFilename(response)
           ? '已生成'
           : response.success
             ? '可下载'

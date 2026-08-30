@@ -12,13 +12,15 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from uuid import uuid4
-
 import openpyxl
 from openpyxl.utils.cell import column_index_from_string
 from openpyxl.worksheet.worksheet import Worksheet
 
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
+from utils.file_utils import (
+    build_generated_output_filename,
+    write_generated_output_atomically,
+)
 
 
 BusinessKey = Tuple[str, str, str, str]
@@ -231,6 +233,7 @@ class TmsFinanceInternalReconciliationModule:
         *,
         sample_path: Optional[str] = None,
         bulk_path: Optional[str] = None,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         source_path_list, normalized_target_path, normalized_output_dir = self._normalize_process_args(
             source_paths,
@@ -318,9 +321,15 @@ class TmsFinanceInternalReconciliationModule:
             totals["purchase_amount"] += self._decimal_or_zero(item.values.get("purchase_amount"))
             totals["sales_amount_with_tax"] += self._decimal_or_zero(item.values.get("sales_amount"))
 
-        output_filename = f"tms_finance_internal_reconciliation_{uuid4().hex}.xlsx"
+        output_filename = build_generated_output_filename(
+            "tms_finance_internal_reconciliation",
+            request_id,
+        )
         output_path = os.path.join(output_root, output_filename)
-        target_wb.save(output_path)
+        try:
+            write_generated_output_atomically(output_path, target_wb.save)
+        finally:
+            target_wb.close()
 
         updated_count = appended_count
         diagnostics = exclusion_config.diagnostics

@@ -24,6 +24,7 @@ from utils.excel_header_detection import (
     normalize_alnum_header,
 )
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
+from utils.file_utils import build_generated_output_filename, write_generated_output_atomically
 
 
 EXCEL_HEADER_REQUIREMENTS: tuple[tuple[str, ...], ...] = (
@@ -169,6 +170,7 @@ class ShippingPdfReconciliationModule:
         output_dir: str | Path,
         source_module_id: str,
         merge_with_source: bool = False,
+        request_id: str = "",
     ) -> ReconciliationResult:
         source_path = Path(excel_path)
         destination = Path(output_dir)
@@ -182,16 +184,21 @@ class ShippingPdfReconciliationModule:
             )
         rows = self.reconcile(batches, pdf_records)
 
-        now = datetime.now()
         module_label = RESULT_MODULE_LABELS.get(source_module_id, "SHIPPING")
         result_label = "最终结果" if merge_with_source else "核对结果"
-        output_filename = f"{module_label}-{now.strftime('%Y%m%d_%H%M%S_%f')}-{result_label}.xlsx"
+        filename_prefix = (
+            f"{module_label}_{'final_result' if merge_with_source else 'reconciliation_result'}"
+        )
+        output_filename = build_generated_output_filename(filename_prefix, request_id)
         output_path = destination / output_filename
         summary = self._build_summary(batches, pdf_records, rows)
-        self.write_result_workbook(
-            output_path=output_path,
-            source_workbook_path=source_path if merge_with_source else None,
-            rows=rows,
+        write_generated_output_atomically(
+            str(output_path),
+            lambda temporary_path: self.write_result_workbook(
+                output_path=Path(temporary_path),
+                source_workbook_path=source_path if merge_with_source else None,
+                rows=rows,
+            ),
         )
         return ReconciliationResult(
             output_path=output_path,
