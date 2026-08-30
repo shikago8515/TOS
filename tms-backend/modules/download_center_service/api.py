@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
 
 from modules.download_center_service import archive, repository, retention, service
-from utils.minio_storage import get_object_response
+from utils.minio_storage import get_object_response, object_exists
 from utils.request_identity import (
     DataScope,
     LEGACY_LOCAL_DATA_SCOPE,
@@ -302,6 +302,26 @@ async def download_files(
     return _build_batch_download_response(batch_request.fileIds, scope)
 
 
+@router.post("/files/batch-download-readiness")
+def check_batch_download_readiness(
+    batch_request: BatchDownloadRequest,
+    scope: DataScope = Depends(resolve_download_center_scope),
+) -> dict[str, object]:
+    """供浏览器原生下载前校验鉴权、记录范围和对象可用性。"""
+
+    try:
+        rows = service.get_batch_files(batch_request.fileIds, scope)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to check batch download readiness.")
+        raise HTTPException(status_code=503, detail="批量下载暂时无法校验，请稍后重试。") from exc
+    _require_download_objects_available(rows)
+    return {"ok": True, "fileCount": len(rows)}
+
+
 def _parse_batch_download_request(body: bytes, content_type: str) -> BatchDownloadRequest:
     if content_type == "application/x-www-form-urlencoded":
         form_values = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -376,6 +396,24 @@ def download_file(
         headers=headers,
         background=background,
     )
+
+
+@router.get("/files/{file_id}/download-readiness")
+def check_file_download_readiness(
+    file_id: int,
+    scope: DataScope = Depends(resolve_download_center_scope),
+) -> dict[str, object]:
+    """浏览器原生下载前的可观测校验，不返回对象位置。"""
+
+    try:
+        row = repository.get_file(file_id, scope)
+    except Exception as exc:
+        logger.exception("Failed to check download center file readiness: file_id=%s", file_id)
+        raise HTTPException(status_code=503, detail="文件下载暂时无法校验，请稍后重试。") from exc
+    if not row:
+        raise HTTPException(status_code=404, detail="下载文件不存在或已被清理。")
+    _require_download_objects_available([row])
+    return {"ok": True, "fileCount": 1}
 
 
 def _delete_files(file_ids: list[int], scope: DataScope) -> dict[str, object]:
@@ -457,6 +495,25 @@ def _build_batch_download_response(
         headers=headers,
         background=BackgroundTask(archive_file.close),
     )
+
+
+def _require_download_objects_available(rows: list[dict[str, object]]) -> None:
+    for row in rows:
+        file_id = int(row.get("file_id") or row.get("id") or 0)
+        bucket = str(row.get("bucket") or "").strip()
+        object_key = str(row.get("object_key") or "").strip()
+        if not bucket or not object_key:
+            raise HTTPException(status_code=404, detail="下载文件不存在或已被清理。")
+        try:
+            exists = object_exists(bucket, object_key)
+        except Exception as exc:
+            logger.exception(
+                "Failed to check download object readiness: file_id=%s",
+                file_id,
+            )
+            raise HTTPException(status_code=503, detail="文件存储暂时不可用，请稍后重试。") from exc
+        if not exists:
+            raise HTTPException(status_code=404, detail="下载文件不存在或已被清理。")
 
 
 def _download_center_scope(scope: object) -> DataScope:

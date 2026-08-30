@@ -193,7 +193,7 @@ describe('downloadCenterApi', () => {
     expect(requests[0]).toContain('activityType=automation')
   })
 
-  it('starts a single file through the browser native download flow', async () => {
+  it('preflights a single file before starting the browser native download flow', async () => {
     const anchor = { href: '', rel: '', download: '', click: vi.fn(), remove: vi.fn() }
     prepareRemoteBackend()
     Object.defineProperty(globalThis, 'document', {
@@ -203,22 +203,23 @@ describe('downloadCenterApi', () => {
         createElement: vi.fn(() => anchor),
       },
     })
-    globalThis.fetch = vi.fn(async () => {
-      throw new Error('single-file native download must not buffer through fetch')
-    }) as typeof fetch
+    globalThis.fetch = vi.fn(async () => jsonResponse({ ok: true, fileCount: 1 })) as typeof fetch
 
     await downloadDownloadCenterFile({
       downloadPath: '/api/download-center/files/9/download',
       fileName: 'result.xlsx',
     })
 
-    expect(anchor.href).toBe('http://127.0.0.1:8000/api/download-center/files/9/download')
+    expect(anchor.href).toBe('https://tos.example.test/desktop-api/api/download-center/files/9/download')
     expect(anchor.download).toBe('result.xlsx')
     expect(anchor.click).toHaveBeenCalledOnce()
-    expect(globalThis.fetch).not.toHaveBeenCalled()
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'https://tos.example.test/desktop-api/api/download-center/files/9/download-readiness',
+      expect.objectContaining({ credentials: 'include' }),
+    )
   })
 
-  it('submits selected files through a native browser POST download', async () => {
+  it('preflights selected files before a native browser POST download', async () => {
     const inputs: Array<{ type: string; name: string; value: string }> = []
     const targetFrame = {
       name: '',
@@ -248,21 +249,123 @@ describe('downloadCenterApi', () => {
         }),
       },
     })
-    globalThis.fetch = vi.fn(async () => {
-      throw new Error('batch native download must not buffer through fetch')
-    }) as typeof fetch
+    globalThis.fetch = vi.fn(async () => jsonResponse({ ok: true, fileCount: 439 })) as typeof fetch
 
     const selectedIds = Array.from({ length: 439 }, (_, index) => index + 1)
     await downloadDownloadCenterFiles([...selectedIds, 12])
 
-    expect(form.action).toBe('http://127.0.0.1:8000/api/download-center/files/batch-download')
+    expect(form.action).toBe('https://tos.example.test/desktop-api/api/download-center/files/batch-download')
     expect(form.method).toBe('POST')
     expect(form.target).toBe(targetFrame.name)
     expect(targetFrame.name).toMatch(/^download-center-/)
     expect(inputs.map((input) => Number(input.value))).toEqual(selectedIds)
     expect(inputs.every((input) => input.name === 'fileId' && input.type === 'hidden')).toBe(true)
     expect(form.submit).toHaveBeenCalledOnce()
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'https://tos.example.test/desktop-api/api/download-center/files/batch-download-readiness',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({ fileIds: selectedIds }),
+      }),
+    )
+  })
+
+  it('does not start a native download when the readiness request is unauthorized', async () => {
+    const anchor = { href: '', rel: '', download: '', click: vi.fn(), remove: vi.fn() }
+    prepareRemoteBackend()
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        body: { append: vi.fn() },
+        createElement: vi.fn(() => anchor),
+        cookie: '',
+      },
+    })
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ detail: '登录状态已失效' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch
+
+    await expect(downloadDownloadCenterFile({
+      downloadPath: '/api/download-center/files/9/download',
+      fileName: 'result.xlsx',
+    })).rejects.toThrow('登录状态已失效')
+
+    expect(anchor.click).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the native flow when the previous server lacks readiness', async () => {
+    const anchor = { href: '', rel: '', download: '', click: vi.fn(), remove: vi.fn() }
+    prepareRemoteBackend()
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        body: { append: vi.fn() },
+        createElement: vi.fn(() => anchor),
+      },
+    })
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ detail: 'Not Found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch
+
+    await downloadDownloadCenterFile({
+      downloadPath: '/api/download-center/files/9/download',
+      fileName: 'result.xlsx',
+    })
+
+    expect(anchor.click).toHaveBeenCalledOnce()
+  })
+
+  it('routes remote Electron single and batch downloads through the main process', async () => {
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      bodyText: '',
+      filename: 'saved.zip',
+      byteLength: 42,
+    })
+    const createElement = vi.fn()
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        electronAPI: {
+          backendFileDownload,
+          getRemoteBackendUrl: vi.fn().mockResolvedValue('https://tos.example.test/tos/desktop-api'),
+        },
+        location: { pathname: '/', hostname: 'tos.example.test' },
+        setTimeout: vi.fn(),
+      },
+    })
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { body: { append: vi.fn() }, createElement },
+    })
+    globalThis.fetch = vi.fn() as typeof fetch
+
+    await downloadDownloadCenterFile({
+      downloadPath: '/api/download-center/files/9/download',
+      fileName: 'result.xlsx',
+    }, undefined, true)
+    await downloadDownloadCenterFiles([9, 4, 9], undefined, true)
+
     expect(globalThis.fetch).not.toHaveBeenCalled()
+    expect(createElement).not.toHaveBeenCalled()
+    expect(backendFileDownload).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      method: 'GET',
+      path: '/api/download-center/files/9/download?admin=true',
+      fallbackFilename: 'result.xlsx',
+    }))
+    expect(backendFileDownload).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      method: 'POST',
+      path: '/api/download-center/files/batch-download?admin=true',
+      fallbackFilename: 'TOS-download-center.zip',
+      body: { fileIds: [9, 4] },
+    }))
+    expect(JSON.stringify(backendFileDownload.mock.calls)).not.toContain('tos.example.test')
   })
 })
 

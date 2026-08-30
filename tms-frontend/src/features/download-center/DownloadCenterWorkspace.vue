@@ -16,6 +16,6 @@ const props = withDefaults(defineProps<{
   backendTarget?: BackendTarget
 }>(), {
   adminMode: false,
-  backendTarget: 'local',
+  backendTarget: 'remote',
 })
 </script>

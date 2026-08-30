@@ -20,7 +20,7 @@ beforeEach(() => {
 })
 
 describe('administrator download center retention client', () => {
-  it('keeps every retention request on the local administrator backend boundary', async () => {
+  it('keeps every retention request on the authoritative remote administrator boundary', async () => {
     requestBackendJsonMock
       .mockResolvedValueOnce({ settings: {}, preview: {} })
       .mockResolvedValueOnce({ settings: {}, preview: {} })
@@ -40,18 +40,18 @@ describe('administrator download center retention client', () => {
     await runDownloadCenterRetentionNow()
 
     expect(requestBackendJsonMock.mock.calls).toEqual([
-      [{ path: '/api/download-center/retention/status', backendTarget: 'local' }],
-      [{ path: '/api/download-center/retention/preview', backendTarget: 'local' }],
+      [{ path: '/api/download-center/retention/status', backendTarget: 'remote' }],
+      [{ path: '/api/download-center/retention/preview', backendTarget: 'remote' }],
       [{
         method: 'PUT',
         path: '/api/download-center/retention/settings',
         body: settings,
-        backendTarget: 'local',
+        backendTarget: 'remote',
       }],
       [{
         method: 'POST',
         path: '/api/download-center/retention/run',
-        backendTarget: 'local',
+        backendTarget: 'remote',
       }],
     ])
   })

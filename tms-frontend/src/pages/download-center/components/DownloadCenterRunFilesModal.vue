@@ -92,7 +92,7 @@ const props = withDefaults(defineProps<{
   extraActionDisabled?: boolean
   extraActionLoading?: boolean
 }>(), {
-  backendTarget: 'default',
+  backendTarget: 'remote',
   loading: false,
   extraActionLabel: '',
   extraActionDisabled: false,

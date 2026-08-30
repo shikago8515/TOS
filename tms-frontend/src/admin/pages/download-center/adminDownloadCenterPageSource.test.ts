@@ -27,11 +27,11 @@ describe('AdminDownloadCenterPage source', () => {
     expect(pageSource).not.toContain('<DownloadCenterRetentionPanel class=')
   })
 
-  it('uses the local download-center boundary and avoids browser cross-origin requests', () => {
+  it('uses the mode-aware download-center boundary and avoids hard-coded cross-origin requests', () => {
     expect(pageSource).toContain(
-      '<DownloadCenterWorkspace :key="refreshKey" admin-mode backend-target="local" />',
+      '<DownloadCenterWorkspace :key="refreshKey" admin-mode backend-target="remote" />',
     )
-    expect(pageSource).not.toContain('backend-target="remote"')
+    expect(pageSource).not.toContain('backend-target="local"')
   })
 
   it('renders retention status and settings inside the drawer without another dialog', () => {

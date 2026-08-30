@@ -12,7 +12,7 @@
       </div>
       <button type="button" :disabled="records.length === 0" @click="$emit('clear')">
         <AppIcon name="refresh-cw" />
-        {{ text('清空') }}
+        {{ text('清空本机记录') }}
       </button>
     </header>
 

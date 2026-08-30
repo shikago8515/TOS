@@ -62,7 +62,7 @@ export interface DownloadCenterRetentionResult {
 export async function fetchDownloadCenterRetentionStatus(): Promise<DownloadCenterRetentionStatus> {
   return requestBackendJson<DownloadCenterRetentionStatus>({
     path: `${retentionBasePath}/status`,
-    backendTarget: 'local',
+    backendTarget: 'remote',
   })
 }
 
@@ -71,7 +71,7 @@ export async function fetchDownloadCenterRetentionPreview(): Promise<
 > {
   return requestBackendJson<Pick<DownloadCenterRetentionStatus, 'settings' | 'preview'>>({
     path: `${retentionBasePath}/preview`,
-    backendTarget: 'local',
+    backendTarget: 'remote',
   })
 }
 
@@ -82,7 +82,7 @@ export async function updateDownloadCenterRetentionSettings(
     method: 'PUT',
     path: `${retentionBasePath}/settings`,
     body: settings,
-    backendTarget: 'local',
+    backendTarget: 'remote',
   })
 }
 
@@ -90,6 +90,6 @@ export async function runDownloadCenterRetentionNow(): Promise<DownloadCenterRet
   return requestBackendJson<DownloadCenterRetentionResult>({
     method: 'POST',
     path: `${retentionBasePath}/run`,
-    backendTarget: 'local',
+    backendTarget: 'remote',
   })
 }
