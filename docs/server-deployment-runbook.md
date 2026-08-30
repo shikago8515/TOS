@@ -466,7 +466,7 @@ mc ilm rule ls ALIAS/tos-results
 
 下载中心现已提供应用层保留策略，必须由应用先同步删除 MySQL 索引并登记 MinIO 清理任务。上述 180 天 ILM 是上线初期的兜底规则，不能代替应用清理。应用层 60 天策略稳定运行后，可按 `docs/download-center-retention.md` 将 ILM 调整为 90 天；不要把 ILM 设置得早于应用保留期。
 
-服务器后端需要在私有 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 中为每个发送方配置独立 writer id、token SHA-256 和固定 IAM 租户/账号；本地后端需要配置对应的 `TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID`、原始 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 和服务器归档地址 `TOS_PROCESS_HISTORY_ARCHIVE_URL`。真实 token 只放在发送端私有环境中，不写入仓库。旧 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 仅作单一固定服务身份兼容，不能再接受请求体自报租户或账号。
+服务器后端必须显式设置 `TOS_PROCESS_HISTORY_ARCHIVE_MODE=local`，并在私有 `TOS_PROCESS_HISTORY_WRITER_BINDINGS_JSON` 中为每个发送方配置独立 writer id、token SHA-256 和固定 IAM 租户/账号；业务站点发送端设置 `TOS_PROCESS_HISTORY_ARCHIVE_MODE=remote`，并配置对应的 `TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID`、原始 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 和 HTTPS 服务器归档地址 `TOS_PROCESS_HISTORY_ARCHIVE_URL`。真实 token 只放在发送端私有环境中，不写入仓库。旧 `TOS_PROCESS_HISTORY_WRITE_TOKEN`、`TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE` 和 `TOS_ALLOW_REMOTE_HISTORY_ARCHIVE` 仅兼容一个版本，不能再作为新部署配置或接受请求体自报租户/账号。
 
 需要从业务站点向公司测试服务器保留第二份处理数据时，在业务站点私有环境中额外设置 `TOS_PROCESS_ARTIFACT_MIRROR_ENABLED=true`、`TOS_PROCESS_ARTIFACT_MIRROR_BASE_URL`、`TOS_PROCESS_ARTIFACT_MIRROR_WRITER_ID` 和 `TOS_PROCESS_ARTIFACT_MIRROR_TOKEN`。目标 writer id 与 token SHA-256 必须存在于公司测试服务器的 writer 绑定中。镜像采用 `TMS_BACKEND_DATA_DIR/process-artifact-mirror-outbox` 持久队列，不能把该目录挂到临时文件系统；业务站点仍使用本站 MinIO/MySQL 提供下载，不把用户下载切到测试服务器。启用镜像但缺少地址、writer id 或 token 时部署前置检查必须失败。
 

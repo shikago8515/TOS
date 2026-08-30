@@ -57,7 +57,8 @@
 - 合并或推送 Gitea `main` 前：确认当前 commit 已按 `check:changed` 建议完成一次本地检查；同一 commit 合并进本地 `main` 后不重复跑相同检查。只有远端新增提交与当前改动有交集、触及核心边界，或 `check:changed` 明确升级时，才补跑专项检查或 `npm run check:quick`。Gitea `main` push 后远端仍运行完整检查。
 - 正式大版本、Windows 打包发布、自动更新或安装器链路：运行 `npm run check` 或 `AGENTS.md` 要求的发布专项验证。
 - `npm run check:quick` 若超过 12-15 分钟或长时间无新输出，应先确认当前测试、进程栈和网络重试，不直接判断为死锁，也不移除安全、契约、发布、部署关键测试。
-- 项目后端检查入口通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。真实历史归档只在显式配置服务器归档接口或受控 MinIO/MySQL 集成环境时验证。
+- 项目后端检查入口通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，兼容旧开关禁用处理历史归档；新配置使用 `TOS_PROCESS_HISTORY_ARCHIVE_MODE=disabled`。普通本地/CI unittest 不依赖本机 MinIO。真实 Outbox、远程 writer 和 MinIO/MySQL 只在受控集成环境验证。
+- 旧历史文件对账从 `tms-backend` 运行 `python scripts/reconcile_process_history.py --batch-size 500`，默认严格 dry-run；`--apply` 只能在生产 dry-run 统计经单独审阅确认后执行，不删除对象或活动记录。
 
 `npm run check:electron` 递归执行 `tms-electron-app/scripts` 与 `tms-electron-app/automation-apps` 下的 `.test.js`、`.test.mjs`，并排除依赖、构建和运行数据目录。指定真实 Chrome 集成测试在系统未安装 Google Chrome 时会显示明确的 skip 原因；普通契约和单元测试不得因此跳过。
 

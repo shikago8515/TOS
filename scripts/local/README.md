@@ -46,6 +46,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/start-local-se
 
 入口只允许数据库、Redis、Java identity 与 FastAPI 使用 loopback 配置，并强制 Java identity、FastAPI 分别监听 `127.0.0.1:8080`、`127.0.0.1:8000`。个人头像使用独立的本地 MinIO：API 为 `127.0.0.1:19010`、控制台为 `127.0.0.1:19011`，数据保存在 Docker 命名卷 `tos-identity-minio-data`。启动器通过 ignored `tms-identity-service/.env` 注入凭据并等待健康检查，不输出密钥，也不会复用或修改知识库的 `19000` MinIO。外部 MinIO 由运维管理；将 `TOS_IDENTITY_MINIO_MANAGED_LOCAL=false` 后启动器只校验配置、不管理容器。Java 要求 portal 与 Cloud Drive 的 hostname 不同，因此仅返回给前端的 Cloud Drive 导航目标使用 `localhost`；它不是 identity 主动连接的服务地址。任一端口被非本入口记录的进程占用时会直接失败，不会停止该进程。可先用 `-ValidateConfigurationOnly` 只检查配置，不启动服务。
 
+处理历史主归档默认明确为 `disabled`，不会尝试连接本机 MinIO/MySQL。需要 hybrid 把结果异步归档到服务器时，在已被 Git 忽略的 `.tos-local/config/process-history-archive.env` 写入以下私有配置；启动器只校验并注入，不会创建、覆盖、清空或打印其中的 writer token：
+
+```text
+TOS_PROCESS_HISTORY_ARCHIVE_MODE=remote
+TOS_PROCESS_HISTORY_ARCHIVE_URL=https://<approved-origin>/tos/desktop-api/api/process-history/result-files
+TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID=<assigned-writer-id>
+TOS_PROCESS_HISTORY_ARCHIVE_TOKEN=<assigned-token>
+```
+
+该文件缺失时，启动/配置校验输出会显示 `Process history archive mode: disabled`。remote URL 必须为 HTTPS 且指向登记的 `result-files` 端点；三元组不完整、语法错误或 URL 不安全时，启动器拒绝采用全部私有值并安全降级为 `remote waiting_config`，但不会阻断本地业务后端启动。输出只显示脱敏配置问题，不回显 URL、writer ID 或 token；修复该只读私有文件并重启后，Outbox 会继续处理等待任务。
+
 本地 Cloudreve 与服务器部署配置必须隔离。本地代理在每次 SSO 进入前会把活动 SQLite 的 `siteURL` 校正为 `http://localhost:15212/tos/cloudreve`，并把普通用户组的本地存储策略校正为 `/cloudreve/data/uploads/{uid}/{path}`；校正器只接受 loopback URL 和 `/cloudreve/data/` 下的路径，拒绝 `218.240.184.58`、`/home/tosadmin/...` 等服务器值。本机 Cloudreve 的 ignored `conf.ini` 还应使用 `[OptionOverwrite]` 固定相同的本地 `siteURL`，确保 Cloudreve 启动缓存不会读取迁移快照里的服务器地址。服务器 `siteURL`、对象存储和 Linux 目录只由服务器部署环境提供，不回写本地开发运行数据。
 
 头像与个人通知的真实 HTTP 冒烟测试会在结束时恢复原头像。管理员尚未修改初始密码时可直接运行；修改密码后必须通过 `Get-Credential` 临时传入当前凭据，脚本不会保存或输出密码：
