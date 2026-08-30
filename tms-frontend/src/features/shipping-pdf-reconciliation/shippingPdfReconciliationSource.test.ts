@@ -67,5 +67,7 @@ describe('shipping PDF reconciliation page integration', () => {
     expect(source).toContain('Shipment Number、Invoice Number、Total Quantity、Total Cartons 与 Ex-Factory Date')
     expect(source).toContain('请勿上传 TC INV 或 Commercial Invoice')
     expect(source).toContain("}, 'manual')")
+    expect(source).toContain('downloadShippingPdfReconciliationResult(')
+    expect(source).not.toContain(':href="result.downloadUrl"')
   })
 })

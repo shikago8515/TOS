@@ -38,4 +38,16 @@ describe('PoAutoDownloadWorkspace source', () => {
     expect(source).toContain('record.runId,\n    status,')
     expect(source).not.toContain("ok ? 'success' : 'failed'")
   })
+
+  it('downloads the shared template through authenticated backend transports', () => {
+    const downloadStart = source.indexOf('async function downloadTemplate()')
+    const downloadEnd = source.indexOf('function openFilePicker()', downloadStart)
+    const downloadSource = source.slice(downloadStart, downloadEnd)
+
+    expect(downloadSource).toContain('requestBackendJson<ExecutorResponsePayload>')
+    expect(downloadSource).toContain('requestBackendFileDownload(TEMPLATE_DOWNLOAD_PATH')
+    expect(downloadSource).not.toContain('fetch(')
+    expect(downloadSource).not.toContain('URL.createObjectURL')
+    expect(downloadSource).not.toContain("document.createElement('a')")
+  })
 })

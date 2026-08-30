@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { ElectronApi } from '../../types/electronApi'
+import type { ElectronApi, ElectronBackendMultipartRequest } from '../../types/electronApi'
 import { fallbackAppVersion } from '../version/appVersion'
 import { setControlPlaneUnauthorizedHandler } from './controlPlaneClient'
 import {
@@ -15,6 +15,7 @@ import {
   readErrorMessage,
   readResponseMessage,
   requestBackendBlob,
+  requestBackendFileDownload,
   requestBackendJson,
 } from './backendClient'
 
@@ -92,6 +93,48 @@ describe('backendClient', () => {
       buildBackendDownloadUrl('/api/system/config/tos-desktop-full/download'),
     ).resolves.toBe('https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/tos-desktop-full/download')
     expect(startBackendServer).not.toHaveBeenCalled()
+  })
+
+  it('routes the PO template status and file through authenticated remote Electron transports', async () => {
+    const startBackendServer = vi.fn()
+    const backendJsonRequest = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({ available: true }),
+    })
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      bodyText: '',
+      filename: 'po-auto-download-template.xlsx',
+      byteLength: 42,
+    })
+    const fetchMock = vi.fn()
+    stubWindow({ startBackendServer, backendJsonRequest, backendFileDownload })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(requestBackendJson<{ available: boolean }>({
+      path: '/api/system/config/po-auto-download/template/status',
+    })).resolves.toEqual({ available: true })
+    await requestBackendFileDownload(
+      '/api/system/config/po-auto-download/template/download',
+      { fallbackFilename: 'po-auto-download-template.xlsx' },
+    )
+
+    expect(startBackendServer).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(backendJsonRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: '/api/system/config/po-auto-download/template/status',
+    }))
+    expect(backendFileDownload).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/api/system/config/po-auto-download/template/download',
+      fallbackFilename: 'po-auto-download-template.xlsx',
+    }))
   })
 
   it('prefers the packaged main-process remote endpoint over build-time defaults', async () => {
@@ -384,8 +427,269 @@ describe('backendClient', () => {
     ).resolves.toBe(blob)
     expect(fetchMock).toHaveBeenCalledWith(
       'http://218.240.184.58/tos/desktop-api/api/automation/inspection-report-auto-download/batches/irad-1/source/download',
-      { method: 'GET' },
+      expect.objectContaining({ method: 'GET', credentials: 'include' }),
     )
+  })
+
+  it('streams secure remote Electron multipart uploads through the main process', async () => {
+    const backendMultipartRequest = vi.fn(async (request: ElectronBackendMultipartRequest) => {
+      const filePart = request.parts.find((part) => part.kind === 'file')
+      expect(filePart?.kind).toBe('file')
+      if (!filePart || filePart.kind !== 'file') throw new Error('missing file part')
+      const chunks: number[] = []
+      while (true) {
+        const chunk = await filePart.readChunk(3)
+        if (!chunk) break
+        chunks.push(...new Uint8Array(chunk))
+      }
+      expect(new TextDecoder().decode(new Uint8Array(chunks))).toBe('workbook')
+      request.onProgress?.(100)
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'application/json' },
+        bodyText: '{"success":true}',
+      }
+    })
+    const xhrMock = vi.fn()
+    const onProgress = vi.fn()
+    stubWindow({ backendMultipartRequest })
+    vi.stubGlobal('XMLHttpRequest', xhrMock)
+    const formData = new FormData()
+    formData.append('mode', 'strict')
+    formData.append('files', new File(['workbook'], 'source.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }))
+
+    await expect(postFormData<{ success: boolean }>({
+      path: '/api/eric/process',
+      formData,
+      onProgress,
+      baseUrl: 'https://tos.example.test/tos/desktop-api',
+    })).resolves.toEqual({ success: true })
+
+    expect(xhrMock).not.toHaveBeenCalled()
+    expect(onProgress).toHaveBeenCalledWith(100)
+    const request = backendMultipartRequest.mock.calls[0]?.[0]
+    expect(request.path).toBe('/api/eric/process')
+    expect(request.parts).toEqual(expect.arrayContaining([
+      { kind: 'field', name: 'mode', value: 'strict' },
+      expect.objectContaining({
+        kind: 'file', name: 'files', fileIndex: 0, filename: 'source.xlsx', size: 8,
+      }),
+    ]))
+    expect(JSON.stringify(request).toLowerCase()).not.toContain('authorization')
+    expect(JSON.stringify(request)).not.toContain('tos.example.test')
+  })
+
+  it('keeps local and Web multipart uploads on XHR with credentials enabled', async () => {
+    const instances: FakeXmlHttpRequest[] = []
+    class FakeXmlHttpRequest {
+      withCredentials = false
+      status = 200
+      responseText = '{"success":true}'
+      upload: {
+        onprogress: ((event: ProgressEvent) => void) | null
+        onload: (() => void) | null
+      } = { onprogress: null, onload: null }
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onabort: (() => void) | null = null
+      openedUrl = ''
+
+      constructor() {
+        instances.push(this)
+      }
+
+      open(_method: string, url: string): void {
+        this.openedUrl = url
+      }
+
+      send(_body: FormData): void {
+        this.upload.onload?.()
+        this.onload?.()
+      }
+
+      abort(): void {
+        this.onabort?.()
+      }
+    }
+    stubWindow()
+    vi.stubGlobal('XMLHttpRequest', FakeXmlHttpRequest)
+
+    await expect(postFormData<{ success: boolean }>({
+      path: '/api/eric/process',
+      formData: new FormData(),
+      baseUrl: 'http://127.0.0.1:8000',
+    })).resolves.toEqual({ success: true })
+
+    expect(instances).toHaveLength(1)
+    expect(instances[0].withCredentials).toBe(true)
+    expect(instances[0].openedUrl).toBe('http://127.0.0.1:8000/api/eric/process')
+  })
+
+  it('keeps the HTTP status on Web multipart upload errors', async () => {
+    class ForbiddenXmlHttpRequest {
+      withCredentials = false
+      status = 403
+      responseText = '{"detail":"无权上传此文件"}'
+      upload = {
+        onprogress: null as ((event: ProgressEvent) => void) | null,
+        onload: null as (() => void) | null,
+      }
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onabort: (() => void) | null = null
+
+      open(): void {}
+
+      send(): void {
+        this.upload.onload?.()
+        this.onload?.()
+      }
+
+      abort(): void {
+        this.onabort?.()
+      }
+    }
+    stubWindow()
+    vi.stubGlobal('XMLHttpRequest', ForbiddenXmlHttpRequest)
+
+    await expect(postFormData({
+      path: '/api/eric/process',
+      formData: new FormData(),
+      baseUrl: 'http://127.0.0.1:8000',
+    })).rejects.toMatchObject({ message: '无权上传此文件', status: 403 })
+  })
+
+  it('streams secure remote Electron blobs through the bounded main-process transport', async () => {
+    const body = new TextEncoder().encode('archived workbook').buffer
+    const backendBlobRequest = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      bodyText: '',
+      body,
+      byteLength: body.byteLength,
+    })
+    const fetchMock = vi.fn()
+    stubWindow({ backendBlobRequest })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const blob = await requestBackendBlob(
+      '/api/process-history/files/file-1/download',
+      'remote',
+      'https://tos.example.test/tos/desktop-api',
+    )
+
+    expect(await blob.text()).toBe('archived workbook')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(backendBlobRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: '/api/process-history/files/file-1/download',
+    }))
+  })
+
+  it('saves secure remote Electron downloads in the main process without renderer blobs or paths', async () => {
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      bodyText: '',
+      filename: 'result.xlsx',
+      byteLength: 42,
+    })
+    const fetchMock = vi.fn()
+    stubWindow({ backendFileDownload })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await downloadUrlAsFile(
+      'https://tos.example.test/tos/desktop-api/api/process-history/files/file-1/download',
+      'result.xlsx',
+    )
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(backendFileDownload).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/api/process-history/files/file-1/download',
+      fallbackFilename: 'result.xlsx',
+    }))
+    const serializedRequest = JSON.stringify(backendFileDownload.mock.calls[0]?.[0])
+    expect(serializedRequest).not.toContain('tos.example.test')
+    expect(serializedRequest).not.toMatch(/[A-Z]:\\/i)
+  })
+
+  it('forwards only the allowlisted batch-download JSON shape to the remote Electron file channel', async () => {
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      bodyText: '',
+      filename: 'TOS-files.zip',
+      byteLength: 42,
+    })
+    const fetchMock = vi.fn()
+    stubWindow({ backendFileDownload })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await requestBackendFileDownload('/api/download-center/files/batch-download', {
+      backendTarget: 'remote',
+      baseUrl: 'https://tos.example.test/tos/desktop-api',
+      fallbackFilename: 'TOS-files.zip',
+      method: 'POST',
+      body: { fileIds: [4, 9] },
+    })
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(backendFileDownload).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'POST',
+      path: '/api/download-center/files/batch-download',
+      body: { fileIds: [4, 9] },
+      fallbackFilename: 'TOS-files.zip',
+    }))
+  })
+
+  it('triggers the shared login reset when an Electron batch download returns 401', async () => {
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({ detail: '登录状态已失效' }),
+    })
+    const clearIdentitySession = vi.fn().mockResolvedValue({ success: true })
+    const unauthorizedHandler = vi.fn()
+    setControlPlaneUnauthorizedHandler(unauthorizedHandler)
+    stubWindow({ backendFileDownload, clearIdentitySession })
+
+    await expect(requestBackendFileDownload('/api/download-center/files/batch-download', {
+      baseUrl: 'https://tos.example.test/tos/desktop-api',
+      method: 'POST',
+      body: { fileIds: [9] },
+    })).rejects.toMatchObject({ message: '登录状态已失效', status: 401 })
+    await Promise.resolve()
+
+    expect(clearIdentitySession).toHaveBeenCalledOnce()
+    expect(unauthorizedHandler).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the HTTP status on remote Electron binary download errors', async () => {
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      statusText: 'Not Found',
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({ detail: '结果文件不存在' }),
+    })
+    stubWindow({ backendFileDownload })
+
+    await expect(downloadUrlAsFile(
+      'https://tos.example.test/tos/desktop-api/api/process-history/files/file-1/download',
+      'result.xlsx',
+    )).rejects.toMatchObject({ message: '结果文件不存在', status: 404 })
   })
 
   it('routes secure remote Electron JSON requests through the main process without renderer credentials', async () => {
@@ -459,8 +763,33 @@ describe('backendClient', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       'https://tos.example.test/tos/desktop-api/api/health',
-      expect.objectContaining({ method: 'GET' }),
+      expect.objectContaining({ method: 'GET', credentials: 'include' }),
     )
+  })
+
+  it('uses browser credentials and triggers the shared login reset on Web 401 responses', async () => {
+    const unauthorizedHandler = vi.fn()
+    setControlPlaneUnauthorizedHandler(unauthorizedHandler)
+    stubWindow()
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      detail: '登录状态已失效',
+    }), {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(requestBackendJson({
+      path: '/api/process-history/records',
+      baseUrl: 'https://tos.example.test/tos/desktop-api',
+    })).rejects.toMatchObject({ message: '登录状态已失效', status: 401 })
+    await Promise.resolve()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://tos.example.test/tos/desktop-api/api/process-history/records',
+      expect.objectContaining({ credentials: 'include' }),
+    )
+    expect(unauthorizedHandler).toHaveBeenCalledOnce()
   })
 
   it('refuses insecure remote Electron JSON bases instead of bypassing the authenticated IPC transport', async () => {
@@ -494,7 +823,7 @@ describe('backendClient', () => {
     await expect(requestBackendJson({
       path: '/api/process-history/records',
       baseUrl: 'https://tos.example.test/tos/desktop-api',
-    })).rejects.toThrow('登录状态已失效')
+    })).rejects.toMatchObject({ message: '登录状态已失效', status: 401 })
     await Promise.resolve()
 
     expect(clearIdentitySession).toHaveBeenCalledOnce()
@@ -592,7 +921,7 @@ describe('backendClient', () => {
     ).rejects.toThrow('TOS 自动化助手安装包未上传')
   })
 
-  it('opens large installer downloads through the browser download manager without fetching the file as a blob', () => {
+  it('opens large installer downloads through the browser download manager without fetching the file as a blob', async () => {
     const fetchMock = vi.fn()
     const anchor = {
       href: '',
@@ -609,7 +938,7 @@ describe('backendClient', () => {
     vi.stubGlobal('document', documentMock)
     vi.stubGlobal('fetch', fetchMock)
 
-    openUrlAsBrowserDownload(
+    await openUrlAsBrowserDownload(
       '/tos/desktop-api/api/system/config/automation-helper/download',
       'TOS-Automation-Helper-Setup.exe',
     )
@@ -620,6 +949,51 @@ describe('backendClient', () => {
     expect(anchor.style.display).toBe('none')
     expect(anchor.click).toHaveBeenCalledTimes(1)
     expect(anchor.remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes large remote Electron downloads through the main process instead of an anchor', async () => {
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      bodyText: '',
+      filename: 'TOS-Desktop-Setup.exe',
+    })
+    const anchor = { click: vi.fn() }
+    const documentMock = {
+      createElement: vi.fn(() => anchor),
+      body: { append: vi.fn() },
+    }
+    stubWindow({ backendFileDownload })
+    vi.stubGlobal('document', documentMock)
+
+    await openUrlAsBrowserDownload(
+      '/tos/desktop-api/api/system/config/tos-desktop/download',
+      'TOS-Desktop-Setup.exe',
+    )
+
+    expect(documentMock.createElement).not.toHaveBeenCalled()
+    expect(backendFileDownload).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/api/system/config/tos-desktop/download',
+      fallbackFilename: 'TOS-Desktop-Setup.exe',
+    }))
+  })
+
+  it('rejects failed remote Electron installer downloads instead of reporting success', async () => {
+    const backendFileDownload = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({ detail: '登录状态已失效' }),
+    })
+    stubWindow({ backendFileDownload })
+
+    await expect(openUrlAsBrowserDownload(
+      '/tos/desktop-api/api/system/config/tos-desktop/download',
+      'TOS-Desktop-Setup.exe',
+    )).rejects.toThrow('登录状态已失效')
   })
 
   it('reports status and path when an error response is not JSON', async () => {
@@ -654,7 +1028,7 @@ describe('backendClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8000/',
-      { method: 'GET' },
+      { method: 'GET', credentials: 'include' },
     )
   })
 

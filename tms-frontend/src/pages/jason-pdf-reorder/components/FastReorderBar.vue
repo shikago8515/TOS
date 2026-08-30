@@ -86,38 +86,32 @@
       <!-- Fast Reorder Trigger Button -->
       <button
         class="btn btn-primary btn-primary--shimmer fast-trigger-btn"
-        :class="{ 'btn-success': downloadHref, 'is-busy': isBusy('generate') }"
+        :class="{ 'btn-success': downloadPath, 'is-busy': isBusy('generate') }"
         type="button"
         :disabled="!canTrigger || isBusy('generate')"
         :aria-busy="isBusy('generate') ? 'true' : 'false'"
         @click="onActionClick"
       >
         <AppIcon
-          :name="isBusy('generate') ? 'loader' : (downloadHref ? 'check-circle' : 'zap')"
+          :name="isBusy('generate') ? 'loader' : (downloadPath ? 'check-circle' : 'zap')"
           class="fast-trigger-icon"
           :class="{ 'jason-spin': isBusy('generate') }"
         />
         <span class="fast-trigger-label">
-          {{ isBusy('generate') ? text('正在极速重排...') : (downloadHref ? text('极速生成成功') : text('一键极速重排')) }}
+          {{ isBusy('generate') ? text('正在极速重排...') : (downloadPath ? text('极速生成成功') : text('一键极速重排')) }}
         </span>
       </button>
 
-      <!-- Fast Action Row: Only when downloadHref is ready -->
-      <div v-if="downloadHref" class="fast-result-actions">
-        <a
-          class="btn btn-success"
-          :href="downloadHref"
-          :download="latestResult?.fileName"
-        >
-          <AppIcon name="download" />
-          {{ text('下载结果') }}
-        </a>
+      <!-- Fast Action Row: Only when downloadPath is ready -->
+      <div v-if="downloadPath" class="fast-result-actions">
         <button
-          class="btn"
+          class="btn btn-success"
           type="button"
+          :disabled="isBusy('download')"
           @click="emit('openResult')"
         >
-          {{ text('预览 PDF') }}
+          <AppIcon :name="isBusy('download') ? 'loader' : 'download'" :class="{ 'jason-spin': isBusy('download') }" />
+          {{ isBusy('download') ? text('正在下载...') : text('下载结果') }}
         </button>
       </div>
 
@@ -142,8 +136,7 @@ interface Props {
   invoiceFile: File | null
   poFile: File | null
   isBusy: (action: string) => boolean
-  downloadHref: string
-  latestResult: any
+  downloadPath: string
 }
 
 const props = defineProps<Props>()
@@ -191,7 +184,7 @@ function onDrop(event: DragEvent, kind: 'invoice' | 'po'): void {
 }
 
 function onActionClick(): void {
-  if (props.downloadHref) {
+  if (props.downloadPath) {
     emit('openResult')
   } else {
     emit('fastReorder')

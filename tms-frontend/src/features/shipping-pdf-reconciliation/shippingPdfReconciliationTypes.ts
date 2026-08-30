@@ -1,3 +1,9 @@
+import type { BackendTarget } from '../../shared/api/backendClient'
+import type {
+  ProcessHistoryArchiveStatus,
+  ProcessHistoryResultFile,
+} from '../../shared/process/processHistory'
+
 export type ShippingPdfReconciliationSourceModuleId =
   | 'shipping-automation'
   | 'xinlongtai-shipping-automation'
@@ -41,10 +47,15 @@ export interface ShippingPdfReconciliationResponse {
   trigger_mode: ShippingPdfReconciliationTriggerMode
   output_file: string
   download_path: string
+  history_id?: string
   result_download_path?: string
-  result_download_backend_target?: string
+  result_download_backend_target?: BackendTarget
   result_file_id?: number
+  result_file?: ProcessHistoryResultFile
   history_warnings?: string[]
+  archive_job_id?: string
+  archive_status?: ProcessHistoryArchiveStatus
+  archive_message?: string
   summary: ShippingPdfReconciliationSummary
   rows: ShippingPdfReconciliationRow[]
 }

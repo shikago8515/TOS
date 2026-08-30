@@ -473,7 +473,7 @@ import AutomationStartupProgress from './components/AutomationStartupProgress.vu
 import LocalAutomationScheduleButton from './components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import TicketOwnerSchedulePanel from './components/TicketOwnerSchedulePanel.vue'
-import { downloadUrlAsFile } from '../../shared/api/backendClient'
+import { downloadUrlAsFile, requestBackendBlob } from '../../shared/api/backendClient'
 import { showAppAlert } from '../../shared/ui/appAlert'
 import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentialOption, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
 import { createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationExecutorStatusMessage, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
@@ -1275,8 +1275,10 @@ async function retryFailedBatch(payload: { run: AutomationRunRecord; file: Autom
 }
 
 async function readStoredRunFile(file: AutomationRunFileRecord): Promise<File> {
-  const url = await buildAutomationRunFileDownloadUrl(file)
-  return readArtifactUrlAsFile(url, file.originalFilename || 'SAP-BTP-PO-Decision-失败数据.xlsx', file.contentType)
+  const blob = await requestBackendBlob(file.downloadPath, 'remote')
+  return new File([blob], file.originalFilename || 'SAP-BTP-PO-Decision-失败数据.xlsx', {
+    type: blob.type || file.contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
 }
 
 async function readArtifactUrlAsFile(url: string, fileName: string, contentType = ''): Promise<File> {

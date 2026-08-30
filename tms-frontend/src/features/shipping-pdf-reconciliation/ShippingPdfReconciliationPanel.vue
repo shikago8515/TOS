@@ -169,9 +169,16 @@
           </strong>
           <small>{{ result.message }}</small>
         </div>
-        <a v-if="result.downloadUrl" class="spr-download" :href="result.downloadUrl" :download="result.output_file">
-          <AppIcon name="download" />{{ text('下载核对结果 Excel') }}
-        </a>
+        <button
+          v-if="result.downloadUrl"
+          class="spr-download"
+          type="button"
+          :disabled="resultDownloading"
+          @click="downloadResult"
+        >
+          <AppIcon :name="resultDownloading ? 'loader' : 'download'" :class="{ 'spr-spin': resultDownloading }" />
+          {{ resultDownloading ? text('正在下载...') : text('下载核对结果 Excel') }}
+        </button>
       </div>
       <div class="spr-metrics">
         <div><span>{{ text('Excel Invoice') }}</span><strong>{{ result.summary.excel_invoice_count }}</strong></div>
@@ -206,7 +213,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import AppIcon from '../../shared/ui/AppIcon.vue'
-import { processShippingPdfReconciliation } from './shippingPdfReconciliationApi'
+import {
+  downloadShippingPdfReconciliationResult,
+  processShippingPdfReconciliation,
+} from './shippingPdfReconciliationApi'
 import type {
   AutomaticShippingPdfReconciliationInput,
   AutomaticShippingPdfReconciliationPreparation,
@@ -230,6 +240,7 @@ const phase = ref<'idle' | 'preparing' | 'processing' | 'completed'>('idle')
 const statusMessage = ref('')
 const errorMessage = ref('')
 const result = ref<ShippingPdfReconciliationOutcome | null>(null)
+const resultDownloading = ref(false)
 const lastTriggerMode = ref<ShippingPdfReconciliationTriggerMode>('manual')
 const activeExcelName = ref('')
 const activePdfCount = ref(0)
@@ -238,6 +249,7 @@ const excelDragging = ref(false)
 const pdfDragging = ref(false)
 let progressTimer: number | null = null
 let automaticPreparationActive = false
+let lastBackendBaseUrl = ''
 let excelDragDepth = 0
 let pdfDragDepth = 0
 
@@ -399,6 +411,7 @@ async function execute(
   activeExcelName.value = input.excelFile.name
   activePdfCount.value = input.pdfFiles.length
   result.value = null
+  lastBackendBaseUrl = input.backendBaseUrl || ''
   errorMessage.value = ''
   phase.value = 'preparing'
   progress.value = Math.max(progress.value, 8)
@@ -437,6 +450,21 @@ async function execute(
   } finally {
     automaticPreparationActive = false
     running.value = false
+  }
+}
+
+async function downloadResult(): Promise<void> {
+  if (!result.value || resultDownloading.value) return
+  resultDownloading.value = true
+  errorMessage.value = ''
+  try {
+    await downloadShippingPdfReconciliationResult(result.value, lastBackendBaseUrl)
+  } catch (error) {
+    errorMessage.value = error instanceof Error && error.message
+      ? error.message
+      : text('核对结果下载失败，请稍后重试。')
+  } finally {
+    resultDownloading.value = false
   }
 }
 

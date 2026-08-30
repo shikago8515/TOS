@@ -16,6 +16,11 @@ const {
   createIdentityTransport,
 } = require('./identity-transport');
 const { createBackendJsonTransport } = require('./backend-json-transport');
+const { createBackendBinaryTransport } = require('./backend-binary-transport');
+const {
+  applyProcessHistoryArchiveEnvironment,
+  resolveProcessHistoryArchiveEnvironment,
+} = require('./process-history-archive-env');
 const { isTrustedMainWindowSender } = require('./ipc-sender-policy');
 const { createMainWindowNavigationHandler } = require('./main-window-navigation-policy');
 const { normalizeDesktopNotificationRequest } = require('./desktop-notification-policy');
@@ -78,6 +83,8 @@ let notificationStreamGeneration = 0;
 let notificationStreamReconnectDelayMs = 1000;
 let backendJsonTransport = null;
 let backendJsonTransportConfigurationError = endpointConfigurationError;
+let backendBinaryTransport = null;
+let backendBinaryTransportConfigurationError = endpointConfigurationError;
 const APP_DISPLAY_NAME = 'TOS';
 const AUTOMATION_LAUNCHER_HOST = '127.0.0.1';
 const AUTOMATION_LAUNCHER_PORT = 3210;
@@ -2244,7 +2251,7 @@ function buildBackendProcessEnv(port, preferRuntimeConfig = false) {
   const configDir = getBackendConfigDir(preferRuntimeConfig);
   const settingsFile = path.join(configDir, 'settings.yaml');
   const credentialKeyFile = path.join(configDir, 'credential.key');
-  const env = {
+  const baseEnvironment = {
     ...process.env,
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
@@ -2260,13 +2267,16 @@ function buildBackendProcessEnv(port, preferRuntimeConfig = false) {
     TOS_MINIO_SECURE: process.env.TOS_MINIO_SECURE || 'false',
     TOS_MINIO_FALLBACK_TO_LOCAL_FILES: process.env.TOS_MINIO_FALLBACK_TO_LOCAL_FILES || 'true',
     TOS_LOCAL_STORAGE_DIR: process.env.TOS_LOCAL_STORAGE_DIR || path.join(getBackendDataDir(), 'object-storage'),
-    TOS_PROCESS_HISTORY_ARCHIVE_URL: process.env.TOS_ALLOW_REMOTE_HISTORY_ARCHIVE === '1'
-      ? process.env.TOS_PROCESS_HISTORY_ARCHIVE_URL || ''
-      : '',
-    TOS_PROCESS_HISTORY_ARCHIVE_TOKEN: process.env.TOS_ALLOW_REMOTE_HISTORY_ARCHIVE === '1'
-      ? process.env.TOS_PROCESS_HISTORY_ARCHIVE_TOKEN || ''
-      : '',
   };
+
+  const privateConfigurationPath = app.isPackaged
+    ? ''
+    : path.resolve(__dirname, '..', '.tos-local', 'config', 'process-history-archive.env');
+  const archiveEnvironment = resolveProcessHistoryArchiveEnvironment({
+    processEnvironment: process.env,
+    privateConfigurationPath,
+  });
+  const env = applyProcessHistoryArchiveEnvironment(baseEnvironment, archiveEnvironment);
 
   if (fs.existsSync(settingsFile)) {
     env.TOS_SETTINGS_FILE = settingsFile;
@@ -2555,6 +2565,28 @@ function isTrustedIdentitySender(event) {
   return isTrustedMainWindowSender(event, mainWindow, trustedRendererEntryUrl);
 }
 
+function createBackendBinaryIpcError(errorCode, message) {
+  return {
+    ok: false,
+    status: 0,
+    statusText: '',
+    headers: {},
+    bodyText: '',
+    errorCode,
+    message,
+  };
+}
+
+function sendBackendBinaryPortResult(port, response) {
+  if (!port || typeof port.postMessage !== 'function') return;
+  try {
+    port.postMessage({ type: 'result', response });
+    port.close?.();
+  } catch (_error) {
+    // renderer 已离开或已取消请求时无需继续写入 MessagePort。
+  }
+}
+
 function stopIdentityNotificationStream() {
   notificationStreamGeneration += 1;
   notificationStreamSender = null;
@@ -2677,6 +2709,19 @@ function registerIpcHandlers() {
     backendJsonTransportConfigurationError = error;
   }
 
+  try {
+    backendBinaryTransport = createBackendBinaryTransport({
+      baseUrl: SECURE_REMOTE_BACKEND_URL,
+      fetchImpl: (url, options) => session.defaultSession.fetch(url, options),
+      isTrustedSender: isTrustedIdentitySender,
+      getAuthorizationHeader: () => identityTransport?.getAuthorizationHeader() || '',
+      clearSession: () => identityTransport?.clearSession(),
+      getDownloadsDirectory: () => app.getPath('downloads'),
+    });
+  } catch (error) {
+    backendBinaryTransportConfigurationError = error;
+  }
+
   ipcMain.handle('identity:request', async (event, request) => {
     if (!isTrustedIdentitySender(event)) {
       return {
@@ -2791,6 +2836,94 @@ function registerIpcHandlers() {
         errorCode: error?.code || 'BACKEND_TRANSPORT_FAILED',
         message: error instanceof Error ? error.message : 'Remote TOS backend request failed.',
       };
+    }
+  });
+
+  ipcMain.on('backend:multipart-request', (event, request) => {
+    const port = event.ports?.[0];
+    if (!isTrustedIdentitySender(event)) {
+      sendBackendBinaryPortResult(port, createBackendBinaryIpcError(
+        'BACKEND_IPC_SENDER_DENIED',
+        'The backend request did not originate from the TOS main window.',
+      ));
+      return;
+    }
+    if (!backendBinaryTransport) {
+      sendBackendBinaryPortResult(port, createBackendBinaryIpcError(
+        backendBinaryTransportConfigurationError?.code || 'BACKEND_API_NOT_CONFIGURED',
+        'The secure remote TOS backend is not configured.',
+      ));
+      return;
+    }
+    void backendBinaryTransport.handleMultipart(event, request, port).catch((error) => {
+      sendBackendBinaryPortResult(port, createBackendBinaryIpcError(
+        error?.code || 'BACKEND_BINARY_TRANSPORT_FAILED',
+        error instanceof Error ? error.message : 'Remote TOS backend upload failed.',
+      ));
+    });
+  });
+
+  ipcMain.on('backend:blob-request', (event, request) => {
+    const port = event.ports?.[0];
+    if (!isTrustedIdentitySender(event)) {
+      sendBackendBinaryPortResult(port, createBackendBinaryIpcError(
+        'BACKEND_IPC_SENDER_DENIED',
+        'The backend request did not originate from the TOS main window.',
+      ));
+      return;
+    }
+    if (!backendBinaryTransport) {
+      sendBackendBinaryPortResult(port, createBackendBinaryIpcError(
+        backendBinaryTransportConfigurationError?.code || 'BACKEND_API_NOT_CONFIGURED',
+        'The secure remote TOS backend is not configured.',
+      ));
+      return;
+    }
+    void backendBinaryTransport.handleBlob(event, request, port).catch((error) => {
+      sendBackendBinaryPortResult(port, createBackendBinaryIpcError(
+        error?.code || 'BACKEND_BINARY_TRANSPORT_FAILED',
+        error instanceof Error ? error.message : 'Remote TOS backend download failed.',
+      ));
+    });
+  });
+
+  ipcMain.handle('backend:file-download', async (event, request) => {
+    if (!isTrustedIdentitySender(event)) {
+      return createBackendBinaryIpcError(
+        'BACKEND_IPC_SENDER_DENIED',
+        'The backend request did not originate from the TOS main window.',
+      );
+    }
+    if (!backendBinaryTransport) {
+      return createBackendBinaryIpcError(
+        backendBinaryTransportConfigurationError?.code || 'BACKEND_API_NOT_CONFIGURED',
+        'The secure remote TOS backend is not configured.',
+      );
+    }
+    try {
+      return await backendBinaryTransport.handleFileDownload(event, request, (progress) => {
+        if (event.sender?.isDestroyed?.()) return;
+        event.sender.send('backend:file-download-progress', {
+          requestId: String(request?.requestId || ''),
+          loaded: Number(progress?.loaded) || 0,
+          total: Number(progress?.total) || 0,
+          completed: Number(progress?.completed) || 0,
+        });
+      });
+    } catch (error) {
+      return createBackendBinaryIpcError(
+        error?.code || 'BACKEND_BINARY_TRANSPORT_FAILED',
+        error instanceof Error ? error.message : 'Remote TOS backend download failed.',
+      );
+    }
+  });
+
+  ipcMain.on('backend:cancel-request', (event, requestId) => {
+    if (!isTrustedIdentitySender(event)) return;
+    try {
+      backendBinaryTransport?.cancel(requestId);
+    } catch (_error) {
+      // 无效或已经结束的 request id 不向 renderer 暴露内部状态。
     }
   });
 

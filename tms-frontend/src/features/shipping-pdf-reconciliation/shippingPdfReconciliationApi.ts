@@ -1,6 +1,7 @@
 import {
   buildBackendDownloadUrl,
   postFormData,
+  requestBackendFileDownload,
   type BackendTarget,
 } from '../../shared/api/backendClient'
 import type {
@@ -37,6 +38,21 @@ export async function processShippingPdfReconciliation(
     ? await buildBackendDownloadUrl(downloadPath, downloadTarget, request.backendBaseUrl)
     : ''
   return { ...response, downloadUrl }
+}
+
+export async function downloadShippingPdfReconciliationResult(
+  outcome: ShippingPdfReconciliationOutcome,
+  backendBaseUrl = '',
+): Promise<void> {
+  const downloadPath = outcome.result_download_path || outcome.download_path
+  if (!downloadPath) {
+    throw new Error('核对结果文件未生成，无法下载。')
+  }
+  await requestBackendFileDownload(downloadPath, {
+    backendTarget: normalizeBackendTarget(outcome.result_download_backend_target),
+    baseUrl: backendBaseUrl,
+    fallbackFilename: outcome.output_file || 'shipping-pdf-reconciliation.xlsx',
+  })
 }
 
 function normalizeBackendTarget(value: unknown): BackendTarget {
