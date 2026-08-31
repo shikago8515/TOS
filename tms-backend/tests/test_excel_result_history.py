@@ -297,7 +297,11 @@ class ExcelResultHistoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir, patch.dict(
             os.environ,
             {"TMS_BACKEND_DATA_DIR": temp_dir},
-        ), patch.object(history, "store_excel_result_history", side_effect=store_staged):
+        ), patch.object(history, "assert_process_history_write_scope"), patch.object(
+            history,
+            "store_excel_result_history",
+            side_effect=store_staged,
+        ):
             history.store_uploaded_process_result_file(file=upload, context=context)
 
         self.assertEqual(captured["content"], content)

@@ -97,11 +97,16 @@ export function isDownloadableMonitorErrorLogEvidence(
 
 function isSafeMonitorLogFilename(value: string): boolean {
   const filename = String(value || '')
+  const hasControlCharacter = [...filename].some((character) => {
+    const characterCode = character.charCodeAt(0)
+    return characterCode <= 0x1f || characterCode === 0x7f
+  })
   return Boolean(
     filename
     && filename === filename.trim()
     && [...filename].length <= 160
-    && !/[\u0000-\u001f\u007f<>:"/\\|?*]/.test(filename)
+    && !hasControlCharacter
+    && !/[<>:"/\\|?*]/.test(filename)
     && !filename.endsWith('.')
     && !filename.endsWith(' ')
     && /\.log$/i.test(filename)
