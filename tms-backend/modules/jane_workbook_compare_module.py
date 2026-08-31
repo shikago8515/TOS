@@ -772,19 +772,28 @@ class JaneWorkbookCompareModule:
     ) -> None:
         worksheet.freeze_panes = "A2"
         worksheet.auto_filter.ref = worksheet.dimensions
-        for row in worksheet.iter_rows(min_row=2):
+        max_column = worksheet.max_column
+        normal_alignment = Alignment(vertical="top", wrap_text=False)
+        remarks_alignment = Alignment(vertical="top", wrap_text=True)
+        max_lengths = [0] * max_column
+
+        for row in worksheet.iter_rows(max_col=max_column):
+            is_body_row = row[0].row >= 2
             for cell in row:
-                cell.border = cls._THIN_BORDER
-                cell.alignment = Alignment(
-                    vertical="top",
-                    wrap_text=cell.column == worksheet.max_column,
+                max_lengths[cell.column - 1] = max(
+                    max_lengths[cell.column - 1],
+                    len(cls._normalize_text(cell.value)),
                 )
-        for column_cells in worksheet.columns:
-            max_length = max(
-                len(cls._normalize_text(cell.value))
-                for cell in column_cells
-            )
-            column_letter = column_cells[0].column_letter
+                if is_body_row:
+                    cell.border = cls._THIN_BORDER
+                    cell.alignment = (
+                        remarks_alignment
+                        if cell.column == max_column
+                        else normal_alignment
+                    )
+
+        for column_index, max_length in enumerate(max_lengths, start=1):
+            column_letter = get_column_letter(column_index)
             worksheet.column_dimensions[column_letter].width = min(
                 max(max_length + 2, 12),
                 48,
