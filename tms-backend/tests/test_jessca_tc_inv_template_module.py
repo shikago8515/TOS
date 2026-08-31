@@ -207,24 +207,13 @@ Invoice Total 1478.84
         )
 
     def test_extract_date_after_label_rejects_non_date_token_suffixes(self) -> None:
-        self.assertIsNone(
-            self.module._extract_date_after_label(
-                "Invoice Date 2026-08-040",
-                "Invoice Date",
-            )
-        )
-        self.assertIsNone(
-            self.module._extract_date_after_label(
-                "Invoice Date 2026-08-04T12:00:00",
-                "Invoice Date",
-            )
-        )
-        self.assertIsNone(
-            self.module._extract_date_after_label(
-                "Invoice Date 2026-08-04_suffix",
-                "Invoice Date",
-            )
-        )
+        for token in ("2026-08-040", "2026-08-04T12:00:00", "2026-08-04_suffix"):
+            with self.subTest(token=token):
+                with self.assertRaisesRegex(ValueError, "Invoice Date 日期值无效"):
+                    self.module._extract_date_after_label(
+                        f"Invoice Date {token}",
+                        "Invoice Date",
+                    )
 
     def test_extract_date_after_label_rejects_invalid_calendar_date(self) -> None:
         with self.assertRaisesRegex(ValueError, "Invoice Date 日期值无效：2026-02-30"):
@@ -370,6 +359,13 @@ Invoice Total 1478.84
         with self.assertRaisesRegex(ValueError, "Invoice Date 存在多个不一致日期"):
             self.module._extract_source_dates_from_words([first_page, second_page])
 
+    def test_word_coordinate_mapping_rejects_multiple_date_rows_in_same_column(self) -> None:
+        words = self._date_coordinate_words()
+        words.append(self._word("2026-08-09", 378.1, 413.8, 240.2))
+
+        with self.assertRaisesRegex(ValueError, "日期列存在多个候选值"):
+            self.module._extract_page_source_dates(words)
+
     def test_parse_pdf_pages_rejects_missing_invoice_date(self) -> None:
         page_text = SAMPLE_PAGE_1.replace(
             "CHINA Document Date Invoice Date\n2026-02-02 2026-02-02\n",
@@ -395,6 +391,53 @@ Invoice Total 1478.84
                 [TcInvTemplateExtractedPage(text=page_text)],
                 "TC INV FS2602006.pdf",
             )
+
+    def test_parse_pdf_pages_rejects_malformed_ex_factory_date_instead_of_falling_back(self) -> None:
+        date_block = (
+            "FCR Date Ex-Factory Date Ship Mode\n"
+            "2026-02-02 2026-02-02 Air Express\n"
+        )
+        malformed_pages = {
+            "header value": SAMPLE_PAGE_1.replace(
+                "2026-02-02 2026-02-02 Air Express",
+                "2026-02-02 2026-02-020 Air Express",
+                1,
+            ),
+            "inline value": SAMPLE_PAGE_1.replace(date_block, "", 1)
+            + "\nEx-Factory Date 2026-02-02T12:00:00\n",
+        }
+
+        for layout, page_text in malformed_pages.items():
+            with self.subTest(layout=layout):
+                with self.assertRaisesRegex(ValueError, "Ex-Factory Date 日期值无效"):
+                    self.module.parse_pdf_pages(
+                        [TcInvTemplateExtractedPage(text=page_text)],
+                        "TC INV FS2602006.pdf",
+                    )
+
+    def test_parse_pdf_pages_does_not_pair_date_across_page_boundary(self) -> None:
+        date_block = (
+            "FCR Date Ex-Factory Date Ship Mode\n"
+            "2026-02-02 2026-02-02 Air Express\n"
+        )
+        first_page_text = SAMPLE_PAGE_1.replace(date_block, "", 1).rstrip() + "\nEx-Factory Date"
+        document = self.module.parse_pdf_pages(
+            [
+                TcInvTemplateExtractedPage(text=first_page_text, page_number=1),
+                TcInvTemplateExtractedPage(
+                    text="2026-02-09\nUnrelated second-page content",
+                    page_number=2,
+                ),
+            ],
+            "TC INV FS2602006.pdf",
+        )
+
+        self.assertIsNone(document.source_dates.ex_factory_date)
+        self.assertEqual(document.delivery_date, date(2026, 2, 2))
+        self.assertIn(
+            "TC INV PDF 未识别到 Ex-Factory Date，Delivery Date 已回退使用 Invoice Date",
+            document.warnings,
+        )
 
     def test_text_fallback_rejects_conflicting_dates_across_pages(self) -> None:
         conflicting_text = "\n".join(

@@ -86,6 +86,7 @@ class JesscaTcInvTemplateModule:
         "ex_factory_date": "Ex-Factory Date",
     }
     DATE_COLUMN_BOUNDARY_LABELS = (*SOURCE_DATE_LABELS.values(), "Ship Mode")
+    ISO_DATE_CANDIDATE_PATTERN = r"\d{4}-\d{2}-\d{2}(?:[0-9A-Za-z_][^\s]*)?"
 
     def __init__(self, template_path: str | Path | None = None) -> None:
         self.template_path = Path(template_path) if template_path is not None else self._default_template_path()
@@ -138,7 +139,7 @@ class JesscaTcInvTemplateModule:
     ) -> TcInvTemplateDocument:
         full_text = "\n".join(page.text for page in pages)
         invoice_number = self._extract_invoice_number(full_text)
-        source_dates, date_warnings = self._extract_source_dates(pages, full_text)
+        source_dates, date_warnings = self._extract_source_dates(pages)
         invoice_date = source_dates.invoice_date
         if invoice_date is None:
             raise ValueError("TC INV PDF 未识别到 Invoice Date")
@@ -441,10 +442,9 @@ class JesscaTcInvTemplateModule:
     def _extract_source_dates(
         cls,
         pages: list[TcInvTemplateExtractedPage],
-        full_text: str,
     ) -> tuple[TcInvSourceDates, list[str]]:
         coordinate_dates = cls._extract_source_dates_from_words(pages)
-        text_dates = cls._extract_source_dates_from_text(full_text)
+        text_dates = cls._extract_source_dates_from_pages(pages)
         coordinate_available = any(page.words for page in pages)
         text_date_values = {
             "document_date": text_dates.document_date,
@@ -488,6 +488,39 @@ class JesscaTcInvTemplateModule:
             ),
             warnings,
         )
+
+    @classmethod
+    def _extract_source_dates_from_pages(
+        cls,
+        pages: list[TcInvTemplateExtractedPage],
+    ) -> TcInvSourceDates:
+        page_dates = [cls._extract_source_dates_from_text(page.text) for page in pages]
+        return TcInvSourceDates(
+            document_date=cls._resolve_unique_date_values(
+                "Document Date",
+                [item.document_date for item in page_dates],
+            ),
+            invoice_date=cls._resolve_unique_date_values(
+                "Invoice Date",
+                [item.invoice_date for item in page_dates],
+            ),
+            fcr_date=cls._resolve_unique_date_values(
+                "FCR Date",
+                [item.fcr_date for item in page_dates],
+            ),
+            ex_factory_date=cls._resolve_unique_date_values(
+                "Ex-Factory Date",
+                [item.ex_factory_date for item in page_dates],
+            ),
+        )
+
+    @staticmethod
+    def _resolve_unique_date_values(label: str, values: list[date | None]) -> date | None:
+        unique_values = sorted({value for value in values if value is not None})
+        if len(unique_values) > 1:
+            formatted_values = "、".join(value.isoformat() for value in unique_values)
+            raise ValueError(f"TC INV PDF 中 {label} 存在多个不一致日期：{formatted_values}")
+        return unique_values[0] if unique_values else None
 
     @classmethod
     def _extract_source_dates_from_text(cls, text: str) -> TcInvSourceDates:
@@ -652,6 +685,7 @@ class JesscaTcInvTemplateModule:
         right_boundary: float,
         vertical_window: float,
     ) -> date | None:
+        candidate_dates: set[date] = set()
         for candidate_line in lines[start_line_index:]:
             candidate_top = min(word.top for word in candidate_line)
             if candidate_top < label_top - 1:
@@ -659,7 +693,6 @@ class JesscaTcInvTemplateModule:
             if candidate_top - label_top > vertical_window:
                 break
 
-            candidate_dates: set[date] = set()
             for word in candidate_line:
                 if not left_boundary <= (word.x0 + word.x1) / 2 < right_boundary:
                     continue
@@ -669,12 +702,10 @@ class JesscaTcInvTemplateModule:
                 if parsed_date is None:
                     raise ValueError(f"TC INV PDF 中 {source_label} 日期值无效：{word.text}")
                 candidate_dates.add(parsed_date)
-            if len(candidate_dates) > 1:
-                formatted_values = "、".join(value.isoformat() for value in sorted(candidate_dates))
-                raise ValueError(f"TC INV PDF 日期列存在多个候选值：{formatted_values}")
-            if candidate_dates:
-                return next(iter(candidate_dates))
-        return None
+        if len(candidate_dates) > 1:
+            formatted_values = "、".join(value.isoformat() for value in sorted(candidate_dates))
+            raise ValueError(f"TC INV PDF 日期列存在多个候选值：{formatted_values}")
+        return next(iter(candidate_dates)) if candidate_dates else None
 
     @classmethod
     def _find_label_spans(
@@ -821,7 +852,10 @@ class JesscaTcInvTemplateModule:
         )
         candidates: set[date] = set()
         for match in matches:
-            date_tokens = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", match.group("values"))
+            date_tokens = re.findall(
+                rf"(?<!\d){cls.ISO_DATE_CANDIDATE_PATTERN}",
+                match.group("values"),
+            )
             if expected_date_count is not None and len(date_tokens) != expected_date_count:
                 continue
             if date_index < 0 or date_index >= len(date_tokens):
@@ -841,10 +875,11 @@ class JesscaTcInvTemplateModule:
         label_pattern = r"[ \t\r\n]+".join(
             re.escape(part) for part in re.split(r"\s+", label.strip()) if part
         )
+        date_candidate_pattern = cls.ISO_DATE_CANDIDATE_PATTERN
         patterns = (
-            rf"{label_pattern}[ \t]*:?[ \t]*(?P<value>\d{{4}}-\d{{2}}-\d{{2}})(?![0-9A-Za-z_])",
+            rf"{label_pattern}[ \t]*:?[ \t]*(?P<value>{date_candidate_pattern})(?![0-9A-Za-z_])",
             rf"(?im)^[ \t]*{label_pattern}[ \t]*:?[ \t]*\r?\n"
-            rf"[ \t]*(?P<value>\d{{4}}-\d{{2}}-\d{{2}})(?![0-9A-Za-z_])"
+            rf"[ \t]*(?P<value>{date_candidate_pattern})(?![0-9A-Za-z_])"
             rf"(?:[ \t]+[^\r\n]*)?[ \t]*$",
         )
         candidates: set[date] = set()
