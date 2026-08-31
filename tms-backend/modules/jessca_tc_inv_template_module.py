@@ -18,6 +18,27 @@ from utils.file_utils import build_generated_output_filename, write_generated_ou
 class TcInvTemplateExtractedPage:
     text: str
     tables: list[list[list[str | None]]] = field(default_factory=list)
+    page_number: int = 1
+    width: float = 0
+    height: float = 0
+    words: list["TcInvTemplateWord"] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class TcInvTemplateWord:
+    text: str
+    x0: float
+    x1: float
+    top: float
+    bottom: float
+
+
+@dataclass(frozen=True)
+class TcInvSourceDates:
+    document_date: date | None = None
+    invoice_date: date | None = None
+    fcr_date: date | None = None
+    ex_factory_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +71,7 @@ class TcInvTemplateDocument:
     shas_rate: float | None = None
     shas_charge: float | None = None
     warnings: list[str] = field(default_factory=list)
+    source_dates: TcInvSourceDates = field(default_factory=TcInvSourceDates)
 
 
 class JesscaTcInvTemplateModule:
@@ -57,6 +79,13 @@ class JesscaTcInvTemplateModule:
 
     DETAIL_START_ROW = 26
     TEMPLATE_FILENAME = "jessca_tms_invoice_template.xlsx"
+    SOURCE_DATE_LABELS = {
+        "document_date": "Document Date",
+        "invoice_date": "Invoice Date",
+        "fcr_date": "FCR Date",
+        "ex_factory_date": "Ex-Factory Date",
+    }
+    DATE_COLUMN_BOUNDARY_LABELS = (*SOURCE_DATE_LABELS.values(), "Ship Mode")
 
     def __init__(self, template_path: str | Path | None = None) -> None:
         self.template_path = Path(template_path) if template_path is not None else self._default_template_path()
@@ -80,11 +109,24 @@ class JesscaTcInvTemplateModule:
         pages: list[TcInvTemplateExtractedPage] = []
         source_path = Path(tc_invoice_path)
         with pdfplumber.open(str(source_path)) as pdf:
-            for page in pdf.pages:
+            for page_number, page in enumerate(pdf.pages, start=1):
+                words = [
+                    TcInvTemplateWord(
+                        text=str(word.get("text") or ""),
+                        x0=float(word["x0"]),
+                        x1=float(word["x1"]),
+                        top=float(word["top"]),
+                        bottom=float(word["bottom"]),
+                    )
+                    for word in page.extract_words(x_tolerance=1, y_tolerance=3)
+                ]
                 pages.append(
                     TcInvTemplateExtractedPage(
                         text=page.extract_text(x_tolerance=1, y_tolerance=3) or "",
-                        tables=page.extract_tables() or [],
+                        page_number=page_number,
+                        width=float(page.width),
+                        height=float(page.height),
+                        words=words,
                     )
                 )
         return self.parse_pdf_pages(pages, source_path.name)
@@ -96,21 +138,20 @@ class JesscaTcInvTemplateModule:
     ) -> TcInvTemplateDocument:
         full_text = "\n".join(page.text for page in pages)
         invoice_number = self._extract_invoice_number(full_text)
-        invoice_date = self._extract_date_from_header_block(
-            full_text,
-            r"Document Date\s+Invoice Date",
-            date_index=1,
-        ) or self._extract_date_after_label(full_text, "Invoice Date")
-        delivery_date = self._extract_date_from_header_block(
-            full_text,
-            r"FCR Date\s+Ex-Factory Date(?:\s+Ship Mode)?",
-            date_index=1,
-        ) or self._extract_date_after_label(full_text, "Ex-Factory Date") or invoice_date
+        source_dates, date_warnings = self._extract_source_dates(pages, full_text)
+        invoice_date = source_dates.invoice_date
+        if invoice_date is None:
+            raise ValueError("TC INV PDF 未识别到 Invoice Date")
+
+        delivery_date = source_dates.ex_factory_date
+        if delivery_date is None:
+            delivery_date = invoice_date
+            date_warnings.append("TC INV PDF 未识别到 Ex-Factory Date，Delivery Date 已回退使用 Invoice Date")
         descriptions = self._extract_goods_descriptions(full_text)
         detail_rows = self._extract_detail_rows(full_text)
         money_rows = self._extract_money_rows(full_text)
         shas_rate, shas_charge = self._extract_shas_summary(full_text)
-        warnings: list[str] = []
+        warnings = list(date_warnings)
 
         if not detail_rows:
             raise ValueError("TC INV PDF 未识别到明细行")
@@ -150,6 +191,7 @@ class JesscaTcInvTemplateModule:
             shas_rate=shas_rate,
             shas_charge=shas_charge,
             warnings=warnings,
+            source_dates=source_dates,
         )
 
     def fill_template(
@@ -158,6 +200,10 @@ class JesscaTcInvTemplateModule:
         output_dir: str | Path,
         request_id: str = "",
     ) -> dict[str, Any]:
+        if document.invoice_date is None:
+            raise ValueError("TC INV PDF 未识别到 Invoice Date，无法生成 TMS Invoice")
+        if document.delivery_date is None:
+            raise ValueError("TC INV PDF 未识别到 Delivery Date，无法生成 TMS Invoice")
         if not self.template_path.exists():
             raise ValueError("Jessca TMS Invoice 模板不存在")
 
@@ -219,10 +265,9 @@ class JesscaTcInvTemplateModule:
         document: TcInvTemplateDocument,
     ) -> None:
         sheet["A17"] = document.invoice_number
-        if document.invoice_date:
-            sheet["C17"] = document.invoice_date
-        if document.delivery_date:
-            sheet["J17"] = document.delivery_date
+        # 模板包含示例值，必须无条件覆盖，避免识别失败后残留旧日期。
+        sheet["C17"] = document.invoice_date
+        sheet["J17"] = document.delivery_date
 
     def _write_detail_rows(
         self,
@@ -393,39 +438,427 @@ class JesscaTcInvTemplateModule:
         return candidates[0] if candidates else ""
 
     @classmethod
+    def _extract_source_dates(
+        cls,
+        pages: list[TcInvTemplateExtractedPage],
+        full_text: str,
+    ) -> tuple[TcInvSourceDates, list[str]]:
+        coordinate_dates = cls._extract_source_dates_from_words(pages)
+        text_dates = cls._extract_source_dates_from_text(full_text)
+        coordinate_available = any(page.words for page in pages)
+        text_date_values = {
+            "document_date": text_dates.document_date,
+            "invoice_date": text_dates.invoice_date,
+            "fcr_date": text_dates.fcr_date,
+            "ex_factory_date": text_dates.ex_factory_date,
+        }
+        resolved_dates: dict[str, date | None] = {}
+        text_fallback_labels: list[str] = []
+
+        for field_name, label in cls.SOURCE_DATE_LABELS.items():
+            coordinate_value = coordinate_dates.get(field_name)
+            text_value = text_date_values[field_name]
+            if (
+                coordinate_value is not None
+                and text_value is not None
+                and coordinate_value != text_value
+            ):
+                raise ValueError(
+                    f"TC INV PDF 中 {label} 的坐标识别结果与文本识别结果不一致："
+                    f"{coordinate_value.isoformat()}、{text_value.isoformat()}"
+                )
+            resolved_dates[field_name] = coordinate_value or text_value
+            if coordinate_available and coordinate_value is None and text_value is not None:
+                text_fallback_labels.append(label)
+
+        warnings: list[str] = []
+        if text_fallback_labels:
+            warnings.append(
+                f"TC INV {' / '.join(text_fallback_labels)} 使用文本兼容模式识别，请核对日期"
+            )
+        elif not coordinate_available and any(resolved_dates.values()):
+            warnings.append("TC INV 日期使用文本兼容模式识别，请核对 Invoice Date / Ex-Factory Date")
+
+        return (
+            TcInvSourceDates(
+                document_date=resolved_dates["document_date"],
+                invoice_date=resolved_dates["invoice_date"],
+                fcr_date=resolved_dates["fcr_date"],
+                ex_factory_date=resolved_dates["ex_factory_date"],
+            ),
+            warnings,
+        )
+
+    @classmethod
+    def _extract_source_dates_from_text(cls, text: str) -> TcInvSourceDates:
+        return TcInvSourceDates(
+            document_date=cls._extract_text_date_field(
+                text,
+                label="Document Date",
+                header_pattern=r"Document Date\s+Invoice Date",
+                date_index=0,
+                expected_date_count=2,
+            ),
+            invoice_date=cls._extract_text_date_field(
+                text,
+                label="Invoice Date",
+                header_pattern=r"Document Date\s+Invoice Date",
+                date_index=1,
+                expected_date_count=2,
+            ),
+            fcr_date=cls._extract_text_date_field(
+                text,
+                label="FCR Date",
+                header_pattern=r"FCR Date\s+Ex-Factory Date(?:\s+Ship Mode)?",
+                date_index=0,
+                expected_date_count=2,
+            ),
+            ex_factory_date=cls._extract_text_date_field(
+                text,
+                label="Ex-Factory Date",
+                header_pattern=r"FCR Date\s+Ex-Factory Date(?:\s+Ship Mode)?",
+                date_index=1,
+                expected_date_count=2,
+            ),
+        )
+
+    @classmethod
+    def _extract_text_date_field(
+        cls,
+        text: str,
+        header_pattern: str,
+        label: str,
+        date_index: int,
+        expected_date_count: int,
+    ) -> date | None:
+        header_value = cls._extract_date_from_header_block(
+            text,
+            header_pattern,
+            date_index=date_index,
+            expected_date_count=expected_date_count,
+            field_label=label,
+        )
+        labeled_value = cls._extract_date_after_label(text, label)
+        candidates = {value for value in (header_value, labeled_value) if value is not None}
+        if len(candidates) > 1:
+            formatted_values = "、".join(value.isoformat() for value in sorted(candidates))
+            raise ValueError(f"TC INV PDF 中 {label} 存在多个不一致日期：{formatted_values}")
+        return next(iter(candidates)) if candidates else None
+
+    @classmethod
+    def _extract_source_dates_from_words(
+        cls,
+        pages: list[TcInvTemplateExtractedPage],
+    ) -> dict[str, date]:
+        collected_dates: dict[str, list[date]] = {
+            field_name: [] for field_name in cls.SOURCE_DATE_LABELS
+        }
+        for page in pages:
+            for field_name, value in cls._extract_page_source_dates(page.words).items():
+                collected_dates[field_name].append(value)
+
+        resolved_dates: dict[str, date] = {}
+        for field_name, values in collected_dates.items():
+            unique_values = sorted(set(values))
+            if len(unique_values) > 1:
+                label = cls.SOURCE_DATE_LABELS[field_name]
+                formatted_values = "、".join(value.isoformat() for value in unique_values)
+                raise ValueError(f"TC INV PDF 中 {label} 存在多个不一致日期：{formatted_values}")
+            if unique_values:
+                resolved_dates[field_name] = unique_values[0]
+        return resolved_dates
+
+    @classmethod
+    def _extract_page_source_dates(cls, words: list[TcInvTemplateWord]) -> dict[str, date]:
+        if not words:
+            return {}
+
+        word_heights = sorted(max(0.1, word.bottom - word.top) for word in words)
+        median_height = word_heights[len(word_heights) // 2]
+        line_tolerance = max(1.5, min(4.0, median_height * 0.45))
+        vertical_window = max(12.0, median_height * 4)
+        lines = cls._group_words_by_line(words, line_tolerance)
+        resolved_dates: dict[str, date] = {}
+
+        for line_index, line in enumerate(lines):
+            label_spans = cls._find_label_spans(line)
+            if line_index + 1 < len(lines):
+                for label, span in cls._find_multiline_label_spans(
+                    line,
+                    lines[line_index + 1],
+                ).items():
+                    label_spans.setdefault(label, span)
+            # 单标签无法推导可靠列边界，交给严格文本路径处理，禁止退化为整页搜索。
+            if len(label_spans) < 2:
+                continue
+
+            ordered_spans = sorted(
+                label_spans.items(),
+                key=lambda item: (item[1][0] + item[1][1]) / 2,
+            )
+            for field_name, source_label in cls.SOURCE_DATE_LABELS.items():
+                if source_label not in label_spans:
+                    continue
+
+                span_position = next(
+                    index for index, item in enumerate(ordered_spans) if item[0] == source_label
+                )
+                source_center = cls._span_center(label_spans[source_label])
+                left_boundary = float("-inf")
+                right_boundary = float("inf")
+                if span_position > 0:
+                    previous_center = cls._span_center(ordered_spans[span_position - 1][1])
+                    left_boundary = (previous_center + source_center) / 2
+                elif len(ordered_spans) > 1:
+                    next_center = cls._span_center(ordered_spans[1][1])
+                    left_boundary = source_center - (next_center - source_center) / 2
+                if span_position + 1 < len(ordered_spans):
+                    next_center = cls._span_center(ordered_spans[span_position + 1][1])
+                    right_boundary = (source_center + next_center) / 2
+                elif span_position > 0:
+                    previous_center = cls._span_center(ordered_spans[span_position - 1][1])
+                    right_boundary = source_center + (source_center - previous_center) / 2
+
+                label_top = label_spans[source_label][2]
+                candidate_value = cls._find_date_in_column(
+                    lines,
+                    start_line_index=line_index,
+                    label_top=label_top,
+                    source_label=source_label,
+                    left_boundary=left_boundary,
+                    right_boundary=right_boundary,
+                    vertical_window=vertical_window,
+                )
+                if candidate_value is None:
+                    continue
+                previous_value = resolved_dates.get(field_name)
+                if previous_value is not None and previous_value != candidate_value:
+                    raise ValueError(
+                        f"TC INV PDF 中 {source_label} 存在多个不一致日期："
+                        f"{previous_value.isoformat()}、{candidate_value.isoformat()}"
+                    )
+                resolved_dates[field_name] = candidate_value
+
+        return resolved_dates
+
+    @classmethod
+    def _find_date_in_column(
+        cls,
+        lines: list[list[TcInvTemplateWord]],
+        start_line_index: int,
+        label_top: float,
+        source_label: str,
+        left_boundary: float,
+        right_boundary: float,
+        vertical_window: float,
+    ) -> date | None:
+        for candidate_line in lines[start_line_index:]:
+            candidate_top = min(word.top for word in candidate_line)
+            if candidate_top < label_top - 1:
+                continue
+            if candidate_top - label_top > vertical_window:
+                break
+
+            candidate_dates: set[date] = set()
+            for word in candidate_line:
+                if not left_boundary <= (word.x0 + word.x1) / 2 < right_boundary:
+                    continue
+                if not cls._looks_like_iso_date_token(word.text):
+                    continue
+                parsed_date = cls._parse_iso_date_token(word.text)
+                if parsed_date is None:
+                    raise ValueError(f"TC INV PDF 中 {source_label} 日期值无效：{word.text}")
+                candidate_dates.add(parsed_date)
+            if len(candidate_dates) > 1:
+                formatted_values = "、".join(value.isoformat() for value in sorted(candidate_dates))
+                raise ValueError(f"TC INV PDF 日期列存在多个候选值：{formatted_values}")
+            if candidate_dates:
+                return next(iter(candidate_dates))
+        return None
+
+    @classmethod
+    def _find_label_spans(
+        cls,
+        line: list[TcInvTemplateWord],
+    ) -> dict[str, tuple[float, float, float, float]]:
+        spans: dict[str, tuple[float, float, float, float]] = {}
+        for label in cls.DATE_COLUMN_BOUNDARY_LABELS:
+            span = cls._find_phrase_span(line, cls._normalize_label_text(label), max_words=4)
+            if span is not None:
+                spans[label] = span
+        return spans
+
+    @classmethod
+    def _find_multiline_label_spans(
+        cls,
+        upper_line: list[TcInvTemplateWord],
+        lower_line: list[TcInvTemplateWord],
+    ) -> dict[str, tuple[float, float, float, float]]:
+        spans: dict[str, tuple[float, float, float, float]] = {}
+        for label in cls.DATE_COLUMN_BOUNDARY_LABELS:
+            label_parts = label.split()
+            if len(label_parts) != 2:
+                continue
+            upper_span = cls._find_phrase_span(upper_line, cls._normalize_label_text(label_parts[0]))
+            lower_spans = cls._find_phrase_spans(lower_line, cls._normalize_label_text(label_parts[1]))
+            if upper_span is None or not lower_spans:
+                continue
+
+            upper_width = upper_span[1] - upper_span[0]
+            lower_span = min(
+                lower_spans,
+                key=lambda candidate: abs(
+                    cls._span_center(upper_span) - cls._span_center(candidate)
+                ),
+            )
+            lower_width = lower_span[1] - lower_span[0]
+            center_distance = abs(cls._span_center(upper_span) - cls._span_center(lower_span))
+            if center_distance > max(upper_width, lower_width, 20.0):
+                continue
+            spans[label] = (
+                min(upper_span[0], lower_span[0]),
+                max(upper_span[1], lower_span[1]),
+                min(upper_span[2], lower_span[2]),
+                max(upper_span[3], lower_span[3]),
+            )
+        return spans
+
+    @classmethod
+    def _find_phrase_span(
+        cls,
+        line: list[TcInvTemplateWord],
+        phrase_key: str,
+        max_words: int = 3,
+    ) -> tuple[float, float, float, float] | None:
+        spans = cls._find_phrase_spans(line, phrase_key, max_words=max_words)
+        return spans[0] if spans else None
+
+    @classmethod
+    def _find_phrase_spans(
+        cls,
+        line: list[TcInvTemplateWord],
+        phrase_key: str,
+        max_words: int = 3,
+    ) -> list[tuple[float, float, float, float]]:
+        normalized_words = [
+            (word, cls._normalize_label_text(word.text))
+            for word in line
+            if cls._normalize_label_text(word.text)
+        ]
+        spans: list[tuple[float, float, float, float]] = []
+        for start_index in range(len(normalized_words)):
+            combined_key = ""
+            for end_index in range(start_index, min(len(normalized_words), start_index + max_words)):
+                combined_key += normalized_words[end_index][1]
+                if combined_key == phrase_key:
+                    matched_words = [
+                        item[0] for item in normalized_words[start_index : end_index + 1]
+                    ]
+                    spans.append(
+                        (
+                            min(word.x0 for word in matched_words),
+                            max(word.x1 for word in matched_words),
+                            min(word.top for word in matched_words),
+                            max(word.bottom for word in matched_words),
+                        )
+                    )
+                    break
+                if not phrase_key.startswith(combined_key):
+                    break
+        return spans
+
+    @staticmethod
+    def _group_words_by_line(
+        words: list[TcInvTemplateWord],
+        tolerance: float,
+    ) -> list[list[TcInvTemplateWord]]:
+        lines: list[list[TcInvTemplateWord]] = []
+        line_tops: list[float] = []
+        for word in sorted(words, key=lambda item: (item.top, item.x0)):
+            if not lines or abs(word.top - line_tops[-1]) > tolerance:
+                lines.append([word])
+                line_tops.append(word.top)
+                continue
+            lines[-1].append(word)
+            line_tops[-1] = sum(item.top for item in lines[-1]) / len(lines[-1])
+        for line in lines:
+            line.sort(key=lambda item: item.x0)
+        return lines
+
+    @staticmethod
+    def _normalize_label_text(value: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", (value or "").casefold())
+
+    @staticmethod
+    def _span_center(span: tuple[float, float, float, float]) -> float:
+        return (span[0] + span[1]) / 2
+
+    @staticmethod
+    def _parse_iso_date_token(value: str) -> date | None:
+        if not JesscaTcInvTemplateModule._looks_like_iso_date_token(value):
+            return None
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _looks_like_iso_date_token(value: str) -> bool:
+        return re.fullmatch(r"\d{4}-\d{2}-\d{2}", value or "") is not None
+
+    @classmethod
     def _extract_date_from_header_block(
         cls,
         text: str,
         header_pattern: str,
         date_index: int,
+        expected_date_count: int | None = None,
+        field_label: str = "日期字段",
     ) -> date | None:
-        match = re.search(
+        matches = re.finditer(
             rf"(?im)^[^\r\n]*{header_pattern}[^\r\n]*\r?\n(?P<values>[^\r\n]*)",
             text or "",
         )
-        if not match:
-            return None
-        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", match.group("values"))
-        if date_index < 0 or date_index >= len(dates):
-            return None
-        try:
-            return date.fromisoformat(dates[date_index])
-        except ValueError:
-            return None
+        candidates: set[date] = set()
+        for match in matches:
+            date_tokens = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", match.group("values"))
+            if expected_date_count is not None and len(date_tokens) != expected_date_count:
+                continue
+            if date_index < 0 or date_index >= len(date_tokens):
+                continue
+            date_token = date_tokens[date_index]
+            parsed_date = cls._parse_iso_date_token(date_token)
+            if parsed_date is None:
+                raise ValueError(f"TC INV PDF 中 {field_label} 日期值无效：{date_token}")
+            candidates.add(parsed_date)
+        if len(candidates) > 1:
+            formatted_values = "、".join(value.isoformat() for value in sorted(candidates))
+            raise ValueError(f"TC INV PDF 中 {field_label} 存在多个不一致日期：{formatted_values}")
+        return next(iter(candidates)) if candidates else None
 
     @classmethod
     def _extract_date_after_label(cls, text: str, label: str) -> date | None:
-        match = re.search(
-            rf"{re.escape(label)}[ \t]*:?[ \t]*(?P<value>\d{{4}}-\d{{2}}-\d{{2}})(?![0-9A-Za-z_])",
-            text or "",
-            flags=re.IGNORECASE,
+        label_pattern = r"[ \t\r\n]+".join(
+            re.escape(part) for part in re.split(r"\s+", label.strip()) if part
         )
-        if not match:
-            return None
-        try:
-            return date.fromisoformat(match.group("value"))
-        except ValueError:
-            return None
+        patterns = (
+            rf"{label_pattern}[ \t]*:?[ \t]*(?P<value>\d{{4}}-\d{{2}}-\d{{2}})(?![0-9A-Za-z_])",
+            rf"(?im)^[ \t]*{label_pattern}[ \t]*:?[ \t]*\r?\n"
+            rf"[ \t]*(?P<value>\d{{4}}-\d{{2}}-\d{{2}})(?![0-9A-Za-z_])"
+            rf"(?:[ \t]+[^\r\n]*)?[ \t]*$",
+        )
+        candidates: set[date] = set()
+        for pattern in patterns:
+            for match in re.finditer(pattern, text or "", flags=re.IGNORECASE):
+                date_token = match.group("value")
+                parsed_date = cls._parse_iso_date_token(date_token)
+                if parsed_date is None:
+                    raise ValueError(f"TC INV PDF 中 {label} 日期值无效：{date_token}")
+                candidates.add(parsed_date)
+        if len(candidates) > 1:
+            formatted_values = "、".join(value.isoformat() for value in sorted(candidates))
+            raise ValueError(f"TC INV PDF 中 {label} 存在多个不一致日期：{formatted_values}")
+        return next(iter(candidates)) if candidates else None
 
     @classmethod
     def _extract_goods_descriptions(cls, text: str) -> list[str]:
