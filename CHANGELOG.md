@@ -1,3 +1,27 @@
+## [1.0.0-beta.3.197](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.196...v1.0.0-beta.3.197) (2026-08-31)
+
+### 新增功能
+
+* 完善智能监控与可信小助手链路 ([12590fa](http://172.16.48.208:3001/luenthai-ai/TOS/commit/12590fa76c9453db6a95cb4a402b6c8c03c3e5bd))
+
+### 问题修复
+
+* **ci:** 修复全仓库检查阻塞项 ([ee33eca](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee33ecae19f48b0f3da20ae77d33b0e237aa956c))
+* **cloudreve:** 注入共享群组运行配置 ([3e5cdad](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3e5cdad0ca4f8a58596adcfb092510186c85790e))
+* **database:** 移除跨模块工作表入口 ([6ce9d3d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6ce9d3dbe6a65b48ddaeb30cd9ac317d2e5909ef))
+* **dev:** repair hybrid and server backend proxies ([fb04c3f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fb04c3f8c1e4eb5afd61f6fdf461978158734fb7))
+* **excel:** validate outputs and record failures consistently ([48c9ee0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/48c9ee09f572b9ec0087cec69926c07925f215a6))
+* **frontend-electron:** add authenticated streaming binary transport ([3806700](http://172.16.48.208:3001/luenthai-ai/TOS/commit/380670010239afa41ae58a9ac564b70abfbe895c))
+* **history:** separate server history from local pending results ([0d52c76](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0d52c76bc4cc37716aafeff94b3b7af0855d5c0a))
+* **identity:** 恢复重新批准的小助手绑定 ([0c6f64d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0c6f64dac045b8b816c5cd02fa46786da14dfa20))
+* **jane:** 修复成品表合并核对超时 ([83b40e4](http://172.16.48.208:3001/luenthai-ai/TOS/commit/83b40e41f87d2a65bc2c10015aa302fd2de50ebb))
+* **jessca:** 修正 TC INV 日期抓取 ([5296a97](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5296a972004eeab47b6861eab48a72b451a0ad37))
+* **jessca:** 阻止歧义日期静默回退 ([a26a5be](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a26a5be8442425fef8856ac38e9f19857fde4204))
+* **storage:** make result archive idempotent and availability-aware ([07afa6d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/07afa6da969b3b3c5cb842dac80d74e1fea13e12))
+* 保留运行监控中继配置 ([5c13d4c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5c13d4cec6746ee6d185a5f9b291dbae7e7562ab))
+* 修复用户监控跨租户目录 ([06dffcc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/06dffcc5bdef7804170ef930b6769e9d1ae9bee2))
+* 向所有登录用户开放小助手绑定 ([19ca638](http://172.16.48.208:3001/luenthai-ai/TOS/commit/19ca638b06fae7307b7cfb61b6315c671f0504e8))
+
 ## [1.0.0-beta.3.196](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.195...v1.0.0-beta.3.196) (2026-08-29)
 
 ### 问题修复

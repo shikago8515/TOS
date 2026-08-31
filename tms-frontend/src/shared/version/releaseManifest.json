@@ -1,35 +1,81 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.196",
-  "tag": "v1.0.0-beta.3.196",
-  "gitSha": "c030de5be5b69396550fdbfb43d37d396be2f458",
-  "releaseDate": "2026-08-29",
+  "version": "1.0.0-beta.3.197",
+  "tag": "v1.0.0-beta.3.197",
+  "gitSha": "98cd672108077b8a6be23f0ea2c54f8b10a561b0",
+  "releaseDate": "2026-08-31",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.196",
-    "date": "2026-08-29",
-    "noticeId": "2026-08-29-v1.0.0-beta.3.196",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
+    "version": "1.0.0-beta.3.197",
+    "date": "2026-08-31",
+    "noticeId": "2026-08-31-v1.0.0-beta.3.197",
+    "showPopup": true,
+    "added": [
+      "完善智能监控与可信小助手链路"
+    ],
+    "improved": [
+      "make process history archive durable and asynchronous"
+    ],
     "fixed": [
-      "keep Beijing HTTP deploy passwordless"
+      "修复全仓库检查阻塞项",
+      "移除跨模块工作表入口",
+      "修复成品表合并核对超时",
+      "恢复重新批准的小助手绑定",
+      "阻止歧义日期静默回退",
+      "修正 TC INV 日期抓取",
+      "保留运行监控中继配置",
+      "修复用户监控跨租户目录",
+      "向所有登录用户开放小助手绑定",
+      "注入共享群组运行配置",
+      "separate server history from local pending results",
+      "validate outputs and record failures consistently",
+      "make result archive idempotent and availability-aware",
+      "repair hybrid and server backend proxies",
+      "add authenticated streaming binary transport"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.196",
-    "version": "1.0.0-beta.3.196",
-    "releaseDate": "2026-08-29",
-    "showPopup": false,
-    "level": "maintenance",
+    "noticeId": "v1.0.0-beta.3.197",
+    "version": "1.0.0-beta.3.197",
+    "releaseDate": "2026-08-31",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "完善智能监控与可信小助手链路"
+        ]
+      },
+      {
+        "title": "优化",
+        "icon": "activity",
+        "items": [
+          "make process history archive durable and asynchronous"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "keep Beijing HTTP deploy passwordless"
+          "修复全仓库检查阻塞项",
+          "移除跨模块工作表入口",
+          "修复成品表合并核对超时",
+          "恢复重新批准的小助手绑定",
+          "阻止歧义日期静默回退",
+          "修正 TC INV 日期抓取",
+          "保留运行监控中继配置",
+          "修复用户监控跨租户目录",
+          "向所有登录用户开放小助手绑定",
+          "注入共享群组运行配置",
+          "separate server history from local pending results",
+          "validate outputs and record failures consistently",
+          "make result archive idempotent and availability-aware",
+          "repair hybrid and server backend proxies",
+          "add authenticated streaming binary transport"
         ]
       }
     ]
