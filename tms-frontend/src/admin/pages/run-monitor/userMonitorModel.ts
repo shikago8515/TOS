@@ -1,4 +1,6 @@
 import type { IdentityAdminDevice } from '../../api/identityAdminApi'
+import { tosRoleCodes } from '../../../domain/accessControl'
+import type { IdentityUser } from '../../../features/auth/authTypes'
 import type { MonitorAutomaticAnalysis, MonitorUserTelemetrySummary } from './runMonitorTypes'
 
 export interface UserMonitorScope {
@@ -11,6 +13,13 @@ export interface UserMonitorScope {
 }
 
 export type UserMonitorHistoryMode = 'push' | 'replace'
+
+export function monitorDirectoryTenantId(
+  user: Pick<IdentityUser, 'tenantId' | 'roleCodes'> | null | undefined,
+): string | undefined {
+  if (user?.roleCodes.includes(tosRoleCodes.platformAdmin)) return undefined
+  return user?.tenantId.trim() || undefined
+}
 
 export function userMonitorHistoryMode(previousUserId: string, nextUserId: string): UserMonitorHistoryMode {
   return previousUserId === nextUserId ? 'replace' : 'push'

@@ -5,12 +5,25 @@ import {
   defaultMonitorDates,
   devicePresenceLabel,
   isDeviceRecentlySeen,
+  monitorDirectoryTenantId,
   scopeFromQuery,
   scopeQuery,
   userMonitorHistoryMode,
 } from './userMonitorModel'
 
 describe('userMonitorModel', () => {
+  it('loads every tenant for platform administrators while keeping tenant users scoped', () => {
+    expect(monitorDirectoryTenantId({
+      tenantId: 'HEADQUARTERS',
+      roleCodes: ['PLATFORM_ADMIN'],
+    })).toBeUndefined()
+    expect(monitorDirectoryTenantId({
+      tenantId: 'TMS',
+      roleCodes: ['TOS_BUSINESS'],
+    })).toBe('TMS')
+    expect(monitorDirectoryTenantId(null)).toBeUndefined()
+  })
+
   it('uses immutable userId and preserves monitor scope in the URL query', () => {
     const scope = scopeFromQuery({
       userId: 'user-jane', conversationId: 'conversation-1', workspace: 'jane', device: 'pc-01',

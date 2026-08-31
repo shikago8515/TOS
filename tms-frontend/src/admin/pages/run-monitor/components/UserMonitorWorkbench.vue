@@ -111,6 +111,7 @@ import type { IdentityUser } from '../../../../features/auth/authTypes'
 import { useAuthStore } from '../../../../app/stores/authStore'
 import type { GlobalRunAssistantAnswer, MonitorAutomaticAnalysis } from '../runMonitorTypes'
 import {
+  monitorDirectoryTenantId,
   scopeFromQuery,
   scopeQuery,
   type UserMonitorScope,
@@ -215,7 +216,7 @@ async function loadAllUsers(): Promise<IdentityUser[]> {
   const result: IdentityUser[] = []
   for (let page = 1; page <= 20; page += 1) {
     const response = await fetchIdentityUsers({
-      tenantId: authStore.user?.tenantId || undefined,
+      tenantId: monitorDirectoryTenantId(authStore.user),
       page,
       pageSize: 100,
     })
@@ -232,7 +233,7 @@ async function loadAllDevices(): Promise<IdentityAdminDevice[]> {
   const result: IdentityAdminDevice[] = []
   for (let page = 1; page <= 20; page += 1) {
     const response = await fetchIdentityAdminDevices({
-      tenantId: authStore.user?.tenantId || undefined,
+      tenantId: monitorDirectoryTenantId(authStore.user),
       page,
       pageSize: 100,
     })
