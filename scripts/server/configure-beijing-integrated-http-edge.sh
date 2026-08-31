@@ -295,6 +295,7 @@ atomic_write(cloud_path, "\n".join([
     "TOS_CLOUDREVE_UPSTREAM_PORT=15213",
     f"TOS_PORTAL_URL={origin}/tos/",
     f"TOS_CLOUD_SSO_SECRET={service_secret}",
+    "TOS_CLOUD_GROUP_API_URL=http://127.0.0.1:18088/api/v1/internal/cloud-drive/groups",
     f"TOS_CLOUDREVE_ACCOUNT_SECRET={account_secret}",
     "TOS_IDENTITY_INTERNAL_URL=http://127.0.0.1:18088",
     "TOS_CLOUDREVE_SECURE_COOKIE=false",
@@ -420,13 +421,14 @@ finally:
         os.unlink(temporary)
 PY
 
-python3 - "$CLOUD_UNIT" <<'PY'
+python3 - "$CLOUD_UNIT" "$CLOUD_ENV" <<'PY'
 import os
 import pathlib
 import sys
 import tempfile
 
 path = pathlib.Path(sys.argv[1])
+cloud_env_path = pathlib.Path(sys.argv[2])
 text = path.read_text(encoding="utf-8")
 old = "Environment=CR_CONF_System__Listen=127.0.0.1:15212"
 new = "Environment=CR_CONF_System__Listen=127.0.0.1:15213"
@@ -434,6 +436,20 @@ if old in text:
     text = text.replace(old, new, 1)
 elif new not in text:
     raise SystemExit("Cloudreve listen override was not found")
+
+# The customized Cloudreve binary resolves TOS shared groups directly through
+# Identity. Reuse the root-only bridge environment so the service secret has a
+# single source of truth and never appears in the unit file or Git.
+environment_file = f"EnvironmentFile=-{cloud_env_path}"
+if environment_file not in text:
+    service_marker = "[Service]"
+    service_start = text.find(service_marker)
+    if service_start < 0:
+        raise SystemExit("Cloudreve service section was not found")
+    service_line_end = text.find("\n", service_start)
+    if service_line_end < 0:
+        raise SystemExit("Cloudreve service section is malformed")
+    text = text[:service_line_end + 1] + environment_file + "\n" + text[service_line_end + 1:]
 descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
 try:
     with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
@@ -494,6 +510,16 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 curl -fsS --max-time 5 http://127.0.0.1:15213/api/v4/site/ping >/dev/null
+cloudreve_pid="$(systemctl show cloudreve-tos --property=MainPID --value)"
+[[ "$cloudreve_pid" =~ ^[1-9][0-9]*$ ]] || fail "Cloudreve main PID is invalid"
+runtime_group_api="$(tr '\0' '\n' < "/proc/$cloudreve_pid/environ" | sed -n 's/^TOS_CLOUD_GROUP_API_URL=//p')"
+runtime_group_secret="$(tr '\0' '\n' < "/proc/$cloudreve_pid/environ" | sed -n 's/^TOS_CLOUD_SSO_SECRET=//p')"
+expected_group_api="$(sed -n 's/^TOS_CLOUD_GROUP_API_URL=//p' "$CLOUD_ENV" | head -n 1)"
+expected_group_secret="$(sed -n 's/^TOS_CLOUD_SSO_SECRET=//p' "$CLOUD_ENV" | head -n 1)"
+[ "$runtime_group_api" = "$expected_group_api" ] || fail "Cloudreve shared-group API is not active"
+[ "${#runtime_group_secret}" -ge 32 ] || fail "Cloudreve shared-group secret is missing"
+[ "$runtime_group_secret" = "$expected_group_secret" ] || fail "Cloudreve shared-group secret does not match Identity"
+unset runtime_group_secret expected_group_secret
 systemctl enable --now tos-cloudreve-sso >/dev/null
 for attempt in $(seq 1 60); do
   curl -fsS --max-time 5 http://127.0.0.1:15212/healthz >/dev/null && break

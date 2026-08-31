@@ -97,6 +97,12 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
     不得复用网关或 SSO 密钥。Cloudreve 同时配置 Java 内部事件 URL；跨主机必须使用
     HTTPS。首次上线必须用工厂账号上传测试文件，确认订阅业务账号同时收到站内、桌面提醒，
     并在个人主页开启邮箱开关后确认邮件 Outbox 最终进入 `SENT`。
+13. TOS 二开的 Cloudreve “与我共享”虚拟文件系统会直接查询 Identity 共享群组接口。
+    原始 Cloudreve 进程必须同时获得 `TOS_CLOUD_GROUP_API_URL` 和至少 32 字节的
+    `TOS_CLOUD_SSO_SECRET`；systemd 部署应通过 root-only 的 Cloudreve SSO 环境文件注入，
+    Compose 部署应通过服务专用的 mode `0600` env 文件注入。只给 Node SSO bridge 配置密钥
+    会导致普通文件可用、但“与我共享”返回业务错误。部署验收必须从原始 Cloudreve 进程环境
+    校验两个变量已生效，并用一个已建立外部身份链接的账号实际读取共享群组列表。
 
 邮件配置沿用服务器私有配置方式，不把 SMTP 密码写入数据库或仓库。需要配置：
 `TOS_IDENTITY_SMTP_HOST`、`TOS_IDENTITY_SMTP_PORT`、

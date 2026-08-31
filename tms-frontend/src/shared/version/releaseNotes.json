@@ -15,7 +15,8 @@
   "fixed": [
     "keep Beijing HTTP deploy passwordless",
     "修复验货报告多工厂授权轮换",
-    "修复验货报告检查点因 Nginx 16 MB 限制返回 413 后队列持续堵塞"
+    "修复验货报告检查点因 Nginx 16 MB 限制返回 413 后队列持续堵塞",
+    "修复北京新工厂账号进入云盘“与我共享”时显示未知错误"
   ],
   "modules": [],
   "sections": []

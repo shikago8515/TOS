@@ -2363,6 +2363,22 @@ test('graceful deployment documentation covers identity candidate and schema 2 r
   assert.match(workflow, /backend\/frontend\/identity[^\n]*无中断/i)
 })
 
+test('Beijing integrated edge wires the shared-group contract into raw Cloudreve', async () => {
+  const script = await readFile(
+    new URL('../server/configure-beijing-integrated-http-edge.sh', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(
+    script,
+    /TOS_CLOUD_GROUP_API_URL=http:\/\/127\.0\.0\.1:18088\/api\/v1\/internal\/cloud-drive\/groups/,
+  )
+  assert.match(script, /environment_file = f"EnvironmentFile=-\{cloud_env_path\}"/)
+  assert.match(script, /runtime_group_api=/)
+  assert.match(script, /runtime_group_secret=/)
+  assert.match(script, /Cloudreve shared-group secret does not match Identity/)
+})
+
 test('builds deterministic server archive names', () => {
   assert.equal(
     buildArchiveName({
