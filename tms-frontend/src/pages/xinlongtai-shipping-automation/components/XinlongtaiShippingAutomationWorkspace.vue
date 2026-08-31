@@ -1303,10 +1303,8 @@ async function executeShippingBatch(
         const preflightFileBase64 = await fileToBase64(file)
         const preflight = await preflightAutomationWorkbook({
           automationId: currentEntry.id,
-          executorUrl: shippingExecutorRunUrl.value,
           fileBase64: preflightFileBase64,
           fileName: file.name,
-          token: currentEntry.localExecutorToken,
         })
         statusLabel.value = '校验通过'
         statusText.value = preflight.message || 'Excel 前置校验通过，正在创建自动化任务。'
