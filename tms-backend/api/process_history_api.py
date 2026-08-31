@@ -11,7 +11,18 @@ from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -43,6 +54,9 @@ from utils.request_identity import (
     LEGACY_LOCAL_DATA_SCOPE,
     RequestIdentity,
     require_portal_data_scope,
+)
+from modules.run_observer_bridge.process_history_instrumentation import (
+    publish_process_history_completion,
 )
 
 
@@ -79,6 +93,17 @@ class ProcessHistoryPayload(BaseModel):
     outputFile: str = ""
     summary: list[ProcessSummaryItem] = Field(default_factory=list)
     createdAt: str | None = None
+
+
+def _schedule_process_history_observation(
+    background_tasks: BackgroundTasks | None,
+    row: dict[str, Any],
+    scope: DataScope,
+) -> None:
+    # 直接调用这些函数的离线工具和单元测试没有 FastAPI BackgroundTasks；
+    # 监控是 fail-open 能力，此时不另起非托管线程。
+    if background_tasks is not None:
+        background_tasks.add_task(publish_process_history_completion, row, scope)
 
 
 @router.get("/archive-auth", status_code=204, response_class=Response)
@@ -164,6 +189,7 @@ def read_process_history_records(
 @router.post("/records")
 def save_process_history_record(
     payload: ProcessHistoryPayload,
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
     scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, Any]:
     scope = _coerce_injected_scope(scope)
@@ -192,6 +218,7 @@ def save_process_history_record(
             detail="无法保存处理历史记录：MySQL 数据库暂时不可用，请稍后重试。",
         ) from exc
 
+    _schedule_process_history_observation(background_tasks, row, scope)
     return {
         "ok": True,
         "record": _record_payload(row),
@@ -200,6 +227,7 @@ def save_process_history_record(
 
 @router.post("/result-files")
 def save_process_history_result_file(
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
     request: Request = None,  # type: ignore[assignment]
     moduleId: str = Form(...),
     requestId: str = Form(...),
@@ -274,6 +302,17 @@ def save_process_history_result_file(
             detail="处理结果历史文件暂时无法保存，请稍后重试或联系管理员检查服务器 MinIO 存储连接。",
         ) from exc
 
+    # store_uploaded_process_result_file 已在返回前提交历史与文件事务；复用本次
+    # 可信输入构造观测事件，避免为了监控再执行一次数据库查询。
+    _schedule_process_history_observation(
+        background_tasks,
+        {
+            **history_record,
+            "result_file_id": archive_payload.get("file_id")
+            or archive_payload.get("result_file_id"),
+        },
+        data_scope,
+    )
     return {
         "ok": True,
         **process_history_response_fields(request_id, archive_payload),
@@ -282,6 +321,7 @@ def save_process_history_result_file(
 
 @router.post("/failures")
 def save_process_history_failure(
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
     request: Request = None,  # type: ignore[assignment]
     moduleId: str = Form(...),
     requestId: str = Form(...),
@@ -317,6 +357,7 @@ def save_process_history_failure(
             status_code=503,
             detail="处理失败记录暂时无法保存，请稍后重试。",
         ) from exc
+    _schedule_process_history_observation(background_tasks, row, data_scope)
     return {
         "ok": True,
         "record": _record_payload(row),

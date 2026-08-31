@@ -33,6 +33,8 @@ class LocalEnvironmentConfigTest {
     private static final String DATABASE_PASSWORD_PROPERTY = "spring.datasource.password";
     private static final String DISPLAY_NAME_PROPERTY = "identity.bootstrap.display-name";
     private static final String VERIFICATION_SECRET_PROPERTY = "identity.verification.hmac-secret";
+    private static final String HELPER_INTROSPECTION_SECRET_ENVIRONMENT_VARIABLE =
+            "TOS_IDENTITY_HELPER_INTROSPECTION_SECRET";
 
     @TempDir
     Path temporaryDirectory;
@@ -201,6 +203,15 @@ class LocalEnvironmentConfigTest {
         );
     }
 
+    @Test
+    void mapsDedicatedHelperIntrospectionSecretWithoutReusingGatewaySecret() throws Exception {
+        runProbe(
+                temporaryDirectory,
+                Map.of(HELPER_INTROSPECTION_SECRET_ENVIRONMENT_VARIABLE, "dedicated-helper-secret-value"),
+                "identity.device.introspection-secret", "dedicated-helper-secret-value"
+        );
+    }
+
     private void writeEnvironmentFile(Path path, String databasePassword, String displayName) throws IOException {
         Files.writeString(
                 path,
@@ -237,6 +248,7 @@ class LocalEnvironmentConfigTest {
         removeEnvironmentVariable(environment, DISPLAY_NAME_ENVIRONMENT_VARIABLE);
         removeEnvironmentVariable(environment, VERIFICATION_SECRET_ENVIRONMENT_VARIABLE);
         removeEnvironmentVariable(environment, LEGACY_VERIFICATION_SECRET_ENVIRONMENT_VARIABLE);
+        removeEnvironmentVariable(environment, HELPER_INTROSPECTION_SECRET_ENVIRONMENT_VARIABLE);
         removeEnvironmentVariable(environment, "TOS_IDENTITY_DB_URL");
         removeEnvironmentVariable(environment, "TOS_IDENTITY_DB_USERNAME");
         removeEnvironmentVariable(environment, "TOS_IDENTITY_REDIS_URL");

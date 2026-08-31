@@ -13,6 +13,7 @@ import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
@@ -84,7 +85,14 @@ public class SecurityConfig {
                                 "/api/v1/internal/cloud-drive/groups",
                                 "/api/v1/internal/cloud-drive/groups/**",
                                 "/api/v1/internal/notifications",
-                                "/api/v1/internal/events/file-uploaded"
+                                "/api/v1/internal/events/file-uploaded",
+                                "/api/v1/device-pairings",
+                                "/api/v1/device-pairings/token",
+                                 "/api/v1/helper-auth/challenges",
+                                 "/api/v1/helper-auth/tokens",
+                                 "/api/v1/helper-auth/recovery-challenges",
+                                 "/api/v1/helper-auth/recovery-tokens",
+                                 "/api/v1/internal/helper-tokens/introspect"
                         )
                         .requireCsrfProtectionMatcher(new CookieWriteRequestMatcher()))
                 .authorizeHttpRequests(authorize -> authorize
@@ -107,9 +115,25 @@ public class SecurityConfig {
                                 "/api/v1/internal/cloud-drive/groups",
                                 "/api/v1/internal/cloud-drive/groups/**",
                                 "/api/v1/internal/notifications",
-                                "/api/v1/internal/events/file-uploaded"
+                                "/api/v1/internal/events/file-uploaded",
+                                "/api/v1/internal/helper-tokens/introspect"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/device-pairings",
+                                "/api/v1/device-pairings/token",
+                                 "/api/v1/helper-auth/challenges",
+                                 "/api/v1/helper-auth/tokens",
+                                 "/api/v1/helper-auth/recovery-challenges",
+                                 "/api/v1/helper-auth/recovery-tokens"
+                         ).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasAuthority(PermissionCode.IAM_USER_MANAGE)
+                        .requestMatchers(
+                                "/api/v1/devices/**",
+                                "/api/v1/profile/devices/**",
+                                "/api/v1/device-pairings/authorization",
+                                "/api/v1/device-pairings/approve",
+                                "/api/v1/device-pairings/reject"
+                        ).hasAuthority(PermissionCode.DEVICE_SELF_MANAGE)
                         .requestMatchers(
                                 "/api/v1/navigation/cloud-drive",
                                 "/api/v1/navigation/cloud-drive/**"

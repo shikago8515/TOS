@@ -682,7 +682,8 @@ class MySqlEventStore:
             snapshot.get("sourceVersion", ""),
             snapshot["runId"], snapshot["attemptId"], snapshot["moduleId"], snapshot.get("batchId", ""),
             snapshot.get("tenantId", ""), snapshot.get("organizationId", ""), snapshot.get("ownerUserId", ""),
-            snapshot.get("ownerName", ""), snapshot["status"], int(snapshot.get("sequence") or 0),
+            snapshot.get("ownerName", ""), snapshot.get("deviceId", ""), snapshot.get("workspaceId", ""),
+            snapshot["status"], int(snapshot.get("sequence") or 0),
             snapshot.get("progressPercent"), snapshot.get("currentStepId", ""), snapshot.get("currentStepName", ""),
             snapshot.get("message", ""), snapshot.get("errorFingerprint", ""),
             snapshot.get("outcomeCategory", "running"), snapshot.get("completionReason", ""),
@@ -701,14 +702,15 @@ class MySqlEventStore:
                     (canonical_run_key, scope_kind, scope_id,
                      source_system, environment_name, instance_id, source_version,
                      run_id, attempt_id, module_id, batch_id,
-                     tenant_id, organization_id, owner_user_id, owner_name, status, sequence_no, progress_percent,
+                     tenant_id, organization_id, owner_user_id, owner_name, device_id, workspace_id,
+                     status, sequence_no, progress_percent,
                      current_step_id, current_step_name, message, error_fingerprint,
                      outcome_category, completion_reason, failure_domain, run_initiator,
                      analysis_policy, analysis_reason, completed_count, missing_count, total_count,
                      business_status,
                      started_at, finished_at,
                      last_heartbeat_at, last_event_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     ON DUPLICATE KEY UPDATE
                       instance_id=IF(VALUES(sequence_no)>=sequence_no,VALUES(instance_id),instance_id),
                       source_version=IF(
@@ -722,6 +724,8 @@ class MySqlEventStore:
                       organization_id=IF(VALUES(sequence_no)>=sequence_no,VALUES(organization_id),organization_id),
                       owner_user_id=IF(VALUES(sequence_no)>=sequence_no,VALUES(owner_user_id),owner_user_id),
                       owner_name=IF(VALUES(sequence_no)>=sequence_no,VALUES(owner_name),owner_name),
+                      device_id=IF(VALUES(sequence_no)>=sequence_no,VALUES(device_id),device_id),
+                      workspace_id=IF(VALUES(sequence_no)>=sequence_no,VALUES(workspace_id),workspace_id),
                       status=IF(VALUES(sequence_no)>=sequence_no,VALUES(status),status),
                       progress_percent=IF(VALUES(sequence_no)>=sequence_no,VALUES(progress_percent),progress_percent),
                       current_step_id=IF(VALUES(sequence_no)>=sequence_no,VALUES(current_step_id),current_step_id),
@@ -1556,6 +1560,9 @@ def _run_query_sql(query: RunQuery) -> tuple[str, tuple[Any, ...]]:
     if query.source_system:
         conditions.append("source_system=%s")
         params.append(query.source_system)
+    if query.environment:
+        conditions.append("environment_name=%s")
+        params.append(query.environment)
     if query.module_id:
         conditions.append("module_id=%s")
         params.append(query.module_id)
@@ -1568,6 +1575,16 @@ def _run_query_sql(query: RunQuery) -> tuple[str, tuple[Any, ...]]:
     if query.tenant_id:
         conditions.append("tenant_id=%s")
         params.append(query.tenant_id)
+    for field, value in (
+        ("owner_user_id", query.owner_user_id),
+        ("owner_name", query.owner_name),
+        ("instance_id", query.instance_id),
+        ("device_id", query.device_id),
+        ("workspace_id", query.workspace_id),
+    ):
+        if value:
+            conditions.append(f"{field}=%s")
+            params.append(value)
     if query.canonical_run_key:
         conditions.append("canonical_run_key=%s")
         params.append(query.canonical_run_key)
@@ -1579,8 +1596,10 @@ def _run_query_sql(query: RunQuery) -> tuple[str, tuple[Any, ...]]:
         params.append(query.scope_id)
     if query.keyword:
         value = f"%{query.keyword[:128]}%"
-        conditions.append("(run_id LIKE %s OR module_id LIKE %s OR owner_name LIKE %s OR message LIKE %s)")
-        params.extend([value, value, value, value])
+        conditions.append(
+            "(run_id LIKE %s OR module_id LIKE %s OR owner_user_id LIKE %s OR owner_name LIKE %s OR message LIKE %s)"
+        )
+        params.extend([value, value, value, value, value])
     if query.date_from:
         conditions.append("started_at >= %s")
         params.append(_mysql_datetime(query.date_from))
@@ -1595,6 +1614,8 @@ def _matches_query(row: dict[str, Any], query: RunQuery) -> bool:
         return False
     if query.source_system and row.get("sourceSystem") != query.source_system:
         return False
+    if query.environment and row.get("environment") != query.environment:
+        return False
     if query.module_id and row.get("moduleId") != query.module_id:
         return False
     if query.outcome_category and row.get("outcomeCategory") != query.outcome_category:
@@ -1603,6 +1624,15 @@ def _matches_query(row: dict[str, Any], query: RunQuery) -> bool:
         return False
     if query.tenant_id and row.get("tenantId") != query.tenant_id:
         return False
+    for key, expected in (
+        ("ownerUserId", query.owner_user_id),
+        ("ownerName", query.owner_name),
+        ("instanceId", query.instance_id),
+        ("deviceId", query.device_id),
+        ("workspaceId", query.workspace_id),
+    ):
+        if expected and row.get(key) != expected:
+            return False
     if query.canonical_run_key and row.get("canonicalRunKey") != query.canonical_run_key:
         return False
     if query.scope_kind and row.get("scopeKind") != query.scope_kind:
@@ -1610,7 +1640,10 @@ def _matches_query(row: dict[str, Any], query: RunQuery) -> bool:
     if query.scope_id and row.get("scopeId") != query.scope_id:
         return False
     if query.keyword:
-        text = " ".join(str(row.get(key) or "") for key in ("runId", "moduleId", "ownerName", "message")).lower()
+        text = " ".join(
+            str(row.get(key) or "")
+            for key in ("runId", "moduleId", "ownerUserId", "ownerName", "message")
+        ).lower()
         if query.keyword.lower() not in text:
             return False
     started = row.get("startedAt")
@@ -1638,6 +1671,8 @@ def _run_row(row: dict[str, Any]) -> dict[str, Any]:
         "organizationId": row.get("organization_id") or "",
         "ownerUserId": row.get("owner_user_id") or "",
         "ownerName": row.get("owner_name") or "",
+        "deviceId": row.get("device_id") or "",
+        "workspaceId": row.get("workspace_id") or "",
         "status": row["status"],
         "sequence": int(row["sequence_no"]),
         "progressPercent": float(row["progress_percent"]) if row.get("progress_percent") is not None else None,

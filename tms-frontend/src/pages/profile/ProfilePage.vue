@@ -38,6 +38,8 @@
             @revoke-others="handleRevokeOthers"
             @password-form-closed="handlePasswordFormClosed"
           />
+
+          <ProfileTrustedDevicesPanel v-if="canManageTrustedDevices" />
         </div>
 
         <ProfileActivityPanel :activities="activities" />
@@ -61,7 +63,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   ElEmpty,
   ElMessage,
@@ -74,13 +76,18 @@ import ProfileFactoryNotificationPanel from './components/ProfileFactoryNotifica
 import ProfileOverviewPanel from './components/ProfileOverviewPanel.vue'
 import ProfileSecurityPanel from './components/ProfileSecurityPanel.vue'
 import ProfileSummaryCard from './components/ProfileSummaryCard.vue'
+import ProfileTrustedDevicesPanel from './components/ProfileTrustedDevicesPanel.vue'
 import { useProfilePage } from './composables/useProfilePage'
+import { useAuthStore } from '../../app/stores/authStore'
+import { tosPermissions } from '../../domain/accessControl'
 import {
   consumeProfilePasswordFormRequest,
   useProfilePasswordFormRequest,
 } from './profileNavigationIntent'
 
 const passwordFormRequestVersion = useProfilePasswordFormRequest()
+const authStore = useAuthStore()
+const canManageTrustedDevices = computed(() => authStore.hasPermission(tosPermissions.deviceSelfManage))
 const passwordFormRequest = ref(0)
 const editDialogOpen = ref(false)
 

@@ -3,12 +3,19 @@ import type {
   RunDiagnosticCollectionResult,
 } from '../../types/electronApi'
 import { requestBackendJson } from '../api/backendClient'
+import { fetchLocalTrustedDeviceStatus } from '../api/trustedDeviceHelperClient'
 
 
 const browserInstanceStorageKey = 'tos.run-observer.instance-id'
 const localDevelopmentInstanceId = 'tos-browser-local-development'
 const downloadCenterAdminPath = '/admin/download-center?view=files'
-let contextPromise: Promise<{ instanceId: string; helperVersion: string }> | null = null
+interface ObserverContext {
+  instanceId: string
+  helperVersion: string
+  deviceId: string
+}
+
+let contextPromise: Promise<ObserverContext> | null = null
 let flushPromise: Promise<void> | null = null
 const runEventQueues = new Map<string, Promise<void>>()
 
@@ -48,6 +55,7 @@ export function recordRunStartedFailOpen(
         moduleId: run.moduleId || run.automationId || 'automation',
         attemptId: run.runId,
         instanceId: context.instanceId,
+        deviceId: context.deviceId,
         sequence: 0,
         type: 'run.started',
         occurredAt: run.startedAt || new Date().toISOString(),
@@ -86,6 +94,7 @@ export function recordRunFinishedFailOpen(input: {
           moduleId: input.run.moduleId || input.run.automationId || readModuleId(input.result) || 'automation',
           attemptId,
           instanceId: context.instanceId,
+          deviceId: context.deviceId,
           sequence: index + 1,
           type: 'run.artifact',
           occurredAt,
@@ -123,6 +132,7 @@ export function recordRunFinishedFailOpen(input: {
         moduleId: input.run.moduleId || input.run.automationId || readModuleId(input.result) || 'automation',
         attemptId,
         instanceId: context.instanceId,
+        deviceId: context.deviceId,
         sequence: artifacts.length + 1,
         type: terminalEventType(normalizedStatus),
         occurredAt,
@@ -268,18 +278,39 @@ function isPdfEvidenceFile(file: ObserverResultFile): boolean {
   return name.endsWith('.pdf') || contentType === 'application/pdf'
 }
 
-async function resolveObserverContext(): Promise<{ instanceId: string; helperVersion: string }> {
+async function resolveObserverContext(): Promise<ObserverContext> {
   contextPromise ??= (async () => {
     const result = await window.electronAPI?.getRunObserverContext?.().catch(() => undefined)
     if (result?.success && result.instanceId) {
-      return { instanceId: result.instanceId, helperVersion: result.helperVersion || '' }
+      return { instanceId: result.instanceId, helperVersion: result.helperVersion || '', deviceId: '' }
     }
-    return { instanceId: readBrowserInstanceId(), helperVersion: '' }
+    try {
+      // Loopback discovery is public status only: no browser credentials are sent,
+      // and the backend still verifies this hint against the current user's active
+      // authenticated helper registration before accepting the device binding.
+      const status = await fetchLocalTrustedDeviceStatus({ timeoutMs: 350 })
+      const deviceId = String(status.device?.deviceId || '').trim()
+      if (
+        status.bound
+        && status.evidenceConnected
+        && deviceId
+        && status.runObserverInstanceId
+      ) {
+        return {
+          instanceId: status.runObserverInstanceId,
+          helperVersion: String(status.device?.appVersion || ''),
+          deviceId,
+        }
+      }
+    } catch {
+      // An absent, old, or temporarily busy helper must never block Web automation.
+    }
+    return { instanceId: readBrowserInstanceId(), helperVersion: '', deviceId: '' }
   })()
   return contextPromise
 }
 
-export async function getRunObserverContext(): Promise<{ instanceId: string; helperVersion: string }> {
+export async function getRunObserverContext(): Promise<ObserverContext> {
   return resolveObserverContext()
 }
 

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, Notification, safeStorage } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -15,6 +15,10 @@ const { normalizeAllowedExternalUrl } = require('./external-url-allowlist');
 const {
   createIdentityTransport,
 } = require('./identity-transport');
+const {
+  createTrustedDeviceIdentityManager,
+  resolveDevicePairingVerificationUrl,
+} = require('./trusted-device-identity');
 const { createBackendJsonTransport } = require('./backend-json-transport');
 const { isTrustedMainWindowSender } = require('./ipc-sender-policy');
 const { createMainWindowNavigationHandler } = require('./main-window-navigation-policy');
@@ -71,6 +75,7 @@ let activeBackendUrl = backendRuntimeMode.activeBackendUrl;
 const IDENTITY_API_BASE_URL = endpointConfiguration.identityApiUrl || '';
 let identityTransport = null;
 let identityTransportConfigurationError = endpointConfigurationError;
+let trustedDeviceIdentity = null;
 let notificationStreamAbortController = null;
 let notificationStreamReconnectTimer = null;
 let notificationStreamSender = null;
@@ -977,8 +982,9 @@ function scheduleRunObserverIncidentFlush() {
   void flushRunObserverIncidentOutbox();
 }
 
-async function requestRunObserverBackend(request) {
-  if (backendJsonTransport) return backendJsonTransport.execute(request);
+async function requestRunObserverBackend(request, transportOptions = {}) {
+  const authorizationOverride = String(transportOptions.authorization || '');
+  if (!authorizationOverride && backendJsonTransport) return backendJsonTransport.execute(request);
   if (!app.isReady()) return null;
   let baseUrl;
   try {
@@ -986,23 +992,40 @@ async function requestRunObserverBackend(request) {
   } catch (_error) {
     return null;
   }
-  if (!['127.0.0.1', 'localhost'].includes(baseUrl.hostname) || baseUrl.protocol !== 'http:') return null;
+  const isLoopbackHttp = ['127.0.0.1', 'localhost', '::1'].includes(baseUrl.hostname)
+    && baseUrl.protocol === 'http:';
+  if (baseUrl.protocol !== 'https:' && !isLoopbackHttp) return null;
   const requestPath = String(request.path || '');
-  if (!requestPath.startsWith('/api/') || requestPath.startsWith('//') || requestPath.includes('\\')) return null;
+  const requestMethod = String(request.method || 'GET').trim().toUpperCase();
+  if (!requestPath.startsWith('/api/') || requestPath.startsWith('//') || requestPath.includes('\\')
+      || requestPath.includes('#') || /%2f|%5c/i.test(requestPath)) return null;
+  if (transportOptions.helperOnly && !requestPath.startsWith('/api/run-observer/')) return null;
+  if (transportOptions.helperOnly && !['GET', 'POST'].includes(requestMethod)) return null;
+  if (authorizationOverride && !/^Helper [A-Za-z0-9._~-]{16,2048}$/.test(authorizationOverride)) return null;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), Math.min(60_000, Math.max(1, Number(request.timeoutMs) || 20_000)));
   try {
     const headers = { Accept: 'application/json', 'X-TOS-Client': 'ELECTRON' };
-    const authorization = identityTransport?.getAuthorizationHeader() || '';
+    const authorization = authorizationOverride || identityTransport?.getAuthorizationHeader() || '';
     if (authorization) headers.Authorization = authorization;
     let body;
     if (request.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(request.body);
+      const maxRequestBytes = transportOptions.helperOnly
+        && requestPath.startsWith('/api/run-observer/evidence-responses')
+        ? 22 * 1024 * 1024
+        : 3 * 1024 * 1024;
+      if (Buffer.byteLength(body, 'utf8') > maxRequestBytes) return null;
     }
-    const targetUrl = new URL(requestPath, `${String(activeBackendUrl).replace(/\/+$/, '')}/`).toString();
+    const targetBaseUrl = new URL(String(activeBackendUrl));
+    const parsedRequestPath = new URL(requestPath, 'https://tos-backend-request.invalid');
+    targetBaseUrl.pathname = `${targetBaseUrl.pathname.replace(/\/+$/, '')}${parsedRequestPath.pathname}`;
+    targetBaseUrl.search = parsedRequestPath.search;
+    targetBaseUrl.hash = '';
+    const targetUrl = targetBaseUrl.toString();
     const response = await session.defaultSession.fetch(targetUrl, {
-      method: request.method || 'GET',
+      method: requestMethod,
       headers,
       body,
       credentials: 'omit',
@@ -1022,6 +1045,13 @@ async function requestRunObserverBackend(request) {
   }
 }
 
+async function requestRunObserverHelperBackend(request, authorizationContext = {}) {
+  return requestRunObserverBackend(request, {
+    authorization: authorizationContext.authorization,
+    helperOnly: true,
+  });
+}
+
 let runObserverEvidenceController = null;
 
 async function startRunObserverEvidencePolling() {
@@ -1038,7 +1068,10 @@ async function startRunObserverEvidencePolling() {
       launcherLogPath: getAutomationLauncherLogPath(),
       allowedRoots: [getLogsDir(), path.join(app.getPath('userData'), 'automation-apps')],
       getAutomationEntries: () => loadAutomationAppRegistry(),
-      request: requestRunObserverBackend,
+      getAuthorizationHeader: () => trustedDeviceIdentity?.getHelperAuthorizationHeader() || '',
+      getDeviceContext: () => trustedDeviceIdentity?.getDeviceContext() || {},
+      onUnauthorized: (status) => trustedDeviceIdentity?.handleHelperUnauthorized(status),
+      request: requestRunObserverHelperBackend,
     });
     runObserverEvidenceController.start();
   } catch (_error) {
@@ -1049,6 +1082,50 @@ async function startRunObserverEvidencePolling() {
 function stopRunObserverEvidencePolling() {
   runObserverEvidenceController?.stop();
   runObserverEvidenceController = null;
+}
+
+async function initializeTrustedDeviceIdentity() {
+  if (trustedDeviceIdentity || !IDENTITY_API_BASE_URL) return;
+  try {
+    trustedDeviceIdentity = createTrustedDeviceIdentityManager({
+      directory: path.join(getRunObserverDataDir(), 'trusted-device'),
+      safeStorage,
+      fetchImpl: (url, options) => session.defaultSession.fetch(url, options),
+      identityBaseUrl: IDENTITY_API_BASE_URL,
+      getAuthenticatedAuthorizationHeader: () => identityTransport?.getAuthorizationHeader() || '',
+      deviceLabel: `${os.hostname()} TOS Helper`.slice(0, 96),
+      platform: process.platform,
+      appVersion: readAutomationHelperVersion() || app.getVersion(),
+      onPairingRequired: ({ verificationUri, userCode }) => {
+        const targetUrl = resolveDevicePairingVerificationUrl(verificationUri, userCode, [
+          SECURE_REMOTE_BACKEND_URL,
+          trustedRendererEntryUrl,
+          IDENTITY_API_BASE_URL,
+        ]);
+        if (!targetUrl) return;
+        shell.openExternal(targetUrl).catch((error) => {
+          writeDiagnosticEvent('trusted-device', 'pairing-browser-open-failed', {
+            errorCode: error?.code || 'OPEN_EXTERNAL_FAILED',
+          });
+        });
+      },
+      onStateChange: (state) => {
+        writeDiagnosticEvent('trusted-device', 'state-changed', { state });
+      },
+      onError: (error) => {
+        writeDiagnosticEvent('trusted-device', 'operation-failed', {
+          errorCode: error?.code || 'DEVICE_IDENTITY_UNAVAILABLE',
+          status: Number(error?.status) || 0,
+        });
+      },
+    });
+    await trustedDeviceIdentity.start();
+  } catch (error) {
+    trustedDeviceIdentity = null;
+    writeDiagnosticEvent('trusted-device', 'startup-failed', {
+      errorCode: error?.code || 'DEVICE_IDENTITY_UNAVAILABLE',
+    });
+  }
 }
 
 function getRunObserverCollectorPath() {
@@ -2660,6 +2737,8 @@ function registerIpcHandlers() {
       baseUrl: IDENTITY_API_BASE_URL,
       fetchImpl: (url, options) => session.defaultSession.fetch(url, options),
       isTrustedSender: isTrustedIdentitySender,
+      onSessionAuthenticated: (context) => trustedDeviceIdentity?.notifyAuthenticatedSession(context),
+      onSessionCleared: () => trustedDeviceIdentity?.notifySessionCleared(),
     });
   } catch (error) {
     identityTransportConfigurationError = error;
@@ -2722,6 +2801,7 @@ function registerIpcHandlers() {
     }
     stopIdentityNotificationStream();
     identityTransport?.clearSession();
+    trustedDeviceIdentity?.notifySessionCleared();
     return { success: true };
   });
 
@@ -3284,6 +3364,7 @@ app.whenReady().then(async () => {
   } else {
     writeDiagnosticEvent('backend', 'startup-success', backendStatus);
   }
+  void initializeTrustedDeviceIdentity();
   scheduleRunObserverIncidentFlush();
   startRunObserverEvidencePolling();
   writeDiagnosticEvent('web-automation', 'embedded-automation-ready', {
@@ -3321,6 +3402,8 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   stopIdentityNotificationStream();
   stopRunObserverEvidencePolling();
+  trustedDeviceIdentity?.stop();
+  trustedDeviceIdentity = null;
   if (runObserverIncidentFlushTimer) {
     clearInterval(runObserverIncidentFlushTimer);
     runObserverIncidentFlushTimer = null;

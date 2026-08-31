@@ -21,6 +21,8 @@ $InstallerPath = Join-Path $OutputRoot $InstallerName
 $PayloadZipPath = Join-Path $OutputRoot "payload.zip"
 $PayloadPackPath = Join-Path $OutputRoot "payload.pack"
 $SevenZip = Join-Path $ElectronDir "node_modules\7zip-bin\win\x64\7za.exe"
+$DpapiBridgeSourcePath = Join-Path $PSScriptRoot "automation-helper-dpapi-bridge.cs"
+$DpapiBridgeExePath = Join-Path $PayloadRoot "TOS-Automation-Helper-Dpapi.exe"
 $Csc = if (Test-Path (Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319\csc.exe")) {
   Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 } else {
@@ -46,7 +48,10 @@ Require-Path $SevenZip "7-Zip"
 Require-Path $Csc "C# compiler"
 Require-Path $HelperVersionPath "automation helper version file"
 Require-Path (Join-Path $ElectronDir "automation-launcher") "automation launcher"
+Require-Path (Join-Path $ElectronDir "automation-launcher\server.js") "automation launcher server"
+Require-Path (Join-Path $ElectronDir "automation-launcher\windows-dpapi-safe-storage.js") "automation helper DPAPI adapter"
 Require-Path (Join-Path $ElectronDir "run-observer-helper") "run observer evidence helper"
+Require-Path (Join-Path $ElectronDir "trusted-device-identity.js") "trusted device identity runtime"
 Require-Path (Join-Path $ElectronDir "automation-apps") "automation apps"
 Require-Path (Join-Path $ElectronDir "adidas-materials-main.js") "adidas Materials collector entry"
 Require-Path (Join-Path $ElectronDir "adidas-materials-preload.js") "adidas Materials preload entry"
@@ -56,6 +61,7 @@ Require-Path (Join-Path $ElectronDir "automation-apps\microsoft-login-n8n-demo\n
 Require-Path (Join-Path $ElectronDir "automation-apps\playwright-console\node_modules\playwright\package.json") "shared Playwright dependency"
 Require-Path (Join-Path $ElectronDir "automation-apps\playwright-console\node_modules\xlsx\package.json") "shared XLSX dependency"
 Require-Path (Join-Path $PSScriptRoot "copy-automation-helper-dependencies.js") "automation helper dependency copier"
+Require-Path $DpapiBridgeSourcePath "automation helper DPAPI bridge source"
 Require-Path (Join-Path $InforNexusBridgeSource "FactoryBridge.exe") "Infor Nexus Desktop Utility bridge executable"
 Require-Path (Join-Path $InforNexusBridgeSource "Newtonsoft.Json.dll") "Infor Nexus Desktop Utility bridge dependency"
 
@@ -70,6 +76,9 @@ Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $PayloadRoot "node\node.
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-helper-version.json") -Destination (Join-Path $PayloadRoot "automation-helper-version.json") -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-launcher") -Destination (Join-Path $PayloadRoot "automation-launcher") -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "run-observer-helper") -Destination (Join-Path $PayloadRoot "run-observer-helper") -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $ElectronDir "trusted-device-identity.js") -Destination (Join-Path $PayloadRoot "trusted-device-identity.js") -Force
+Require-Path (Join-Path $PayloadRoot "automation-launcher\server.js") "packaged automation launcher server"
+Require-Path (Join-Path $PayloadRoot "automation-launcher\windows-dpapi-safe-storage.js") "packaged automation helper DPAPI adapter"
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-apps") -Destination (Join-Path $PayloadRoot "automation-apps") -Recurse -Force
 Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\playwright\package.json") "packaged Microsoft/SAP Playwright dependency"
 Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\xlsx\package.json") "packaged Microsoft/SAP XLSX dependency"
@@ -86,12 +95,19 @@ if ($LASTEXITCODE -ne 0) {
   throw "Automation helper dependency copy failed with exit code $LASTEXITCODE"
 }
 
+& $Csc /nologo /target:exe /platform:anycpu /reference:System.Security.dll /out:$DpapiBridgeExePath $DpapiBridgeSourcePath
+if ($LASTEXITCODE -ne 0) {
+  throw "C# DPAPI bridge build failed with exit code $LASTEXITCODE"
+}
+Require-Path $DpapiBridgeExePath "automation helper DPAPI bridge exe"
+
 $LauncherSourcePath = Join-Path $OutputRoot "TOS-Automation-Helper-Launcher.cs"
 $LauncherExePath = Join-Path $PayloadRoot "TOS-Automation-Helper.exe"
 @'
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 internal static class Program
@@ -104,6 +120,8 @@ internal static class Program
             string appHome = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string nodeExe = Path.Combine(appHome, "node", "node.exe");
             string bootstrap = Path.Combine(appHome, "automation-launcher", "bootstrap.js");
+            string launcherServer = Path.Combine(appHome, "automation-launcher", "server.js");
+            string dpapiBridge = Path.Combine(appHome, "TOS-Automation-Helper-Dpapi.exe");
             string appRoot = Path.Combine(appHome, "automation-apps");
             string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TOS-Automation-Helper");
             string protocolUrl = FindProtocolUrl(args);
@@ -115,6 +133,14 @@ internal static class Program
             if (!File.Exists(bootstrap))
             {
                 throw new FileNotFoundException("Automation launcher bootstrap not found.", bootstrap);
+            }
+            if (!File.Exists(launcherServer))
+            {
+                throw new FileNotFoundException("Automation launcher server not found.", launcherServer);
+            }
+            if (!File.Exists(dpapiBridge))
+            {
+                throw new FileNotFoundException("Automation helper DPAPI bridge not found.", dpapiBridge);
             }
 
             if (string.IsNullOrWhiteSpace(protocolUrl))
@@ -154,12 +180,16 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                ex.Message,
-                "TOS Automation Helper",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error
-            );
+            WriteStartupError(ex);
+            if (ShouldNotify(args))
+            {
+                MessageBox.Show(
+                    ex.Message,
+                    "TOS Automation Helper",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+            }
             return 1;
         }
     }
@@ -247,6 +277,49 @@ internal static class Program
             return string.Empty;
         }
     }
+
+    private static bool ShouldNotify(string[] args)
+    {
+        if (args == null || args.Length == 0)
+        {
+            return true;
+        }
+
+        foreach (string rawArg in args)
+        {
+            string arg = (rawArg ?? string.Empty).Trim();
+            if (arg.Equals("--silent", StringComparison.OrdinalIgnoreCase) || arg.Equals("/silent", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            if (arg.StartsWith("tos:", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void WriteStartupError(Exception error)
+    {
+        try
+        {
+            string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TOS-Automation-Helper");
+            string logDir = Path.Combine(dataDir, "logs");
+            Directory.CreateDirectory(logDir);
+            string message = DateTimeOffset.Now.ToString("o")
+                + " Automation helper startup failed: "
+                + error.GetType().Name
+                + ": "
+                + error.Message
+                + Environment.NewLine;
+            File.AppendAllText(Path.Combine(logDir, "automation-helper-startup.log"), message, Encoding.UTF8);
+        }
+        catch
+        {
+            // Startup diagnostics must never keep the silent launcher alive.
+        }
+    }
 }
 '@ | Set-Content -Path $LauncherSourcePath -Encoding ASCII
 
@@ -273,7 +346,11 @@ $runtimeFiles = @(
   "*.local.json",
   "*.secret.local.json",
   "executor.secret*.json",
-  "temp-*.py"
+  "temp-*.py",
+  "*.test.js",
+  "*.test.mjs",
+  "*.spec.js",
+  "*.spec.mjs"
 )
 foreach ($pattern in $runtimeFiles) {
   Get-ChildItem -LiteralPath $PayloadRoot -Recurse -File -Force -Filter $pattern |
@@ -476,6 +553,8 @@ function Report-InstallProgress([object]$ProgressWorker, [int]$Percent, [string]
 function Install-Helper([string]$InstallDir, [bool]$CreateStartMenu, [bool]$CreateDesktopShortcut, [bool]$StartWithWindows, [bool]$LaunchAfterInstall, [object]$ProgressWorker) {
   $wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
   $launcherExe = Join-Path $InstallDir "TOS-Automation-Helper.exe"
+  $dpapiBridgeExe = Join-Path $InstallDir "TOS-Automation-Helper-Dpapi.exe"
+  $launcherServer = Join-Path $InstallDir "automation-launcher\server.js"
   $uninstallVbs = Join-Path $InstallDir "uninstall-helper.vbs"
   $nodeExe = Join-Path $InstallDir "node\node.exe"
 
@@ -499,6 +578,12 @@ function Install-Helper([string]$InstallDir, [bool]$CreateStartMenu, [bool]$Crea
   if (-not (Test-Path -LiteralPath $launcherExe)) {
     throw "Launcher exe not found after install: $launcherExe"
   }
+  if (-not (Test-Path -LiteralPath $launcherServer)) {
+    throw "Launcher server not found after install: $launcherServer"
+  }
+  if (-not (Test-Path -LiteralPath $dpapiBridgeExe)) {
+    throw "DPAPI bridge not found after install: $dpapiBridgeExe"
+  }
 
   Report-InstallProgress $ProgressWorker 62 (U "6b63 5728 6ce8 518c 6d4f 89c8 5668 96c6 6210 002e 002e 002e")
   New-Item -Path "HKCU:\Software\Classes\tos\DefaultIcon" -Force | Out-Null
@@ -511,7 +596,7 @@ function Install-Helper([string]$InstallDir, [bool]$CreateStartMenu, [bool]$Crea
   Report-InstallProgress $ProgressWorker 72 (U "6b63 5728 5199 5165 5f00 673a 542f 52a8 548c 5378 8f7d 4fe1 606f 002e 002e 002e")
   New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Force | Out-Null
   if ($StartWithWindows) {
-    New-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "TOSAutomationLauncher" -Value ('"{0}"' -f $launcherExe) -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "TOSAutomationLauncher" -Value ('"{0}" --silent' -f $launcherExe) -PropertyType String -Force | Out-Null
   } else {
     Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "TOSAutomationLauncher" -Force -ErrorAction SilentlyContinue
   }
@@ -1408,6 +1493,8 @@ internal sealed class InstallerForm : Form
         Log("InstallHelper start");
         string installDir = options.InstallDir;
         string launcherExe = Path.Combine(installDir, "TOS-Automation-Helper.exe");
+        string dpapiBridgeExe = Path.Combine(installDir, "TOS-Automation-Helper-Dpapi.exe");
+        string launcherServer = Path.Combine(installDir, "automation-launcher", "server.js");
         string nodeExe = Path.Combine(installDir, "node", "node.exe");
         string uninstallVbs = Path.Combine(installDir, "uninstall-helper.vbs");
         string wscript = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "wscript.exe");
@@ -1424,6 +1511,14 @@ internal sealed class InstallerForm : Form
         if (!File.Exists(launcherExe))
         {
             throw new FileNotFoundException("Launcher exe not found after install.", launcherExe);
+        }
+        if (!File.Exists(launcherServer))
+        {
+            throw new FileNotFoundException("Launcher server not found after install.", launcherServer);
+        }
+        if (!File.Exists(dpapiBridgeExe))
+        {
+            throw new FileNotFoundException("DPAPI bridge not found after install.", dpapiBridgeExe);
         }
 
         progressWorker.ReportProgress(72, U("6b63 5728 6ce8 518c 6d4f 89c8 5668 96c6 6210 002e 002e 002e"));
@@ -1680,7 +1775,7 @@ internal sealed class InstallerForm : Form
         {
             if (startWithWindows)
             {
-                key.SetValue("TOSAutomationLauncher", Quote(launcherExe), RegistryValueKind.String);
+                key.SetValue("TOSAutomationLauncher", Quote(launcherExe) + " --silent", RegistryValueKind.String);
             }
             else
             {

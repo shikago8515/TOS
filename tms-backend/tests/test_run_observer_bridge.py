@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import unittest
@@ -73,6 +74,306 @@ class RunObserverBridgeClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"retry: 5000", chunks[0])
         self.assertIn(b"event: observer.unavailable", chunks[0])
         self.assertNotIn(b"observer offline", chunks[0])
+
+    async def test_monitor_turn_run_uses_internal_path_and_stream_cursor_headers(self) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if request.method == "POST":
+                return httpx.Response(
+                    202,
+                    json={
+                        "ok": True,
+                        "turnRun": {
+                            "turnRunId": "turn-run-1",
+                            "conversationId": "conversation/1",
+                            "status": "queued",
+                        },
+                    },
+                )
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream; charset=utf-8"},
+                content=(
+                    b"id: turn-run-1:8\n"
+                    b"event: turn.completed\n"
+                    b'data: {"type":"turn.completed"}\n\n'
+                ),
+            )
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        payload = {
+            "tenantId": "tenant-a",
+            "requesterUserId": "admin-a",
+            "question": "检查失败原因",
+        }
+        result = await self.client.start_monitor_conversation_turn_run(
+            "conversation/1", payload
+        )
+        chunks = [
+            chunk
+            async for chunk in self.client.stream_monitor_conversation_turn_run_events(
+                "conversation/1",
+                "turn run/1",
+                {
+                    "tenantId": "tenant-a",
+                    "requesterUserId": "admin-a",
+                    "afterSeq": 4,
+                },
+                last_event_id="turn-run-1:7",
+            )
+        ]
+
+        self.assertEqual("queued", result["turnRun"]["status"])
+        self.assertEqual(
+            "/internal/v1/monitor/conversations/conversation%2F1/turn-runs",
+            requests[0].url.raw_path.decode("ascii"),
+        )
+        self.assertEqual(
+            "/internal/v1/monitor/conversations/conversation%2F1/"
+            "turn-runs/turn%20run%2F1/events",
+            requests[1].url.raw_path.decode("ascii").split("?", 1)[0],
+        )
+        self.assertEqual("tenant-a", requests[1].url.params["tenantId"])
+        self.assertEqual("admin-a", requests[1].url.params["requesterUserId"])
+        self.assertEqual("4", requests[1].url.params["afterSeq"])
+        self.assertEqual("turn-run-1:7", requests[1].headers["last-event-id"])
+        self.assertEqual("text/event-stream", requests[1].headers["accept"])
+        self.assertEqual("no-cache", requests[1].headers["cache-control"])
+        self.assertEqual("Bearer internal-test-token", requests[1].headers["authorization"])
+        self.assertEqual(None, requests[1].extensions["timeout"]["read"])
+        self.assertIn(b"event: turn.completed", b"".join(chunks))
+
+    async def test_monitor_turn_stream_failure_yields_safe_terminal_frame(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("private upstream host and token", request=request)
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        chunks = [
+            chunk
+            async for chunk in self.client.stream_monitor_conversation_turn_run_events(
+                "conversation-1",
+                "turn-run-1",
+                {"tenantId": "tenant-a", "requesterUserId": "admin-a"},
+            )
+        ]
+
+        frame = b"".join(chunks)
+        self.assertIn(b"event: turn.failed", frame)
+        self.assertIn(b"upstream_unavailable", frame)
+        self.assertIn(b'"conversationId":"conversation-1"', frame)
+        self.assertNotIn(b"private upstream host", frame)
+        self.assertNotIn(b"internal-test-token", frame)
+
+    async def test_accepted_monitor_turn_preserves_upstream_timeout_event(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(
+                    202,
+                    json={
+                        "ok": True,
+                        "turnRun": {
+                            "turnRunId": "turn-run-1",
+                            "conversationId": "conversation-1",
+                            "status": "queued",
+                        },
+                    },
+                )
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream; charset=utf-8"},
+                content=(
+                    b"id: turn-run-1:2\n"
+                    b"event: turn.failed\n"
+                    b'data: {"eventId":"turn-run-1:2","turnRunId":"turn-run-1",'
+                    b'"conversationId":"conversation-1","type":"turn.failed",'
+                    b'"payload":{"status":"failed","error":{"code":"timeout",'
+                    b'"message":"provider execution exceeded the task deadline",'
+                    b'"retryable":true}}}\n\n'
+                ),
+            )
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+        result = await self.client.start_monitor_conversation_turn_run(
+            "conversation-1",
+            {
+                "tenantId": "tenant-a",
+                "requesterUserId": "admin-a",
+                "question": "获取用户本机日志",
+            },
+        )
+        chunks = [
+            chunk
+            async for chunk in self.client.stream_monitor_conversation_turn_run_events(
+                "conversation-1",
+                "turn-run-1",
+                {"tenantId": "tenant-a", "requesterUserId": "admin-a"},
+            )
+        ]
+
+        frame = b"".join(chunks)
+        self.assertEqual("queued", result["turnRun"]["status"])
+        self.assertIn(b"event: turn.failed", frame)
+        self.assertIn(b'"code":"timeout"', frame)
+        self.assertIn(b"provider execution exceeded the task deadline", frame)
+        self.assertNotIn(b"upstream_unavailable", frame)
+
+    async def test_monitor_turn_queue_full_preserves_429_with_safe_code(self) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"detail": "monitor_turn_queue_full"})
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+        with self.assertRaises(HTTPException) as caught:
+            await self.client.start_monitor_conversation_turn_run(
+                "conversation-1", {"question": "检查"}
+            )
+        self.assertEqual(429, caught.exception.status_code)
+        self.assertEqual("monitor_turn_queue_full", caught.exception.detail)
+
+    async def test_error_log_export_authorization_uses_exact_internal_scope(self) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "export": {
+                        "filename": "tos-error-log.log",
+                        "content": "[error] failed\n",
+                        "contentType": "text/plain; charset=utf-8",
+                        "lineCount": 1,
+                        "sha256": "a" * 64,
+                        "expiresAt": "2026-08-30T10:00:00+00:00",
+                        "sourceId": "electron.diagnostics",
+                        "errorOnly": True,
+                    },
+                },
+            )
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        trusted_scope = {
+            "tenantId": "tenant-a",
+            "requesterUserId": "admin-a",
+            "requesterName": "Admin A",
+            "subjectUserId": "user-a",
+        }
+        result = await self.client.authorize_monitor_error_log_export(
+            "request/1", trusted_scope
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            "/internal/v1/monitor/evidence-requests/request%2F1"
+            ":authorize-error-log-export",
+            requests[0].url.raw_path.decode("ascii"),
+        )
+        self.assertEqual("POST", requests[0].method)
+        self.assertEqual("Bearer internal-test-token", requests[0].headers["authorization"])
+        self.assertEqual(trusted_scope, json.loads(requests[0].content))
+        self.assertEqual(60.0, requests[0].extensions["timeout"]["read"])
+        self.assertEqual(60.0, requests[0].extensions["timeout"]["write"])
+
+    async def test_error_log_export_rejections_use_safe_status_and_detail(self) -> None:
+        upstream_statuses = iter([400, 422, 403, 404, 409, 410, 429, 500])
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                next(upstream_statuses),
+                json={"detail": "private path C:/secret/token.log"},
+            )
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        expected_statuses = [400, 400, 403, 404, 409, 410, 503, 503]
+        for expected_status in expected_statuses:
+            with self.subTest(expected_status=expected_status):
+                with self.assertRaises(HTTPException) as caught:
+                    await self.client.authorize_monitor_error_log_export(
+                        "request-1",
+                        {
+                            "tenantId": "tenant-a",
+                            "requesterUserId": "admin-a",
+                            "subjectUserId": "user-a",
+                        },
+                    )
+                self.assertEqual(expected_status, caught.exception.status_code)
+                self.assertNotIn("private path", caught.exception.detail)
+                self.assertNotIn("secret", caught.exception.detail)
+
+    async def test_log_file_export_authorization_uses_exact_internal_scope(self) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "export": {
+                        "filename": "tos-log-file.log",
+                        "content": "[redacted]\n",
+                        "contentType": "text/plain; charset=utf-8",
+                        "lineCount": 1,
+                        "sizeBytes": 11,
+                        "sha256": "a" * 64,
+                        "expiresAt": "2099-08-30T10:00:00+00:00",
+                        "sourceId": "automation.launcher",
+                        "truncated": False,
+                        "redacted": True,
+                    },
+                },
+            )
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        trusted_scope = {
+            "tenantId": "tenant-a",
+            "requesterUserId": "admin-a",
+            "requesterName": "Admin A",
+            "subjectUserId": "user-a",
+        }
+        result = await self.client.authorize_monitor_log_file_export(
+            "request/1", trusted_scope
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            "/internal/v1/monitor/evidence-requests/request%2F1"
+            ":authorize-log-file-export",
+            requests[0].url.raw_path.decode("ascii"),
+        )
+        self.assertEqual("POST", requests[0].method)
+        self.assertEqual("Bearer internal-test-token", requests[0].headers["authorization"])
+        self.assertEqual(trusted_scope, json.loads(requests[0].content))
+
+    async def test_log_file_export_rejections_use_safe_status_and_detail(self) -> None:
+        upstream_statuses = iter([400, 422, 403, 404, 409, 410, 429, 500])
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                next(upstream_statuses),
+                json={"detail": "private full log C:/secret/token.log"},
+            )
+
+        self.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        expected_statuses = [400, 400, 403, 404, 409, 410, 503, 503]
+        for expected_status in expected_statuses:
+            with self.subTest(expected_status=expected_status):
+                with self.assertRaises(HTTPException) as caught:
+                    await self.client.authorize_monitor_log_file_export(
+                        "request-1",
+                        {
+                            "tenantId": "tenant-a",
+                            "requesterUserId": "admin-a",
+                            "subjectUserId": "user-a",
+                        },
+                    )
+                self.assertEqual(expected_status, caught.exception.status_code)
+                self.assertNotIn("private full log", caught.exception.detail)
+                self.assertNotIn("secret", caught.exception.detail)
 
     async def test_assistant_request_is_scoped_to_the_selected_run(self) -> None:
         captured: dict[str, object] = {}
@@ -372,7 +673,7 @@ class RunObserverBridgeClientTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-    async def test_evidence_helper_methods_use_ingest_contract_and_35_second_poll_timeout(self) -> None:
+    async def test_evidence_helper_methods_use_ingest_contract_and_large_response_timeout(self) -> None:
         requests: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -406,6 +707,8 @@ class RunObserverBridgeClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[1].url.params["sourceSystem"], "tos")
         self.assertEqual(requests[1].url.params["waitSeconds"], "25")
         self.assertEqual(requests[1].extensions["timeout"]["read"], 35.0)
+        self.assertEqual(requests[2].extensions["timeout"]["read"], 60.0)
+        self.assertEqual(requests[2].extensions["timeout"]["write"], 60.0)
         self.assertTrue(
             all(
                 request.headers["authorization"] == "Bearer ingest-test-token"

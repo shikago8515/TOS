@@ -35,7 +35,7 @@ describe('PoAutoDownloadWorkspace source', () => {
 
   it('persists the derived partial status instead of reducing completion to success or failed', () => {
     expect(source).toContain('resolvePoAutoDownloadRunStatus({ executorOk: ok, downloaded, failed })')
-    expect(source).toContain('record.runId,\n    status,')
+    expect(source).toMatch(/record\.runId,\r?\n\s+status,/)
     expect(source).not.toContain("ok ? 'success' : 'failed'")
   })
 })

@@ -14,6 +14,7 @@ import {
 import {
   buildEvidenceHelperStartOptions,
   buildFrontendStartOptions,
+  buildTrustedHelperStartOptions,
 } from './start-local-development.mjs'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
@@ -48,6 +49,62 @@ test('unified local development entry starts the read-only log probe', () => {
     args: [join(repoRoot, 'scripts', 'local', 'run-observer-evidence-helper.mjs')],
     cwd: repoRoot,
   })
+})
+
+test('unified local development restarts the installed helper against isolated loopback state', async () => {
+  assert.deepEqual(buildTrustedHelperStartOptions({ repoRoot }), {
+    command: 'powershell.exe',
+    args: [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      join(repoRoot, 'scripts', 'local', 'start-local-trusted-helper.ps1'),
+      '-RepoRoot',
+      repoRoot,
+      '-SkipIfMissing',
+    ],
+    cwd: repoRoot,
+  })
+
+  const launcher = await readFile(join(repoRoot, 'scripts', 'local', 'start-local-trusted-helper.ps1'), 'utf8')
+  assert.match(launcher, /\.tos-local\\data\\trusted-helper/)
+  assert.match(launcher, /TOS_IDENTITY_API_URL = "http:\/\/127\.0\.0\.1:8080"/)
+  assert.match(launcher, /TOS_REMOTE_BACKEND_URL = "http:\/\/127\.0\.0\.1:8000"/)
+  assert.match(launcher, /TOS_WEB_APP_URL = "http:\/\/127\.0\.0\.1:5174\/"/)
+  assert.match(launcher, /TOS_AUTOMATION_MODULE_UPDATES = "0"/)
+  assert.match(launcher, /TOS_LOCAL_READ_INSTALLED_HELPER_LOGS = "1"/)
+  assert.match(
+    launcher,
+    /-ArgumentList @\(\$serverPath, "--tos-local-read-installed-helper-logs"\)/,
+  )
+  assert.match(launcher, /Resolve-HelperSourceRoot/)
+  assert.match(launcher, /Join-Path \$sourceRoot "automation-launcher\\server\.js"/)
+  assert.match(launcher, /TMS_AUTOMATION_APP_ROOT = Join-Path \$installedRoot "automation-apps"/)
+  assert.match(launcher, /TOS_AUTOMATION_HELPER_DPAPI_BRIDGE = Join-Path \$installedRoot/)
+  assert.match(launcher, /TOS_AUTOMATION_HELPER_VERSION_FILE = Join-Path \$installedRoot/)
+  assert.match(launcher, /-WorkingDirectory \$sourceRoot/)
+  assert.match(launcher, /ownerPath\.Equals\(\$ExpectedNodePath/)
+  assert.match(launcher, /Copy-ExistingBindingForLocalDevelopment/)
+
+  const helperServer = await readFile(
+    join(repoRoot, 'tms-electron-app', 'automation-launcher', 'server.js'),
+    'utf8',
+  )
+  assert.match(helperServer, /TOS_LOCAL_READ_INSTALLED_HELPER_LOGS === '1'/)
+  assert.match(
+    helperServer,
+    /process\.argv\.slice\(2\)\.includes\('--tos-local-read-installed-helper-logs'\)/,
+  )
+  assert.match(helperServer, /useInstalledHelperLogs,/)
+  assert.match(
+    helperServer,
+    /createRunObserverEvidenceBridge\(\{[\s\S]{0,240}useInstalledHelperLogs,/,
+  )
+  assert.match(
+    helperServer,
+    /createTrustedDeviceRuntime\(\{[\s\S]{0,240}useInstalledHelperLogs,/,
+  )
 })
 
 test('direct main.py development entry defaults to port 8000', async () => {

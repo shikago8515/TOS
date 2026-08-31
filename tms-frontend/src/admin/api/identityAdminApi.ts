@@ -25,6 +25,28 @@ export interface IdentityUserPage {
   total: number
 }
 
+export interface IdentityAdminDevice {
+  bindingId: string
+  tenantId: string
+  userId: string
+  username: string
+  deviceId: string
+  deviceLabel: string
+  platform: string
+  appVersion: string
+  status: string
+  boundAt: string
+  lastSeenAt: string
+  revokedAt: string
+}
+
+export interface IdentityAdminDevicePage {
+  items: IdentityAdminDevice[]
+  page: number
+  pageSize: number
+  total: number
+}
+
 export interface IdentityUserCreateRequest {
   username: string
   email: string
@@ -141,6 +163,32 @@ export async function fetchIdentityUsers(query: IdentityUserQuery): Promise<Iden
     items: readArray(item.items).map(normalizeIdentityUser),
     page: readNumber(item.page) || query.page,
     pageSize: readNumber(item.pageSize) || query.pageSize,
+    total: readNumber(item.total),
+  }
+}
+
+export async function fetchIdentityAdminDevices(query: {
+  tenantId?: string
+  userId?: string
+  status?: string
+  page?: number
+  pageSize?: number
+} = {}): Promise<IdentityAdminDevicePage> {
+  const page = query.page || 1
+  const pageSize = query.pageSize || 100
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+  if (query.tenantId?.trim()) params.set('tenantId', query.tenantId.trim())
+  if (query.userId?.trim()) params.set('userId', query.userId.trim())
+  if (query.status?.trim()) params.set('status', query.status.trim())
+  const response = await requestControlPlaneJson<unknown>({
+    path: `/api/v1/admin/devices?${params.toString()}`,
+  })
+  const item = response && typeof response === 'object' ? response as Record<string, unknown> : {}
+  const items = readArray(item.items).map(normalizeAdminDevice).filter((device) => device.deviceId)
+  return {
+    items,
+    page: readNumber(item.page) || page,
+    pageSize: readNumber(item.pageSize) || pageSize,
     total: readNumber(item.total),
   }
 }
@@ -360,6 +408,24 @@ function normalizeCloudDriveGroup(value: unknown): IdentityCloudDriveGroup {
     }).filter((member) => Boolean(member.userId)),
     createdAt: readString(item.createdAt),
     updatedAt: readString(item.updatedAt),
+  }
+}
+
+function normalizeAdminDevice(value: unknown): IdentityAdminDevice {
+  const item = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  return {
+    bindingId: readString(item.bindingId),
+    tenantId: readString(item.tenantId),
+    userId: readString(item.userId),
+    username: readString(item.username),
+    deviceId: readString(item.deviceId),
+    deviceLabel: readString(item.deviceLabel) || 'TOS 小助手',
+    platform: readString(item.platform),
+    appVersion: readString(item.appVersion),
+    status: readString(item.status),
+    boundAt: readString(item.boundAt),
+    lastSeenAt: readString(item.lastSeenAt),
+    revokedAt: readString(item.revokedAt),
   }
 }
 

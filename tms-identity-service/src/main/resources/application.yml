@@ -120,6 +120,16 @@ identity:
     display-name: 平台管理员
   gateway:
     secret: ""
+  device:
+    challenge-ttl: PT2M
+    pairing-ttl: PT10M
+    helper-token-ttl: PT15M
+    pairing-poll-interval: PT5S
+    verification-uri: /#/settings/devices/pair
+    introspection-secret: ""
+    challenge-history-retention: P7D
+    helper-token-history-retention: P30D
+    cleanup-batch-size: 1000
   navigation:
     portal-url: https://tos.example.internal/
     cloud-drive-url: https://cloud.tos.example.internal/tos/cloudreve/

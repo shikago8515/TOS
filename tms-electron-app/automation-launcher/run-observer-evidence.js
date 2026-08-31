@@ -1,6 +1,6 @@
-const fs = require('fs')
 const path = require('path')
 const { pathToFileURL } = require('url')
+const { resolveTrustedLogSourceContext } = require('./trusted-log-sources')
 
 const DEFAULT_TRUSTED_ORIGINS = new Set([
   'https://ai.tomwell.net:56130',
@@ -12,7 +12,6 @@ const DEFAULT_TRUSTED_ORIGINS = new Set([
 
 function createRunObserverEvidenceBridge(options = {}) {
   const userDataDir = path.resolve(options.userDataDir || '')
-  const logsDir = path.join(userDataDir, 'logs')
   const helperRoot = path.resolve(
     options.helperRoot || path.join(__dirname, '..', 'run-observer-helper'),
   )
@@ -27,34 +26,41 @@ function createRunObserverEvidenceBridge(options = {}) {
 
   async function listSources() {
     const { registry } = await loadModules()
-    return registry.publicSourceRegistry(buildSources(registry))
+    return registry.publicSourceRegistry(buildSources(registry, getSourceContext()))
   }
 
   async function collect(request) {
     const { collector, registry } = await loadModules()
+    const sourceContext = getSourceContext()
     return collector.collectEvidencePage(request, {
       instanceId: String(request?.instanceId || ''),
-      sources: buildSources(registry),
-      allowedRoots: [logsDir, path.join(userDataDir, 'automation-apps')],
+      sources: buildSources(registry, sourceContext),
+      allowedRoots: sourceContext.allowedSourcePaths,
     })
   }
 
-  function buildSources(registry) {
+  function getSourceContext() {
     const entries = typeof options.getAutomationEntries === 'function'
       ? options.getAutomationEntries()
       : []
-    return registry.buildTosSourceRegistry({
-      diagnosticsLogPath: path.join(logsDir, 'diagnostics.jsonl'),
-      backendLogPath: path.join(logsDir, 'backend.log'),
-      launcherLogPath: path.join(logsDir, 'automation-launcher.log'),
-      logsDir,
+    return resolveTrustedLogSourceContext({
+      userDataDir,
+      appDataDir: options.appDataDir,
+      useInstalledHelperLogs: options.useInstalledHelperLogs === true,
+      diagnosticsLogPath: options.diagnosticsLogPath,
+      backendLogPath: options.backendLogPath,
+      launcherLogPath: options.launcherLogPath,
       automationEntries: entries,
-    }).filter((source) => {
-      try {
-        return fs.statSync(source.localPath).isFile()
-      } catch (_error) {
-        return false
-      }
+    })
+  }
+
+  function buildSources(registry, sourceContext) {
+    return registry.buildTosSourceRegistry({
+      diagnosticsLogPath: sourceContext.diagnosticsLogPath,
+      backendLogPath: sourceContext.backendLogPath,
+      launcherLogPath: sourceContext.launcherLogPath,
+      logsDir: sourceContext.logsDir,
+      automationEntries: sourceContext.automationEntries,
     })
   }
 

@@ -914,6 +914,15 @@ export default {
       userManage: {
         label: 'Manage accounts and access',
       },
+      runMonitorView: {
+        label: 'View AI run monitoring',
+      },
+      runMonitorEvidenceRead: {
+        label: 'Request local log evidence',
+      },
+      deviceSelfManage: {
+        label: 'Manage own local helpers',
+      },
     },
     userStatus: {
       active: 'Approved',

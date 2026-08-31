@@ -81,11 +81,14 @@ export function parseTcInvWorkbookPayload(body, deps) {
   }
 
   const worksheet = workbook.Sheets[sheetName];
-  const rawRows = xlsx.utils.sheet_to_json(worksheet, {
-    blankrows: true,
+  const sheetToJsonOptions = {
     defval: "",
     raw: false,
-  });
+  };
+  if (body?.preflightOnly === true) {
+    sheetToJsonOptions.blankrows = true;
+  }
+  const rawRows = xlsx.utils.sheet_to_json(worksheet, sheetToJsonOptions);
   const normalizedRows = normalizeRows(rawRows);
 
   if (normalizedRows.length === 0) {
@@ -104,13 +107,15 @@ export function parseTcInvWorkbookPayload(body, deps) {
   const factories = collectFactories(normalizedRows);
   const poddDatesByInvoice = collectPoddDatesByInvoice(normalizedRows);
   const adjustmentsByInvoice = collectAdjustmentsByInvoice(normalizedRows);
-  const validation = assertTcInvWorkbookCompleteness({
-    adjustmentsByInvoice,
-    invoiceNumbers,
-    normalizedRows,
-    poddDatesByInvoice,
-    rawRows,
-  });
+  const validation = body?.preflightOnly === true
+    ? assertTcInvWorkbookCompleteness({
+        adjustmentsByInvoice,
+        invoiceNumbers,
+        normalizedRows,
+        poddDatesByInvoice,
+        rawRows,
+      })
+    : null;
   const firstPoddDate = invoiceNumbers.length > 0 ? poddDatesByInvoice[invoiceNumbers[0]] || "" : "";
   return {
     adjustmentsByInvoice,
@@ -122,7 +127,7 @@ export function parseTcInvWorkbookPayload(body, deps) {
     rowCount: normalizedRows.length,
     rows: normalizedRows,
     sheetName,
-    validation,
+    ...(validation ? { validation } : {}),
     warnings: [
       ...buildWorkbookWarnings(factories, invoiceNumbers),
       ...buildAdjustmentHeaderWarnings(rawRows),

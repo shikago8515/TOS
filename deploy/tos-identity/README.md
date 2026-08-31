@@ -8,6 +8,9 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
 - `/tos/`：TOS 前端，必须保持公开，未登录用户由 Vue 路由进入 `/login`。
 - `/tos/identity-api/**`：Java 身份服务代理入口。
 - `/tos/desktop-api/**`：现有 FastAPI；默认必须先由 Nginx 调用 Java `/api/v1/authz`。其中面向服务调用的例外包括
+  精确的 `/api/run-observer/helpers/register`、`/api/run-observer/evidence-requests/poll`、
+  `/api/run-observer/evidence-responses`，它们只接受设备绑定的短期 `Authorization: Helper`，
+  由 FastAPI 使用独立内网密钥向 Identity 校验，不接受浏览器 Cookie/Bearer；以及
   `/tos/desktop-api/api/run-observer/v1/source-agents/**` 与
   `/tos/desktop-api/api/run-observer/v1/source-investigations/**`：它们只供本机 LuenThai Source Agent
   使用，并由 FastAPI 独立校验 `RUN_OBSERVER_SOURCE_AGENT_TOKEN` Bearer token；以及跨站文件镜像使用的

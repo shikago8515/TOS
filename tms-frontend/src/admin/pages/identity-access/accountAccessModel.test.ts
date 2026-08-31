@@ -40,8 +40,12 @@ describe('accountAccessModel', () => {
       tosPermissions.portalUse,
       tosPermissions.cloudDriveOpen,
       tosPermissions.userManage,
+      tosPermissions.runMonitorView,
+      tosPermissions.runMonitorEvidenceRead,
+      tosPermissions.deviceSelfManage,
     ])
-    expect(new Set(permissionDefinitions.map((permission) => permission.code)).size).toBe(3)
+    expect(new Set(permissionDefinitions.map((permission) => permission.code)).size)
+      .toBe(permissionDefinitions.length)
   })
 
   it('counts only enabled factory organizations', () => {

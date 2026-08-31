@@ -58,6 +58,20 @@ test('Xinlongtai workbook validation reports row, column, current value, and exp
   )
 })
 
+test('Xinlongtai formal execution keeps the pre-preflight date-only validation contract', async () => {
+  const { assertValidXinlongtaiWorkbookRows } = await import(moduleUrl)
+
+  assert.doesNotThrow(() => assertValidXinlongtaiWorkbookRows([
+    {
+      rowIndex: 2,
+      poNo: '0902914688',
+      issueDate: '8/31/26',
+      changeEquipmentId: '',
+      invoiceNumber: '',
+    },
+  ]))
+})
+
 test('Shipping workbook preflight blocks missing equipment and invoice values before the browser starts', async () => {
   const { assertValidShippingWorkbookRows } = await import(moduleUrl)
 

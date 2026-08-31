@@ -24,6 +24,7 @@ from utils.request_identity import (  # noqa: E402
     DataScope,
     LEGACY_LOCAL_IDENTITY,
     LEGACY_LOCAL_DATA_SCOPE,
+    LOCAL_RUN_MONITOR_PROXY_SECRET_ENV,
     MAX_PERMISSION_COUNT,
     MAX_PERMISSION_CODE_LENGTH,
     MAX_ROLE_CODE_LENGTH,
@@ -37,6 +38,8 @@ from utils.request_identity import (  # noqa: E402
     request_identity_middleware,
     require_admin_data_scope,
     require_portal_data_scope,
+    require_run_evidence_data_scope,
+    require_run_monitor_data_scope,
     require_workspace_data_scope,
     resolve_request_identity,
 )
@@ -47,7 +50,11 @@ TENANT_ID = "61e7980c-6616-47ec-a8fc-83d44d33ae67"
 PROXY_SECRET = "test-only-fastapi-proxy-secret"
 
 
-def _request(headers: dict[str, str] | None = None) -> Request:
+def _request(
+    headers: dict[str, str] | None = None,
+    *,
+    path: str = "/probe",
+) -> Request:
     raw_headers = [
         (name.lower().encode("latin-1"), value.encode("latin-1"))
         for name, value in (headers or {}).items()
@@ -58,8 +65,8 @@ def _request(headers: dict[str, str] | None = None) -> Request:
             "http_version": "1.1",
             "method": "GET",
             "scheme": "http",
-            "path": "/probe",
-            "raw_path": b"/probe",
+            "path": path,
+            "raw_path": path.encode("ascii"),
             "query_string": b"",
             "headers": raw_headers,
             "client": ("127.0.0.1", 50000),
@@ -263,6 +270,76 @@ class RequestIdentityTests(unittest.TestCase):
 
         self.assertTrue(identity.is_trusted)
 
+    def test_local_run_monitor_gateway_accepts_only_matching_private_secret(self) -> None:
+        request = _request(
+            _trusted_headers(),
+            path="/api/admin/run-observer/monitor/conversations",
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "TOS_FASTAPI_IDENTITY_MODE": "local",
+                LOCAL_RUN_MONITOR_PROXY_SECRET_ENV: PROXY_SECRET,
+            },
+            clear=True,
+        ):
+            identity = resolve_request_identity(request)
+
+        self.assertTrue(identity.is_trusted)
+        self.assertEqual(USER_ID, identity.user_id)
+        self.assertEqual(TENANT_ID, identity.tenant_id)
+
+        forged_request = _request(
+            _trusted_headers(**{"X-TOS-Proxy-Secret": "forged"}),
+            path="/api/admin/run-observer/monitor/conversations",
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "TOS_FASTAPI_IDENTITY_MODE": "local",
+                LOCAL_RUN_MONITOR_PROXY_SECRET_ENV: PROXY_SECRET,
+            },
+            clear=True,
+        ):
+            forged_identity = resolve_request_identity(forged_request)
+
+        self.assertIs(UNTRUSTED_PROXY_IDENTITY, forged_identity)
+
+    def test_local_run_monitor_gateway_does_not_change_other_local_routes(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "TOS_FASTAPI_IDENTITY_MODE": "local",
+                LOCAL_RUN_MONITOR_PROXY_SECRET_ENV: PROXY_SECRET,
+            },
+            clear=True,
+        ):
+            identity = resolve_request_identity(
+                _request(
+                    _trusted_headers(),
+                    path="/api/automation/templates",
+                )
+            )
+
+        self.assertIs(LEGACY_LOCAL_IDENTITY, identity)
+
+        with patch.dict(
+            os.environ,
+            {
+                "TOS_FASTAPI_IDENTITY_MODE": "local",
+                LOCAL_RUN_MONITOR_PROXY_SECRET_ENV: PROXY_SECRET,
+            },
+            clear=True,
+        ):
+            legacy_run_observer_identity = resolve_request_identity(
+                _request(
+                    _trusted_headers(),
+                    path="/api/admin/run-observer/runs",
+                )
+            )
+
+        self.assertIs(LEGACY_LOCAL_IDENTITY, legacy_run_observer_identity)
+
     def test_request_identity_is_immutable(self) -> None:
         identity = build_request_identity(
             _request(_trusted_headers()),
@@ -409,6 +486,39 @@ class RequestIdentityTests(unittest.TestCase):
 
         self.assertEqual(getattr(raised.exception, "status_code", None), 403)
 
+    def test_monitor_view_permission_is_tenant_scoped_without_platform_admin(self) -> None:
+        request = _request(_trusted_headers(**{
+            "X-TOS-Permissions": "tos.portal.use,run.monitor.view",
+        }))
+        request.state.tos_identity = build_request_identity(
+            request,
+            identity_mode="server",
+            expected_proxy_secret=PROXY_SECRET,
+        )
+
+        scope = require_run_monitor_data_scope(request)
+
+        self.assertEqual("tenant", scope.visibility)
+        with self.assertRaisesRegex(Exception, "本机日志证据") as raised:
+            require_run_evidence_data_scope(request)
+        self.assertEqual(403, getattr(raised.exception, "status_code", None))
+
+    def test_monitor_evidence_permission_is_independent_and_platform_admin_is_global(self) -> None:
+        request = _request(_trusted_headers(**{
+            "X-TOS-Permissions": (
+                "tos.portal.use,iam.user.manage,run.monitor.view,"
+                "run.monitor.evidence.read"
+            ),
+        }))
+        request.state.tos_identity = build_request_identity(
+            request,
+            identity_mode="server",
+            expected_proxy_secret=PROXY_SECRET,
+        )
+
+        self.assertTrue(require_run_monitor_data_scope(request).is_global)
+        self.assertTrue(require_run_evidence_data_scope(request).is_global)
+
 
 class RequestIdentityMiddlewareTests(unittest.TestCase):
     def test_main_registers_request_identity_middleware(self) -> None:
@@ -480,6 +590,40 @@ class RequestIdentityMiddlewareTests(unittest.TestCase):
         self.assertEqual(response.json()["userId"], USER_ID)
         self.assertEqual(response.json()["username"], "alice")
         self.assertIsNone(current_request_data_scope())
+
+    def test_local_run_monitor_gateway_rejects_direct_backend_bypass(self) -> None:
+        probe_app = FastAPI()
+        probe_app.middleware("http")(request_identity_middleware)
+
+        @probe_app.get("/api/admin/run-observer/monitor/conversations")
+        async def probe(request: Request) -> dict[str, str]:
+            return {"source": request.state.tos_identity.source}
+
+        environment = {
+            "TOS_FASTAPI_IDENTITY_MODE": "local",
+            LOCAL_RUN_MONITOR_PROXY_SECRET_ENV: PROXY_SECRET,
+        }
+        with patch.dict(os.environ, environment, clear=True):
+            direct_response = TestClient(probe_app).get(
+                "/api/admin/run-observer/monitor/conversations"
+            )
+            trusted_response = TestClient(probe_app).get(
+                "/api/admin/run-observer/monitor/conversations",
+                headers=_trusted_headers(),
+            )
+            unrelated_response = TestClient(probe_app).get(
+                "/probe",
+                headers=_trusted_headers(),
+            )
+
+        self.assertEqual(401, direct_response.status_code)
+        self.assertEqual(
+            "请通过已登录的本地 Web 页面访问 AI 智能监控。",
+            direct_response.json()["detail"],
+        )
+        self.assertEqual(200, trusted_response.status_code)
+        self.assertEqual("trusted_proxy", trusted_response.json()["source"])
+        self.assertEqual(404, unrelated_response.status_code)
 
 
 class NginxFastApiIdentityContractTests(unittest.TestCase):

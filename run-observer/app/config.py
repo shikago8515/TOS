@@ -60,12 +60,20 @@ class Settings:
     agent_runtime_scope_concurrency: int
     agent_runtime_max_pending: int
     agent_runtime_task_timeout_seconds: float
+    monitor_turn_timeout_seconds: float
     agent_runtime_max_attempts: int
     agent_runtime_retry_base_seconds: float
     agent_runtime_retry_max_seconds: float
     agent_runtime_circuit_failures: int
     agent_runtime_circuit_recovery_seconds: float
     diagnostic_retention_days: int
+    helper_evidence_request_ttl_seconds: int
+    helper_evidence_lease_seconds: int
+    helper_evidence_attachment_lease_seconds: int
+    helper_evidence_response_ttl_seconds: int
+    helper_evidence_terminal_retention_days: int
+    helper_evidence_registration_retention_days: int
+    helper_evidence_cleanup_interval_seconds: int
     event_batch_limit: int
     event_batch_bytes: int
     incident_batch_limit: int
@@ -134,6 +142,16 @@ class Settings:
             agent_runtime_task_timeout_seconds=_read_float(
                 "RUN_OBSERVER_AGENT_RUNTIME_TASK_TIMEOUT_SECONDS", 30.0, minimum=1.0, maximum=600.0
             ),
+            # Monitor turns may include several model decisions plus one
+            # bounded Helper evidence round-trip.  Keep this separate from
+            # the short incident-analysis budget so a slow attachment upload
+            # cannot recreate the former hard-coded 45 second failure.
+            monitor_turn_timeout_seconds=_read_float(
+                "RUN_OBSERVER_MONITOR_TURN_TIMEOUT_SECONDS",
+                180.0,
+                minimum=60.0,
+                maximum=900.0,
+            ),
             agent_runtime_max_attempts=_read_int(
                 "RUN_OBSERVER_AGENT_RUNTIME_MAX_ATTEMPTS", 3, minimum=1, maximum=8
             ),
@@ -151,6 +169,45 @@ class Settings:
             ),
             diagnostic_retention_days=_read_int(
                 "RUN_OBSERVER_DIAGNOSTIC_RETENTION_DAYS", 30, minimum=1, maximum=365
+            ),
+            helper_evidence_request_ttl_seconds=_read_int(
+                "RUN_OBSERVER_HELPER_EVIDENCE_REQUEST_TTL_SECONDS",
+                86_400,
+                minimum=120,
+                maximum=604_800,
+            ),
+            helper_evidence_lease_seconds=_read_int(
+                "RUN_OBSERVER_HELPER_EVIDENCE_LEASE_SECONDS", 45, minimum=15, maximum=600
+            ),
+            helper_evidence_attachment_lease_seconds=_read_int(
+                "RUN_OBSERVER_HELPER_EVIDENCE_ATTACHMENT_LEASE_SECONDS",
+                600,
+                minimum=60,
+                maximum=1_800,
+            ),
+            helper_evidence_response_ttl_seconds=_read_int(
+                "RUN_OBSERVER_HELPER_EVIDENCE_RESPONSE_TTL_SECONDS",
+                86_400,
+                minimum=120,
+                maximum=604_800,
+            ),
+            helper_evidence_terminal_retention_days=_read_int(
+                "RUN_OBSERVER_HELPER_EVIDENCE_TERMINAL_RETENTION_DAYS",
+                7,
+                minimum=1,
+                maximum=90,
+            ),
+            helper_evidence_registration_retention_days=_read_int(
+                "RUN_OBSERVER_HELPER_REGISTRATION_RETENTION_DAYS",
+                7,
+                minimum=1,
+                maximum=90,
+            ),
+            helper_evidence_cleanup_interval_seconds=_read_int(
+                "RUN_OBSERVER_HELPER_EVIDENCE_CLEANUP_INTERVAL_SECONDS",
+                60,
+                minimum=5,
+                maximum=3_600,
             ),
             event_batch_limit=_read_int("RUN_OBSERVER_EVENT_BATCH_LIMIT", 100, minimum=1, maximum=500),
             event_batch_bytes=_read_int(
@@ -182,7 +239,7 @@ class Settings:
             ),
             incident_investigation_total_bytes=_read_int(
                 "RUN_OBSERVER_INCIDENT_INVESTIGATION_TOTAL_BYTES",
-                67_108_864,
+                134_217_728,
                 minimum=2_097_152,
                 maximum=268_435_456,
             ),

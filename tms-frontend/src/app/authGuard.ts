@@ -21,6 +21,9 @@ export function getDefaultAuthenticatedPath(user: IdentityUser): string {
   if (user.permissions.includes(tosPermissions.userManage)) {
     return '/admin'
   }
+  if (user.permissions.includes(tosPermissions.runMonitorView)) {
+    return '/admin/run-monitor'
+  }
   if (user.permissions.includes(tosPermissions.portalUse)) {
     return '/'
   }

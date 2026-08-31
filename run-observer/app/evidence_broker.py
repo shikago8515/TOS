@@ -87,6 +87,25 @@ class EvidenceBroker:
             "logicalSourceCount": len(registration.logicalSources),
         }
 
+    def resolve_registered_device(
+        self,
+        *,
+        source_system: str,
+        environment: str,
+        instance_id: str,
+        tenant_id: str,
+        owner_user_id: str,
+        requested_device_id: str = "",
+    ) -> str:
+        key = _identity_key(source_system, environment, instance_id, tenant_id, owner_user_id)
+        with self._condition:
+            self._sweep_locked()
+            registration = self._registrations.get(key)
+            resolved = str(((registration or {}).get("source") or {}).get("deviceId") or "")
+        if not resolved or (requested_device_id and requested_device_id != resolved):
+            return ""
+        return resolved
+
     def poll(
         self,
         *,
@@ -97,15 +116,27 @@ class EvidenceBroker:
         owner_user_id: str,
         wait_seconds: float,
         limit: int = 20,
+        device_id: str = "",
+        workspace_id: str = "",
     ) -> list[dict[str, Any]]:
         key = _identity_key(source_system, environment, instance_id, tenant_id, owner_user_id)
         deadline = self._clock() + min(25.0, max(0.0, wait_seconds))
         with self._condition:
-            if key not in self._registrations:
+            registration = self._registrations.get(key)
+            if not registration or not _registration_matches_scope(
+                registration,
+                device_id=device_id,
+                workspace_id=workspace_id,
+            ):
                 raise EvidenceBrokerError("helper_not_registered")
             while True:
                 self._sweep_locked()
-                if key not in self._registrations:
+                registration = self._registrations.get(key)
+                if not registration or not _registration_matches_scope(
+                    registration,
+                    device_id=device_id,
+                    workspace_id=workspace_id,
+                ):
                     raise EvidenceBrokerError("helper_not_registered")
                 requests = self._lease_locked(key, min(20, max(1, limit)))
                 if requests:
@@ -120,6 +151,7 @@ class EvidenceBroker:
         spec: EvidenceRequestSpec,
         *,
         wait_seconds: float = 8.0,
+        persist_on_timeout: bool = False,
     ) -> dict[str, Any]:
         request_id = self.enqueue(spec)
         deadline = self._clock() + max(0.0, wait_seconds)
@@ -127,10 +159,9 @@ class EvidenceBroker:
             while request_id not in self._responses:
                 remaining = deadline - self._clock()
                 if remaining <= 0:
-                    # The caller will no longer consume this response. Remove
-                    # the request now so a late helper reply is acknowledged
-                    # as expired instead of being retained until the TTL.
-                    self._remove_request_locked(request_id)
+                    if not persist_on_timeout:
+                        # 兼容嵌入式旧调用；生产读工具会保留请求，等待离线 Helper 恢复。
+                        self._remove_request_locked(request_id)
                     return {"requestId": request_id, "status": "pending", "reason": "helper_timeout"}
                 self._condition.wait(min(remaining, 0.5))
             self._response_expires_at.pop(request_id, None)
@@ -290,4 +321,19 @@ def _component_registered(registration: dict[str, Any], component: str) -> bool:
     return any(
         item.get("component") == component or item.get("sourceId") == component
         for item in registration.get("logicalSources") or []
+    )
+
+
+def _registration_matches_scope(
+    registration: dict[str, Any],
+    *,
+    device_id: str,
+    workspace_id: str,
+) -> bool:
+    source = registration.get("source") or {}
+    scope = registration.get("scope") or {}
+    registered_workspace = str(scope.get("workspaceId") or "")
+    return (
+        (not device_id or str(source.get("deviceId") or "") == device_id)
+        and (not workspace_id or not registered_workspace or registered_workspace == workspace_id)
     )

@@ -8,6 +8,7 @@ const { spawn } = require('child_process')
 const { launchAdidasMaterialsCollector } = require('./adidas-materials-direct')
 const { createLocalAutomationScheduler } = require('./local-scheduler')
 const { createRunObserverEvidenceBridge } = require('./run-observer-evidence')
+const { createTrustedDeviceRuntime } = require('./trusted-device-runtime')
 
 const TRUSTED_SCHEDULE_ORIGINS = new Set([
   'https://ai.tomwell.net',
@@ -48,6 +49,11 @@ const automationModuleManifestUrl = process.env.TOS_AUTOMATION_MODULE_MANIFEST_U
   || DEFAULT_AUTOMATION_MODULE_MANIFEST_URL
 const enableModuleUpdates = process.env.TOS_AUTOMATION_MODULE_UPDATES !== '0'
 const enableStartupModuleSync = process.env.TOS_AUTOMATION_MODULE_STARTUP_SYNC !== '0'
+// 该开关只由仓库内的本地开发启动脚本设置。固定 CLI 标记避免依赖
+// Start-Process 的环境继承；二者都不携带目录值，启用后仍只读取
+// %APPDATA%/TOS-Automation-Helper/logs。
+const useInstalledHelperLogs = process.argv.slice(2).includes('--tos-local-read-installed-helper-logs')
+  || process.env.TOS_LOCAL_READ_INSTALLED_HELPER_LOGS === '1'
 const moduleSyncIntervalMs = Math.max(
   Number(process.env.TOS_AUTOMATION_MODULE_SYNC_INTERVAL_MS || 15 * 60 * 1000),
   60 * 1000,
@@ -79,6 +85,7 @@ const sharedOptions = {
 const runObserverEvidence = createRunObserverEvidenceBridge({
   automationAppRoot,
   userDataDir,
+  useInstalledHelperLogs,
   getAutomationEntries: () => loadAutomationAppRegistry(automationAppRoot),
 })
 const localScheduler = createLocalAutomationScheduler({
@@ -86,6 +93,17 @@ const localScheduler = createLocalAutomationScheduler({
   launchAutomationApp,
   getAutomationAppById,
   sharedOptions,
+})
+// Helper-only identity keys are protected by the packaged native CurrentUser DPAPI bridge.
+// Keep launcher startup independent from script-host based key protection.
+const trustedDeviceRuntime = createTrustedDeviceRuntime({
+  userDataDir,
+  automationAppRoot,
+  helperVersion,
+  useInstalledHelperLogs,
+  getAutomationEntries: () => loadAutomationAppRegistry(automationAppRoot),
+  onStateChange: (state) => console.log(`Trusted device state changed: ${state}`),
+  onError: (error) => console.error(`Trusted device operation failed: ${error?.code || 'UNAVAILABLE'}`),
 })
 
 const moduleSyncState = {
@@ -134,10 +152,30 @@ const server = http.createServer(async (req, res) => {
         automationModuleManifestUrl,
         enableModuleUpdates,
         enableStartupModuleSync,
+        useInstalledHelperLogs,
         trackedAppCount: processMap.size,
         moduleSync: toPublicModuleSyncState(),
         localScheduler: localScheduler.getStatus(),
+        trustedDevice: toTrustedDeviceHealth(trustedDeviceRuntime.getStatus()),
       })
+      return
+    }
+
+    if (requestUrl.pathname.startsWith('/api/trusted-device/')) {
+      if (!runObserverEvidence.isTrustedOrigin(req.headers.origin)) {
+        sendJson(res, 403, { ok: false, code: 'TRUSTED_DEVICE_ORIGIN_DENIED' })
+        return
+      }
+      if (req.method === 'GET' && requestUrl.pathname === '/api/trusted-device/status') {
+        sendJson(res, 200, trustedDeviceRuntime.getStatus())
+        return
+      }
+      if (req.method === 'POST' && requestUrl.pathname === '/api/trusted-device/pairing') {
+        const status = await trustedDeviceRuntime.requestPairing()
+        sendJson(res, 200, status)
+        return
+      }
+      sendJson(res, 404, { ok: false, code: 'TRUSTED_DEVICE_ROUTE_NOT_FOUND' })
       return
     }
 
@@ -335,6 +373,7 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     sendJson(res, error.statusCode || 500, {
       ok: false,
+      code: String(error?.code || 'AUTOMATION_LAUNCHER_ERROR'),
       message: error instanceof Error ? error.message : String(error),
     })
   }
@@ -346,7 +385,19 @@ server.listen(port, host, () => {
   localScheduler.start().catch(error => {
     console.error(`Local scheduler failed to start: ${error.message}`)
   })
+  trustedDeviceRuntime.start().catch(error => {
+    console.error(`Trusted device runtime failed to start: ${error?.code || 'UNAVAILABLE'}`)
+  })
 })
+
+function toTrustedDeviceHealth(status) {
+  return {
+    available: Boolean(status?.available),
+    state: String(status?.state || 'unavailable'),
+    bound: Boolean(status?.bound),
+    evidenceConnected: Boolean(status?.evidenceConnected),
+  }
+}
 
 function startAutomationModuleBackgroundSync() {
   if (!enableModuleUpdates) {
@@ -1612,6 +1663,7 @@ function renderModuleUpdatePanelHtml() {
 
 function shutdown() {
   localScheduler.stop()
+  trustedDeviceRuntime.stop()
   server.close(() => {
     shutdownAutomationApps(sharedOptions)
     process.exit(0)

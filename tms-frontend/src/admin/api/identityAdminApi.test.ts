@@ -15,6 +15,7 @@ import {
   createCloudDriveGroup,
   createIdentityUser,
   deleteIdentityTenant,
+  fetchIdentityAdminDevices,
   fetchIdentityUsers,
   fetchCloudDriveGroups,
   fetchIdentityWorkspaces,
@@ -80,6 +81,23 @@ describe('admin identityAdminApi', () => {
       method: 'PUT',
       path: '/api/v1/admin/users/user-1',
       body: updateRequest,
+    })
+  })
+
+  it('loads trusted helper bindings for one tenant without exposing secrets', async () => {
+    requestControlPlaneJsonMock.mockResolvedValue({
+      items: [{
+        bindingId: 'binding-1', tenantId: 'tenant-1', userId: 'user-jane', username: 'jane',
+        deviceId: 'device-1', deviceLabel: 'Jane PC', status: 'ACTIVE',
+        lastSeenAt: '2026-08-29T10:00:00Z',
+      }],
+      page: 1, pageSize: 100, total: 1,
+    })
+
+    await expect(fetchIdentityAdminDevices({ tenantId: 'tenant-1', page: 1, pageSize: 100 }))
+      .resolves.toMatchObject({ items: [{ userId: 'user-jane', deviceId: 'device-1' }], total: 1 })
+    expect(requestControlPlaneJsonMock).toHaveBeenCalledWith({
+      path: '/api/v1/admin/devices?page=1&pageSize=100&tenantId=tenant-1',
     })
   })
 

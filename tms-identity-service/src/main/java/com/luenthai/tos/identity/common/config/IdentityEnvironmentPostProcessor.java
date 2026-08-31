@@ -114,6 +114,19 @@ public final class IdentityEnvironmentPostProcessor implements EnvironmentPostPr
         mappings.put("TOS_IDENTITY_BOOTSTRAP_PASSWORD", "identity.bootstrap.password");
         mappings.put("TOS_IDENTITY_BOOTSTRAP_DISPLAY_NAME", "identity.bootstrap.display-name");
         mappings.put("TOS_IDENTITY_GATEWAY_SECRET", "identity.gateway.secret");
+        mappings.put(
+                "TOS_IDENTITY_HELPER_INTROSPECTION_SECRET",
+                "identity.device.introspection-secret"
+        );
+        mappings.put(
+                "TOS_IDENTITY_DEVICE_CHALLENGE_HISTORY_RETENTION",
+                "identity.device.challenge-history-retention"
+        );
+        mappings.put(
+                "TOS_IDENTITY_HELPER_TOKEN_HISTORY_RETENTION",
+                "identity.device.helper-token-history-retention"
+        );
+        mappings.put("TOS_IDENTITY_DEVICE_CLEANUP_BATCH_SIZE", "identity.device.cleanup-batch-size");
         mappings.put("TOS_IDENTITY_PORTAL_URL", "identity.navigation.portal-url");
         mappings.put("TOS_IDENTITY_CLOUD_DRIVE_URL", "identity.navigation.cloud-drive-url");
         mappings.put("TOS_IDENTITY_ALLOW_INSECURE_LOOPBACK", "identity.navigation.allow-insecure-loopback");

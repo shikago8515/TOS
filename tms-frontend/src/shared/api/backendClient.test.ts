@@ -19,7 +19,14 @@ import {
 } from './backendClient'
 
 function stubWindow(electronAPI?: Partial<ElectronApi>, pathname = '/', hostname = ''): void {
-  vi.stubGlobal('window', { electronAPI, location: { pathname, hostname } })
+  vi.stubGlobal('window', {
+    electronAPI,
+    location: {
+      pathname,
+      hostname,
+      origin: hostname ? `http://${hostname}:5174` : '',
+    },
+  })
 }
 
 afterEach(() => {
@@ -194,6 +201,58 @@ describe('backendClient', () => {
 
     await expect(
       getBackendBaseUrl('local', '/api/automation/dispatch-automation/pdf-summary/extract'),
+    ).resolves.toBe('http://127.0.0.1:8000')
+  })
+
+  it('routes loopback Web Run Monitor JSON, SSE, and downloads through the same-origin identity gateway', async () => {
+    stubWindow(undefined, '/', '127.0.0.1')
+
+    await expect(
+      getBackendBaseUrl('local', '/api/admin/run-observer/monitor/conversations'),
+    ).resolves.toBe('http://127.0.0.1:5174')
+    await expect(
+      buildBackendEventStreamUrl(
+        '/api/admin/run-observer/monitor/conversations/conversation-1/turn-runs/run-1/events',
+        'local',
+      ),
+    ).resolves.toBe(
+      'http://127.0.0.1:5174/api/admin/run-observer/monitor/conversations/conversation-1/turn-runs/run-1/events',
+    )
+    await expect(
+      buildBackendDownloadUrl(
+        '/api/admin/run-observer/monitor/conversations/conversation-1/evidence/evidence-1/download',
+        'local',
+      ),
+    ).resolves.toBe(
+      'http://127.0.0.1:5174/api/admin/run-observer/monitor/conversations/conversation-1/evidence/evidence-1/download',
+    )
+    await expect(
+      getBackendBaseUrl('local', '/api/admin/run-observer/runs'),
+    ).resolves.toBe('http://127.0.0.1:8000')
+    await expect(
+      getBackendBaseUrl('local', '/api/admin/run-observer/assistant'),
+    ).resolves.toBe('http://127.0.0.1:8000')
+  })
+
+  it('does not reroute Run Monitor requests from Electron or production builds', async () => {
+    vi.stubGlobal('window', {
+      electronAPI: {
+        getBackendUrl: vi.fn().mockResolvedValue('http://127.0.0.1:8000/'),
+      },
+      location: {
+        pathname: '/',
+        hostname: '127.0.0.1',
+        origin: 'http://127.0.0.1:5174',
+      },
+    })
+    await expect(
+      getBackendBaseUrl('local', '/api/admin/run-observer/monitor/conversations'),
+    ).resolves.toBe('http://127.0.0.1:8000')
+
+    vi.stubEnv('DEV', false)
+    stubWindow(undefined, '/', '127.0.0.1')
+    await expect(
+      getBackendBaseUrl('local', '/api/admin/run-observer/monitor/conversations'),
     ).resolves.toBe('http://127.0.0.1:8000')
   })
 

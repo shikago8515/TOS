@@ -11,7 +11,7 @@ const frontendSrc = resolve(repoRoot, 'tms-frontend', 'src')
 const allowedDirectRequestFiles = new Set([
   'tms-frontend/src/shared/api/backendClient.ts',
   'tms-frontend/src/shared/api/controlPlaneClient.ts',
-  'tms-frontend/src/shared/observability/webEvidenceRelay.ts',
+  'tms-frontend/src/shared/api/trustedDeviceHelperClient.ts',
   'tms-frontend/src/pages/settings/settingsApi.ts',
   'tms-frontend/src/pages/adidas-materials/adidasMaterialsApi.ts',
   'tms-frontend/src/pages/sample-automation/components/SampleAutomationWorkspace.vue',

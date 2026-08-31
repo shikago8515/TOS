@@ -36,6 +36,7 @@ test("sample-only workbook mapping reads No. of Carton without changing the shar
 });
 
 test("PDF summary request keeps its own input mode and local checkpoint context", () => {
+  let extractOptions = null;
   const request = prepareSampleAutomationRequest({
     inputMode: "pdf-summary",
     checkpointEnabled: true,
@@ -46,15 +47,18 @@ test("PDF summary request keeps its own input mode and local checkpoint context"
     resumeMode: "new",
   }, {
     createShippingPreviewPdfRunDirectory: () => "",
-    extractPoRowsFromWorkbookPayload: () => [{
-      poNo: "0902806223",
-      changeEquipmentId: "1111",
-      cartons: "",
-      issueDate: "2026-07-23",
-      invoiceNumber: "INV-1111",
-      rowIndex: 2,
-      originalRow: { "No. of Carton": "3" },
-    }],
+    extractPoRowsFromWorkbookPayload: (_body, options) => {
+      extractOptions = options;
+      return [{
+        poNo: "0902806223",
+        changeEquipmentId: "1111",
+        cartons: "",
+        issueDate: "2026-07-23",
+        invoiceNumber: "INV-1111",
+        rowIndex: 2,
+        originalRow: { "No. of Carton": "3" },
+      }];
+    },
     normalizeUploadFileName: () => "summary.xlsx",
     resolveCredentials: () => ({ username: "user", password: "password" }),
     resolveRunHeadless: () => true,
@@ -64,6 +68,8 @@ test("PDF summary request keeps its own input mode and local checkpoint context"
 
   assert.equal(request.inputMode, "pdf-summary");
   assert.equal(request.poRows[0].cartons, "3");
+  assert.deepEqual(extractOptions, { isXinlongtaiWorkbook: false });
+  assert.equal(Object.hasOwn(request, "validation"), false);
   assert.deepEqual(request.checkpoint, {
     enabled: true,
     backendBaseUrl: "http://127.0.0.1:8000",

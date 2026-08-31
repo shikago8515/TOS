@@ -229,6 +229,31 @@ test('allows only the personal notification and preference endpoints required by
   }
 })
 
+test('allows only the signed-in Web device-pairing approval and personal device-management paths', () => {
+  const baseUrl = 'https://tos.example.test/tos/identity-api'
+  const bindingId = '11111111-1111-4111-8111-111111111111'
+  for (const request of [
+    { method: 'GET', path: '/api/v1/device-pairings/authorization?userCode=ABCD-EFGH' },
+    { method: 'POST', path: '/api/v1/device-pairings/approve', body: { userCode: 'ABCD-EFGH' } },
+    { method: 'POST', path: '/api/v1/device-pairings/reject', body: { userCode: 'ABCD-EFGH' } },
+    { method: 'GET', path: '/api/v1/profile/devices' },
+    { method: 'POST', path: `/api/v1/profile/devices/${bindingId}/revoke` },
+  ]) {
+    assert.doesNotThrow(() => normalizeIdentityRequest(request, baseUrl))
+  }
+  for (const request of [
+    { method: 'POST', path: '/api/v1/device-pairings/authorization', body: {} },
+    { method: 'GET', path: '/api/v1/device-pairings/approve' },
+    { method: 'DELETE', path: '/api/v1/profile/devices' },
+    { method: 'POST', path: '/api/v1/profile/devices/not-a-uuid/revoke' },
+  ]) {
+    assert.throws(
+      () => normalizeIdentityRequest(request, baseUrl),
+      (error) => error instanceof IdentityTransportError && error.code === 'IDENTITY_PATH_DENIED',
+    )
+  }
+})
+
 test('parses only bounded notification SSE events', () => {
   const notificationId = '33333333-3333-4333-8333-333333333333'
   assert.deepEqual(
@@ -319,6 +344,30 @@ test('keeps the opaque bearer token in main-process memory and never returns it 
     tokenType: 'Bearer',
     user: { id: 'user-1', username: 'jessica' },
   })
+})
+
+test('notifies the trusted-device host of user binding and session clearing without exposing the bearer', async () => {
+  const authenticated = []
+  let cleared = 0
+  const userId = '11111111-1111-4111-8111-111111111111'
+  const transport = createIdentityTransport({
+    baseUrl: 'https://tos.example.test/tos/identity-api',
+    fetchImpl: async (_url, request) => request.method === 'POST'
+      ? jsonResponse({ accessToken: 'main-only-bearer-token', user: { id: userId, username: 'jessica' } })
+      : jsonResponse({ errorCode: 'SESSION_EXPIRED' }, {}, 401),
+    onSessionAuthenticated: (context) => authenticated.push(context),
+    onSessionCleared: () => { cleared += 1 },
+  })
+
+  await transport.handle({}, {
+    method: 'POST',
+    path: '/api/v1/auth/login',
+    body: { username: 'jessica', password: 'not-forwarded-to-callback' },
+  })
+  assert.deepEqual(authenticated, [{ user: { id: userId } }])
+  assert.equal(JSON.stringify(authenticated).includes('main-only-bearer-token'), false)
+  await transport.handle({}, { method: 'GET', path: '/api/v1/auth/me' })
+  assert.equal(cleared, 1)
 })
 
 test('clears the in-memory bearer after logout and does not expose Set-Cookie', async () => {

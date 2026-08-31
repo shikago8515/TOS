@@ -42,3 +42,24 @@ function Get-TosIdentityEnvironmentValue {
     }
     return $DefaultValue
 }
+
+function Get-TosLocalRunMonitorProxySecret {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$GatewaySecret)
+
+    $normalizedSecret = $GatewaySecret.Trim()
+    if ($normalizedSecret.Length -lt 32) {
+        throw "TOS_IDENTITY_GATEWAY_SECRET must contain at least 32 characters."
+    }
+
+    $hmac = New-Object System.Security.Cryptography.HMACSHA256
+    try {
+        $hmac.Key = [System.Text.Encoding]::UTF8.GetBytes($normalizedSecret)
+        $digest = $hmac.ComputeHash(
+            [System.Text.Encoding]::UTF8.GetBytes("tos-local-run-monitor-proxy-v1")
+        )
+        return ([System.BitConverter]::ToString($digest)).Replace("-", "").ToLowerInvariant()
+    } finally {
+        $hmac.Dispose()
+    }
+}

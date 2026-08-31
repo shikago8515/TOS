@@ -2,6 +2,9 @@ export const tosPermissions = {
   portalUse: 'tos.portal.use',
   cloudDriveOpen: 'cloud.drive.open',
   userManage: 'iam.user.manage',
+  runMonitorView: 'run.monitor.view',
+  runMonitorEvidenceRead: 'run.monitor.evidence.read',
+  deviceSelfManage: 'device.self.manage',
 } as const
 
 export type TosPermissionCode = (typeof tosPermissions)[keyof typeof tosPermissions]

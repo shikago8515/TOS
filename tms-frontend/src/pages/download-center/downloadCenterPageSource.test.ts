@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const source = readFileSync(new URL('./DownloadCenterPage.vue', import.meta.url), 'utf8')
+const apiSource = readFileSync(new URL('./downloadCenterApi.ts', import.meta.url), 'utf8')
 
 describe('DownloadCenterPage source', () => {
   it('contains both unified views and no demo data', () => {
@@ -106,11 +107,37 @@ describe('DownloadCenterPage source', () => {
     expect(source).not.toContain('storageProvider: filters.storageProvider')
     expect(source).not.toContain('sourceSystem: filters.sourceSystem')
     expect(activityTable).not.toContain("<th>{{ text('来源系统') }}</th>")
-    expect(activityTable).toContain('colspan="9"')
+    expect(activityTable).toContain('colspan="10"')
     expect(fileTable).not.toContain("<th>{{ text('执行编号') }}</th>")
     expect(fileTable).not.toContain("<th>{{ text('存储位置') }}</th>")
     expect(fileTable).not.toContain('compactId(file.activityId)')
-    expect(fileTable).toContain('colspan="9"')
+    expect(fileTable).toContain('colspan="10"')
+  })
+
+  it('shows the resolved run account in both views without wrapping the table row', () => {
+    expect(source.match(/text\('执行账号'\)/g)).toHaveLength(2)
+    expect(source).toContain(':title="ownerAccountLabel(record)"')
+    expect(source).toContain(':title="ownerAccountLabel(file)"')
+    expect(source).toContain('`${ownerName} · ${ownerEmail}`')
+    expect(source).toContain("text('未记录账号')")
+    expect(source).toContain('.dc-owner span')
+    expect(source).toContain('text-overflow: ellipsis')
+    expect(source).toContain('white-space: nowrap')
+    expect(apiSource).toContain('ownerUserId?: string')
+    expect(apiSource).toContain('ownerName?: string')
+    expect(apiSource).toContain('ownerEmail?: string')
+  })
+
+  it('enriches account emails once per directory page instead of requesting per row', () => {
+    expect(source).toContain('loadOwnerDirectory()')
+    expect(source).toContain('const firstPage = await fetchIdentityUsers({')
+    expect(source).toContain('for (let page = 2; page <= pageCount; page += 1)')
+    expect(source).toContain('pageSize = 100')
+    expect(source).toContain('ownerDirectory.value = nextDirectory')
+    expect(source).toContain('payload.records.map(enrichOwnerAccount)')
+    expect(source).toContain('payload.files.map(enrichOwnerAccount)')
+    expect(source).toContain("if (!ownerUserId) return text('未记录账号')")
+    expect(source).toContain('nextDirectory.set(currentUser.id')
   })
 
   it('separates a persisted file status from its parent task status', () => {
@@ -151,7 +178,8 @@ describe('DownloadCenterPage source', () => {
   })
 
   it('adds administrator-only single and batch deletion without changing the normal view', () => {
-    expect(source).toContain("defineProps<{\n  adminMode?: boolean")
+    expect(source).toContain('defineProps<{')
+    expect(source).toContain('adminMode?: boolean')
     expect(source).toContain('v-model="selectedActivityIds"')
     expect(source).toContain('deleteSelectedActivities')
     expect(source).toContain('deleteSelectedFiles')

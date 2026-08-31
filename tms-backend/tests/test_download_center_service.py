@@ -138,6 +138,8 @@ class DownloadCenterServiceTests(unittest.TestCase):
                 "activity_id": "run-1",
                 "module_id": "shipping",
                 "module_name": "验货报告下载",
+                "actor_user_id": "22222222-2222-2222-2222-222222222222",
+                "actor_username_snapshot": "alice",
                 "activity_type": "automation",
                 "activity_name": "自动下载",
                 "status": "partial",
@@ -156,11 +158,22 @@ class DownloadCenterServiceTests(unittest.TestCase):
 
         self.assertEqual(payload["status"], "partial")
         self.assertEqual(payload["statusLabel"], "部分成功")
+        self.assertEqual(payload["ownerUserId"], "22222222-2222-2222-2222-222222222222")
+        self.assertEqual(payload["ownerName"], "alice")
         self.assertEqual(payload["durationMs"], 2000)
         self.assertEqual(payload["fileCount"], 3)
         self.assertEqual(payload["downloadableFileCount"], 2)
         self.assertEqual(payload["updatedAt"], "2026-07-29T02:00:02Z")
         self.assertEqual(payload["updatedAtBeijing"], "2026-07-29 10:00:02")
+
+    def test_owner_payload_keeps_legacy_unattributed_records_empty(self) -> None:
+        activity = service.activity_payload({"activity_id": "legacy-run"})
+        file_record = service.file_payload({"file_id": 1, "activity_id": "legacy-run"})
+
+        self.assertEqual(activity["ownerUserId"], "")
+        self.assertEqual(activity["ownerName"], "")
+        self.assertEqual(file_record["ownerUserId"], "")
+        self.assertEqual(file_record["ownerName"], "")
 
     def test_mysql_status_label_supports_partial_for_new_records(self) -> None:
         self.assertEqual(mysql_store._activity_status_label("partial"), "部分成功")
@@ -174,6 +187,8 @@ class DownloadCenterServiceTests(unittest.TestCase):
                 "module_id": "shipping",
                 "activity_name": "自动下载",
                 "activity_type": "automation",
+                "actor_user_id": "33333333-3333-3333-3333-333333333333",
+                "actor_username_snapshot": "bob",
                 "status": "failed",
                 "file_name": "error-shot.PNG",
                 "content_type": "image/png",
@@ -188,6 +203,8 @@ class DownloadCenterServiceTests(unittest.TestCase):
 
         self.assertEqual(payload["fileType"], "图片")
         self.assertEqual(payload["downloadPath"], "/api/download-center/files/18/download")
+        self.assertEqual(payload["ownerUserId"], "33333333-3333-3333-3333-333333333333")
+        self.assertEqual(payload["ownerName"], "bob")
         self.assertEqual(payload["status"], "failed")
         self.assertEqual(payload["activityStatus"], "failed")
         self.assertEqual(payload["activityStatusLabel"], "失败")
@@ -309,6 +326,43 @@ class DownloadCenterServiceTests(unittest.TestCase):
             repository._append_where_condition("", "ar.created_at >= %s"),
             "WHERE ar.created_at >= %s",
         )
+
+    @patch("modules.download_center_service.repository.mysql_connection")
+    @patch("modules.download_center_service.repository.ensure_schema")
+    def test_download_center_list_queries_select_actor_identity(
+        self,
+        _ensure_schema,
+        mysql_connection,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        mysql_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+        cursor.fetchone.return_value = None
+
+        repository.list_activities(
+            repository.DownloadCenterFilters(),
+            TENANT_SCOPE,
+            limit=20,
+            offset=0,
+        )
+        activity_list_sql = cursor.execute.call_args.args[0]
+
+        repository.get_activity("run-1", TENANT_SCOPE)
+        activity_detail_sql = cursor.execute.call_args.args[0]
+
+        repository.list_files(
+            repository.DownloadCenterFilters(),
+            TENANT_SCOPE,
+            limit=20,
+            offset=0,
+        )
+        file_list_sql = cursor.execute.call_args.args[0]
+
+        for query in (activity_list_sql, activity_detail_sql, file_list_sql):
+            self.assertIn("ar.actor_user_id", query)
+            self.assertIn("ar.actor_username_snapshot", query)
 
     @patch("modules.download_center_service.repository.mysql_connection")
     @patch("modules.download_center_service.repository.ensure_schema")

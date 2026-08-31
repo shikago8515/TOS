@@ -35,6 +35,18 @@ export const permissionDefinitions: readonly PermissionDefinition[] = [
     code: tosPermissions.userManage,
     labelKey: 'account.permissions.userManage.label',
   },
+  {
+    code: tosPermissions.runMonitorView,
+    labelKey: 'account.permissions.runMonitorView.label',
+  },
+  {
+    code: tosPermissions.runMonitorEvidenceRead,
+    labelKey: 'account.permissions.runMonitorEvidenceRead.label',
+  },
+  {
+    code: tosPermissions.deviceSelfManage,
+    labelKey: 'account.permissions.deviceSelfManage.label',
+  },
 ]
 
 export const systemRoleDefinitions: readonly SystemRoleDefinition[] = [

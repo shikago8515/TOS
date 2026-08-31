@@ -72,6 +72,8 @@ def project_snapshot(current: dict[str, Any] | None, event: RunEvent) -> dict[st
             "organizationId": event.scope.organization_id,
             "ownerUserId": event.scope.owner_user_id,
             "ownerName": event.scope.owner_name,
+            "deviceId": event.scope.device_id,
+            "workspaceId": event.scope.workspace_id,
             "sequence": max(int(snapshot.get("sequence") or 0), event.sequence),
             "lastEventAt": max_datetime(snapshot.get("lastEventAt"), occurred_at),
         }

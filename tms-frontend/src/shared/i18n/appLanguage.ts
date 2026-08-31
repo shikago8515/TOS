@@ -2120,6 +2120,10 @@ const staticTextTranslations: Record<string, string> = {
   打包中: 'Packaging',
   个文件已开始打包下载: 'files are being packaged for download',
   任务名称: 'Task Name',
+  执行账号: 'Run Account',
+  未记录账号: 'Account Not Recorded',
+  '账号目录读取失败，暂时仅显示任务保存的用户名。':
+    'The account directory could not be loaded. Only the username saved with each run is shown for now.',
   执行编号: 'Run ID',
   结果文件名: 'Result File',
   '来源/PO/批次号': 'Source / PO / Batch',

@@ -1,5 +1,6 @@
 import {
   buildBackendDownloadUrl,
+  buildBackendEventStreamUrl,
   requestBackendJson,
 } from '../../shared/api/backendClient'
 import type {
@@ -8,6 +9,20 @@ import type {
   AgentTraceEvent,
   AgentTraceResult,
   AgentTraceScalar,
+  GlobalRunAssistantAnswer,
+  GlobalRunAssistantCandidate,
+  GlobalRunAssistantRequest,
+  GlobalRunAssistantToolTrace,
+  GlobalRunEvidenceReceipt,
+  GlobalRunEvidenceRequest,
+  MonitorAutomaticAnalysis,
+  MonitorConversation,
+  MonitorConversationAskRequest,
+  MonitorConversationAskResponse,
+  MonitorConversationPage,
+  MonitorConversationTurn,
+  MonitorConversationTurnPage,
+  MonitorConversationTurnRunStartResponse,
   RunObserverAnalysis,
   RunObserverArtifact,
   RunObserverAssistantAnswer,
@@ -142,6 +157,241 @@ export async function askRunObserverAssistant(
   return normalizeAssistantAnswer(payload)
 }
 
+export async function askGlobalRunObserverAssistant(
+  request: GlobalRunAssistantRequest,
+): Promise<GlobalRunAssistantAnswer> {
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    method: 'POST',
+    path: `${runObserverBasePath}/assistant`,
+    body: compactBody({
+      question: request.question.trim(),
+      userId: request.userId?.trim(),
+      deviceId: request.deviceId?.trim(),
+      workspaceId: request.workspaceId?.trim(),
+      dateFrom: request.dateFrom?.trim(),
+      dateTo: request.dateTo?.trim(),
+    }),
+    timeoutMs: 45_000,
+    backendTarget: 'local',
+  })
+  return normalizeGlobalAssistantAnswer(payload)
+}
+
+export async function requestGlobalRunObserverEvidence(
+  request: GlobalRunEvidenceRequest,
+): Promise<GlobalRunEvidenceReceipt> {
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    method: 'POST',
+    path: `${runObserverBasePath}/evidence-requests`,
+    body: compactBody({
+      canonicalRunKey: request.canonicalRunKey.trim().toLowerCase(),
+      userId: request.userId?.trim(),
+      purpose: request.purpose.trim(),
+      component: request.component.trim(),
+      query: request.query?.trim(),
+      maxLines: clampInteger(request.maxLines, 1, 500, 500),
+      maxBytes: clampInteger(request.maxBytes, 4_096, 262_144, 262_144),
+    }),
+    backendTarget: 'local',
+  })
+  return {
+    ok: payload.ok !== false,
+    requestId: readString(payload.requestId),
+    status: readString(payload.status) || (payload.ok === false ? 'rejected' : 'queued'),
+    reason: readString(payload.reason),
+  }
+}
+
+export async function fetchMonitorConversations(query: {
+  subjectUserId?: string
+  includeArchived?: boolean
+  page?: number
+  pageSize?: number
+} = {}): Promise<MonitorConversationPage> {
+  const search = new URLSearchParams()
+  if (query.subjectUserId !== undefined) search.set('subjectUserId', query.subjectUserId.trim())
+  search.set('includeArchived', String(query.includeArchived === true))
+  setQuery(search, 'page', query.page || 1)
+  setQuery(search, 'pageSize', query.pageSize || 50)
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    path: `${runObserverBasePath}/monitor/conversations?${search.toString()}`,
+    backendTarget: 'local',
+  })
+  const items = readArray(payload.items).map(normalizeMonitorConversation)
+    .filter((item) => item.conversationId)
+  return {
+    ok: payload.ok !== false,
+    items,
+    total: readNumber(payload.total, items.length),
+    page: readNumber(payload.page, query.page || 1),
+    pageSize: readNumber(payload.pageSize, query.pageSize || 50),
+  }
+}
+
+export async function createMonitorConversation(request: {
+  subjectUserId?: string | null
+  title?: string
+}): Promise<MonitorConversation> {
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    method: 'POST',
+    path: `${runObserverBasePath}/monitor/conversations`,
+    body: compactBody({
+      subjectUserId: request.subjectUserId?.trim() || null,
+      title: request.title?.trim(),
+    }),
+    backendTarget: 'local',
+  })
+  return normalizeMonitorConversation(payload.conversation)
+}
+
+export async function archiveMonitorConversation(conversationId: string): Promise<MonitorConversation> {
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    method: 'POST',
+    path: `${runObserverBasePath}/monitor/conversations/${encodePart(conversationId)}:archive`,
+    body: {},
+    backendTarget: 'local',
+  })
+  return normalizeMonitorConversation(payload.conversation)
+}
+
+export async function fetchMonitorConversationTurns(
+  conversationId: string,
+  query: { page?: number; pageSize?: number } = {},
+): Promise<MonitorConversationTurnPage> {
+  const search = new URLSearchParams()
+  setQuery(search, 'page', query.page || 1)
+  setQuery(search, 'pageSize', query.pageSize || 100)
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    path: `${runObserverBasePath}/monitor/conversations/${encodePart(conversationId)}/turns?${search.toString()}`,
+    backendTarget: 'local',
+  })
+  const items = readArray(payload.items).map(normalizeMonitorConversationTurn)
+    .filter((item) => item.turnId)
+  return {
+    ok: payload.ok !== false,
+    conversation: normalizeMonitorConversation(payload.conversation),
+    items,
+    total: readNumber(payload.total, items.length),
+    page: readNumber(payload.page, query.page || 1),
+    pageSize: readNumber(payload.pageSize, query.pageSize || 100),
+  }
+}
+
+export async function askMonitorConversation(
+  conversationId: string,
+  request: MonitorConversationAskRequest,
+): Promise<MonitorConversationAskResponse> {
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    method: 'POST',
+    path: `${runObserverBasePath}/monitor/conversations/${encodePart(conversationId)}/turns:ask`,
+    body: compactBody({
+      question: request.question.trim(),
+      deviceId: request.deviceId?.trim(),
+      workspaceId: request.workspaceId?.trim(),
+      dateFrom: monitorDateBoundary(request.dateFrom, false),
+      dateTo: monitorDateBoundary(request.dateTo, true),
+    }),
+    timeoutMs: 45_000,
+    backendTarget: 'local',
+  })
+  return {
+    ok: payload.ok !== false,
+    conversation: normalizeMonitorConversation(payload.conversation),
+    userTurn: normalizeMonitorConversationTurn(payload.userTurn),
+    assistantTurn: normalizeMonitorConversationTurn(payload.assistantTurn),
+    answer: normalizeGlobalAssistantAnswer({ answer: payload.answer }),
+  }
+}
+
+export async function startMonitorConversationTurnRun(
+  conversationId: string,
+  request: MonitorConversationAskRequest,
+): Promise<MonitorConversationTurnRunStartResponse> {
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    method: 'POST',
+    path: `${runObserverBasePath}/monitor/conversations/${encodePart(conversationId)}/turn-runs`,
+    body: compactBody({
+      question: request.question.trim(),
+      deviceId: request.deviceId?.trim(),
+      workspaceId: request.workspaceId?.trim(),
+      dateFrom: monitorDateBoundary(request.dateFrom, false),
+      dateTo: monitorDateBoundary(request.dateTo, true),
+    }),
+    backendTarget: 'local',
+  })
+  const turnRun = readObject(payload.turnRun)
+  const rawStatus = readString(turnRun.status).toLowerCase()
+  return {
+    ok: payload.ok !== false,
+    turnRun: {
+      turnRunId: readString(turnRun.turnRunId),
+      conversationId: readString(turnRun.conversationId) || conversationId,
+      status: ['running', 'completed', 'failed'].includes(rawStatus)
+        ? rawStatus as 'running' | 'completed' | 'failed'
+        : 'queued',
+      createdAt: readString(turnRun.createdAt),
+      updatedAt: readString(turnRun.updatedAt),
+    },
+  }
+}
+
+export async function buildMonitorConversationTurnRunStreamUrl(
+  conversationId: string,
+  turnRunId: string,
+  afterSeq = 0,
+): Promise<string> {
+  const search = new URLSearchParams()
+  if (Number.isSafeInteger(afterSeq) && afterSeq > 0) search.set('afterSeq', String(afterSeq))
+  const suffix = search.size ? `?${search.toString()}` : ''
+  return buildBackendEventStreamUrl(
+    `${runObserverBasePath}/monitor/conversations/${encodePart(conversationId)}`
+      + `/turn-runs/${encodePart(turnRunId)}/events${suffix}`,
+    'local',
+  )
+}
+
+export async function buildMonitorEvidenceErrorLogDownloadUrl(
+  subjectUserId: string,
+  requestId: string,
+): Promise<string> {
+  return buildBackendDownloadUrl(
+    `${runObserverBasePath}/monitor/users/${encodePart(subjectUserId)}`
+      + `/evidence-requests/${encodePart(requestId)}/error-log`,
+    'local',
+  )
+}
+
+export async function buildMonitorEvidenceLogFileDownloadUrl(
+  subjectUserId: string,
+  requestId: string,
+): Promise<string> {
+  return buildBackendDownloadUrl(
+    `${runObserverBasePath}/monitor/users/${encodePart(subjectUserId)}`
+      + `/evidence-requests/${encodePart(requestId)}/log-file`,
+    'local',
+  )
+}
+
+export async function fetchMonitorAutomaticAnalysis(query: {
+  subjectUserId?: string
+  deviceId?: string
+  workspaceId?: string
+  dateFrom?: string
+  dateTo?: string
+} = {}): Promise<MonitorAutomaticAnalysis> {
+  const search = new URLSearchParams()
+  if (query.subjectUserId !== undefined) search.set('subjectUserId', query.subjectUserId.trim())
+  setQuery(search, 'deviceId', query.deviceId)
+  setQuery(search, 'workspaceId', query.workspaceId)
+  setQuery(search, 'dateFrom', monitorDateBoundary(query.dateFrom, false))
+  setQuery(search, 'dateTo', monitorDateBoundary(query.dateTo, true))
+  const payload = await requestBackendJson<Record<string, unknown>>({
+    path: `${runObserverBasePath}/monitor/analysis?${search.toString()}`,
+    backendTarget: 'local',
+  })
+  return normalizeMonitorAutomaticAnalysis(payload)
+}
+
 export async function fetchRunObserverIncidents(
   query: RunObserverIncidentQuery = {},
 ): Promise<RunObserverIncidentListResponse> {
@@ -230,6 +480,9 @@ export function normalizeRun(value: unknown): RunObserverRun {
     sourceSystem: readString(run.sourceSystem),
     environment: readString(run.environment),
     instanceId: readString(run.instanceId),
+    deviceId: readString(run.deviceId),
+    workspaceId: readString(run.workspaceId),
+    instanceMetadata: readObject(run.instanceMetadata),
     runId: readString(run.runId),
     attemptId: readString(run.attemptId),
     moduleId: readString(run.moduleId),
@@ -553,6 +806,257 @@ function normalizeAssistantAnswer(payload: Record<string, unknown>): RunObserver
   }
 }
 
+export function normalizeGlobalAssistantAnswer(payload: unknown): GlobalRunAssistantAnswer {
+  const envelope = readObject(payload)
+  const answer = readObject(envelope.answer)
+  const summaryValue = readObject(answer.summary)
+  const evidenceRequest = readObject(answer.evidenceRequest)
+  const errorLogExport = readObject(evidenceRequest.errorLogExport)
+  const analysis = readObject(answer.analysis)
+  const analysisUsage = readObject(analysis.usage)
+  const summaryRange = normalizeGlobalAssistantRange(summaryValue.range)
+  const summary = Object.keys(summaryValue).length > 0
+    ? {
+        ok: summaryValue.ok !== false,
+        tenantId: readString(summaryValue.tenantId),
+        userId: readString(summaryValue.userId),
+        range: summaryRange,
+        totalRuns: readNumber(summaryValue.totalRuns),
+        failureRuns: readNumber(summaryValue.failureRuns),
+        statusCounts: normalizeCountRecord(summaryValue.statusCounts),
+        topFailureModules: readArray(summaryValue.topFailureModules).map((item) => {
+          const row = readObject(item)
+          return { moduleId: readString(row.moduleId), count: readNumber(row.count) }
+        }).filter((item) => item.moduleId),
+        topFingerprints: readArray(summaryValue.topFingerprints).map((item) => {
+          const row = readObject(item)
+          return { fingerprint: readString(row.fingerprint), count: readNumber(row.count) }
+        }).filter((item) => item.fingerprint),
+        recentFailures: readArray(summaryValue.recentFailures).map(normalizeRun),
+      }
+    : null
+  return {
+    text: typeof envelope.answer === 'string'
+      ? envelope.answer
+      : readString(answer.text) || readString(answer.answer) || readString(envelope.message),
+    requiresDisambiguation: answer.requiresDisambiguation === true,
+    candidates: readArray(answer.candidates).map(normalizeGlobalAssistantCandidate)
+      .filter((candidate) => candidate.userId),
+    requester: Object.keys(readObject(answer.requester)).length > 0
+      ? normalizeGlobalAssistantRequester(answer.requester)
+      : null,
+    subject: Object.keys(readObject(answer.subject)).length > 0
+      ? normalizeGlobalAssistantCandidate(answer.subject)
+      : null,
+    scope: Object.keys(readObject(answer.scope)).length > 0
+      ? {
+          kind: readString(readObject(answer.scope).kind),
+          tenantId: readString(readObject(answer.scope).tenantId),
+        }
+      : null,
+    range: normalizeGlobalAssistantRange(answer.range),
+    summary,
+    topUsers: readArray(answer.topUsers).map((item) => {
+      const row = readObject(item)
+      return {
+        userId: readString(row.userId),
+        ownerName: readString(row.ownerName),
+        totalRuns: readNumber(row.totalRuns),
+        failureRuns: readNumber(row.failureRuns),
+        lastRunAt: readString(row.lastRunAt),
+      }
+    }).filter((item) => item.userId),
+    runs: readArray(answer.runs).map(normalizeRun),
+    toolTrace: readArray(answer.toolTrace).map(normalizeGlobalAssistantToolTrace)
+      .filter((item) => item.tool),
+    dataSource: readString(answer.dataSource),
+    evidenceReferences: readStringArray(answer.evidenceReferences),
+    logFiles: readArray(answer.logFiles).map((item) => {
+      const row = readObject(item)
+      return {
+        requestId: readString(row.requestId),
+        sourceId: readString(row.sourceId),
+        status: readString(row.status),
+        reason: readString(row.reason),
+        filename: readString(row.filename),
+        contentType: readString(row.contentType),
+        lineCount: readNumber(row.lineCount),
+        sizeBytes: readNumber(row.sizeBytes),
+        sha256: readString(row.sha256),
+        truncated: row.truncated === true,
+        redacted: row.redacted === true,
+        expiresAt: readString(row.expiresAt),
+      }
+    }).filter((item) => item.sourceId),
+    evidenceRequest: Object.keys(evidenceRequest).length > 0
+      ? {
+          requestId: readString(evidenceRequest.requestId),
+          status: readString(evidenceRequest.status),
+          reason: readString(evidenceRequest.reason),
+          canonicalRunKey: readString(evidenceRequest.canonicalRunKey),
+          runId: readString(evidenceRequest.runId),
+          component: readString(evidenceRequest.component),
+          logScope: readString(evidenceRequest.logScope),
+          returnedBytes: readNullableNumber(evidenceRequest.returnedBytes),
+          hasMore: evidenceRequest.hasMore === true,
+          errorLogExport: Object.keys(errorLogExport).length > 0
+            ? {
+                available: errorLogExport.available === true,
+                sourceId: readString(errorLogExport.sourceId),
+                format: readString(errorLogExport.format),
+                errorOnly: errorLogExport.errorOnly === true,
+                lineCount: readNumber(errorLogExport.lineCount),
+                sha256: readString(errorLogExport.sha256),
+                expiresAt: readString(errorLogExport.expiresAt),
+              }
+            : null,
+        }
+      : null,
+    analysis: Object.keys(analysis).length > 0
+      ? {
+          answerId: readString(analysis.answerId),
+          provider: readString(analysis.provider),
+          model: readString(analysis.model),
+          status: readString(analysis.status),
+          durationMs: readNonNegativeNullableNumber(analysis.durationMs),
+          usage: {
+            promptTokens: readNonNegativeInteger(analysisUsage.promptTokens),
+            completionTokens: readNonNegativeInteger(analysisUsage.completionTokens),
+            totalTokens: readNonNegativeInteger(analysisUsage.totalTokens),
+          },
+        }
+      : null,
+  }
+}
+
+export function normalizeMonitorAutomaticAnalysis(value: unknown): MonitorAutomaticAnalysis {
+  const envelope = readObject(value)
+  const analysis = Object.keys(readObject(envelope.analysis)).length > 0
+    ? readObject(envelope.analysis)
+    : envelope
+  const subjectUserId = readString(analysis.subjectUserId) || readString(analysis.userId)
+  return {
+    ok: envelope.ok !== false && analysis.ok !== false,
+    tenantId: readString(analysis.tenantId),
+    subjectUserId: subjectUserId || null,
+    range: normalizeGlobalAssistantRange(analysis.range),
+    totalRuns: readNumber(analysis.totalRuns),
+    failureRuns: readNumber(analysis.failureRuns),
+    statusCounts: normalizeCountRecord(analysis.statusCounts),
+    topFailureModules: readArray(analysis.topFailureModules).map((item) => {
+      const row = readObject(item)
+      return { moduleId: readString(row.moduleId), count: readNumber(row.count) }
+    }).filter((item) => item.moduleId),
+    topFingerprints: readArray(analysis.topFingerprints).map((item) => {
+      const row = readObject(item)
+      return { fingerprint: readString(row.fingerprint), count: readNumber(row.count) }
+    }).filter((item) => item.fingerprint),
+    recentFailures: readArray(analysis.recentFailures).map(normalizeRun),
+    dailyTrend: readArray(analysis.dailyTrend).map((item) => {
+      const row = readObject(item)
+      return {
+        date: readString(row.date),
+        totalRuns: readNumber(row.totalRuns),
+        failureRuns: readNumber(row.failureRuns),
+      }
+    }).filter((item) => item.date),
+    userSummaries: readArray(analysis.userSummaries).map((item) => {
+      const row = readObject(item)
+      return {
+        userId: readString(row.userId),
+        totalRuns: readNumber(row.totalRuns),
+        failureRuns: readNumber(row.failureRuns),
+        lastRunAt: readString(row.lastRunAt),
+        lastStatus: readString(row.lastStatus),
+        deviceIds: readStringArray(row.deviceIds),
+        workspaceIds: readStringArray(row.workspaceIds),
+      }
+    }).filter((item) => item.userId),
+    scannedRuns: readNumber(analysis.scannedRuns, readNumber(analysis.totalRuns)),
+    totalMatchingRuns: readNumber(analysis.totalMatchingRuns, readNumber(analysis.totalRuns)),
+    truncated: analysis.truncated === true,
+    generatedAt: readString(analysis.generatedAt),
+    dataSource: readString(analysis.dataSource) || 'structured_run_telemetry',
+  }
+}
+
+function normalizeMonitorConversation(value: unknown): MonitorConversation {
+  const row = readObject(value)
+  return {
+    conversationId: readString(row.conversationId),
+    title: readString(row.title) || '新的诊断会话',
+    subjectUserId: readString(row.subjectUserId) || null,
+    status: readString(row.status) === 'archived' ? 'archived' : 'active',
+    turnCount: readNumber(row.turnCount),
+    createdAt: readString(row.createdAt),
+    updatedAt: readString(row.updatedAt),
+    lastTurnAt: readString(row.lastTurnAt),
+  }
+}
+
+function normalizeMonitorConversationTurn(value: unknown): MonitorConversationTurn {
+  const row = readObject(value)
+  return {
+    turnId: readString(row.turnId),
+    role: readString(row.role) === 'user' ? 'user' : 'assistant',
+    content: readString(row.content),
+    metadata: readObject(row.metadata),
+    createdAt: readString(row.createdAt),
+  }
+}
+
+function normalizeGlobalAssistantRequester(value: unknown): { userId: string; name: string } {
+  const requester = readObject(value)
+  return { userId: readString(requester.userId), name: readString(requester.name) }
+}
+
+function normalizeGlobalAssistantCandidate(value: unknown): GlobalRunAssistantCandidate {
+  const candidate = readObject(value)
+  return {
+    userId: readString(candidate.userId),
+    name: readString(candidate.name),
+    latestRunAt: readString(candidate.latestRunAt),
+    deviceIds: readStringArray(candidate.deviceIds),
+    workspaceIds: readStringArray(candidate.workspaceIds),
+  }
+}
+
+function normalizeGlobalAssistantToolTrace(value: unknown): GlobalRunAssistantToolTrace {
+  const row = readObject(value)
+  const details = Object.fromEntries(
+    Object.entries(row)
+      .filter(([key, item]) => !['tool', 'status', 'count', 'failureRuns'].includes(key)
+        && (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' || item === null)),
+  ) as GlobalRunAssistantToolTrace['details']
+  return {
+    tool: readString(row.tool),
+    status: readString(row.status) || 'unknown',
+    count: readNullableNumber(row.count),
+    failureRuns: readNullableNumber(row.failureRuns),
+    reason: readString(row.reason),
+    requestId: readString(row.requestId),
+    component: readString(row.component),
+    canonicalRunKey: readString(row.canonicalRunKey),
+    provider: readString(row.provider),
+    details,
+  }
+}
+
+function normalizeGlobalAssistantRange(value: unknown): GlobalRunAssistantAnswer['range'] {
+  const range = readObject(value)
+  const start = readString(range.start)
+  const end = readString(range.end)
+  return start || end ? { start, end } : null
+}
+
+function normalizeCountRecord(value: unknown): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(readObject(value))
+      .filter(([key]) => Boolean(key))
+      .map(([key, count]) => [key, readNumber(count)]),
+  )
+}
+
 function normalizeDaily(value: unknown): RunObserverDailySummary {
   const summary = readObject(value)
   const metrics = readObject(summary.metrics)
@@ -621,6 +1125,28 @@ function normalizeHourlyActivity<T>(
 function setQuery(search: URLSearchParams, key: string, value: unknown): void {
   if (value === undefined || value === null || String(value).trim() === '') return
   search.set(key, String(value))
+}
+
+function compactBody(value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, item]) => item !== undefined && item !== null && item !== ''),
+  )
+}
+
+function clampInteger(value: number | undefined, minimum: number, maximum: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback
+  return Math.max(minimum, Math.min(maximum, Math.trunc(value as number)))
+}
+
+function monitorDateBoundary(value: string | undefined, endOfDay: boolean): string | undefined {
+  const normalized = value?.trim()
+  if (!normalized) return undefined
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized)) return normalized
+  const [year, month, day] = normalized.split('-').map(Number)
+  const boundary = endOfDay
+    ? new Date(year, month - 1, day, 23, 59, 59, 999)
+    : new Date(year, month - 1, day, 0, 0, 0, 0)
+  return boundary.toISOString()
 }
 
 function encodePart(value: string): string {
@@ -749,4 +1275,14 @@ function readNullableNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
+}
+
+function readNonNegativeNullableNumber(value: unknown): number | null {
+  const number = readNullableNumber(value)
+  return number !== null && number >= 0 ? number : null
+}
+
+function readNonNegativeInteger(value: unknown): number | null {
+  const number = readNullableNumber(value)
+  return number !== null && Number.isSafeInteger(number) && number >= 0 ? number : null
 }

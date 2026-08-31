@@ -52,12 +52,12 @@ test('identity proxy locations explicitly disable inherited outer authentication
   const rateLimitSource = await readDeploymentFile('nginx-identity-rate-limit.http.conf')
 
   const authRequestValues = directiveValues(source, 'auth_request')
-  assert.equal(authRequestValues.filter((value) => value === 'off').length, 10)
+  assert.equal(authRequestValues.filter((value) => value === 'off').length, 12)
   assert.equal(
     authRequestValues.filter((value) => value === '/_tos_process_history_archive_auth').length,
     3,
   )
-  assert.deepEqual(directiveValues(source, 'auth_basic'), Array(13).fill('off'))
+  assert.deepEqual(directiveValues(source, 'auth_basic'), Array(15).fill('off'))
   assert.match(source, /location\s+\^~\s+\/tos\/identity-api\//)
   assert.match(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+308\s+\/tos\/identity-api\//)
   assert.doesNotMatch(source, /location\s+=\s+\/tos\/identity-api\s*\{[\s\S]*?return\s+301\s+/)
@@ -84,6 +84,51 @@ test('identity proxy locations explicitly disable inherited outer authentication
   assert.deepEqual(directiveValues(authzBody, 'proxy_set_header X-TOS-Gateway-Secret'), [
     '"__TOS_IDENTITY_GATEWAY_SECRET__"',
   ])
+})
+
+test('installed Helper routes bypass browser auth only for the three device-token endpoints', async () => {
+  const source = await readDeploymentFile('nginx-identity.locations.conf')
+  const routePattern = '^/tos/desktop-api/api/run-observer/(?:helpers/register|evidence-requests/poll|evidence-responses)$'
+  const body = locationBody(source, '~', routePattern)
+
+  assert.deepEqual(directiveValues(body, 'auth_request'), ['off'])
+  assert.deepEqual(directiveValues(body, 'auth_basic'), ['off'])
+  assert.deepEqual(directiveValues(body, 'proxy_set_header Authorization'), ['$http_authorization'])
+  assert.deepEqual(directiveValues(body, 'proxy_set_header Cookie'), ['""'])
+  assert.deepEqual(directiveValues(body, 'proxy_pass'), ['http://127.0.0.1:18000'])
+  assert.deepEqual(directiveValues(body, 'proxy_read_timeout'), ['35s'])
+  assert.match(body, /rewrite\s+\^\/tos\/desktop-api\(\/\.\*\)\$\s+\$1\s+break;/)
+  for (const header of [
+    'X-TOS-User-Id',
+    'X-TOS-Tenant-Id',
+    'X-TOS-Username',
+    'X-TOS-Roles',
+    'X-TOS-Permissions',
+    'X-TOS-Workspace-Codes',
+    'X-TOS-Proxy-Secret',
+    'X-TOS-Gateway-Secret',
+    'Remote-User',
+    'X-Forwarded-User',
+  ]) {
+    assert.deepEqual(directiveValues(body, `proxy_set_header ${header}`), ['""'])
+  }
+  assertNoAutheliaInclude(body, routePattern)
+  const evidenceResponse = locationBody(
+    source,
+    '=',
+    '/tos/desktop-api/api/run-observer/evidence-responses',
+  )
+  assert.deepEqual(directiveValues(evidenceResponse, 'auth_request'), ['off'])
+  assert.deepEqual(directiveValues(evidenceResponse, 'auth_basic'), ['off'])
+  assert.deepEqual(directiveValues(evidenceResponse, 'client_max_body_size'), ['24m'])
+  assert.deepEqual(directiveValues(evidenceResponse, 'proxy_read_timeout'), ['60s'])
+  assert.deepEqual(directiveValues(evidenceResponse, 'proxy_send_timeout'), ['60s'])
+  assert.deepEqual(directiveValues(evidenceResponse, 'proxy_set_header Authorization'), [
+    '$http_authorization',
+  ])
+  assert.deepEqual(directiveValues(evidenceResponse, 'proxy_set_header Cookie'), ['""'])
+  assertNoAutheliaInclude(evidenceResponse, '/tos/desktop-api/api/run-observer/evidence-responses')
+  assert.doesNotMatch(source, /location\s+\^~\s+\/tos\/desktop-api\/api\/run-observer\/(?:helpers|evidence-requests|evidence-responses)\//)
 })
 
 test('Source Agent public routes bypass only Java browser auth and keep a dedicated Bearer boundary', async () => {

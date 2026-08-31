@@ -56,6 +56,7 @@ import {
 } from "./modules/dispatch-automation/index.mjs";
 import {
   assertValidShippingWorkbookRows,
+  assertValidXinlongtaiWorkbookRows,
   parseXinlongtaiBusinessDate,
 } from "./xinlongtai-workbook-validation.mjs";
 import {
@@ -716,20 +717,19 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       authorize(req, body);
 
-      const isXinlongtaiShippingRun = isXinlongtaiShippingFileRequest
-        || isXinlongtaiShippingRequestFileRequest
-        || isXinlongtaiShippingRequestBody(body);
-      const sourceWorkbookBuffer = assertWorkbookPayload(body);
-      const poRows = extractPoRowsFromWorkbookPayload(body, {
-        includeIncompleteRows: true,
-        isXinlongtaiWorkbook: isXinlongtaiShippingRun,
-      });
-      const workbookValidation = assertValidShippingWorkbookRows(poRows, {
-        automationId: isXinlongtaiShippingRun
-          ? XINLONGTAI_SHIPPING_AUTOMATION_ID
-          : "shipping-automation",
-      });
       if (body?.preflightOnly === true) {
+        const isXinlongtaiShippingRun = isXinlongtaiShippingFileRequest
+          || isXinlongtaiShippingRequestFileRequest
+          || isXinlongtaiShippingRequestBody(body);
+        const poRows = extractPoRowsFromWorkbookPayload(body, {
+          includeIncompleteRows: true,
+          isXinlongtaiWorkbook: isXinlongtaiShippingRun,
+        });
+        const workbookValidation = assertValidShippingWorkbookRows(poRows, {
+          automationId: isXinlongtaiShippingRun
+            ? XINLONGTAI_SHIPPING_AUTOMATION_ID
+            : "shipping-automation",
+        });
         sendJson(res, 200, {
           ok: true,
           preflightOnly: true,
@@ -738,13 +738,24 @@ const server = http.createServer(async (req, res) => {
         });
         return;
       }
+
       const credentials = resolveCredentials(body);
       const headless = resolveRunHeadless(body);
+      const isXinlongtaiShippingRun = isXinlongtaiShippingFileRequest
+        || isXinlongtaiShippingRequestFileRequest
+        || isXinlongtaiShippingRequestBody(body);
       const previewPdfDownloadEnabled = isXinlongtaiShippingRun || shouldDownloadPreviewPdf(body);
       const previewPdfDirectoryLabel = isXinlongtaiShippingRun ? "YUEN TAI+XO" : "VENT";
       const previewPdfDownloadRootDirectory = previewPdfDownloadEnabled
         ? resolveShippingPreviewPdfDownloadDirectory(body, previewPdfDirectoryLabel)
         : "";
+      const sourceWorkbookBuffer = assertWorkbookPayload(body);
+      const poRows = extractPoRowsFromWorkbookPayload(body, {
+        isXinlongtaiWorkbook: isXinlongtaiShippingRun,
+      });
+      if (isXinlongtaiShippingRun) {
+        assertValidXinlongtaiWorkbookRows(poRows);
+      }
       const previewPdfDownloadDirectory = previewPdfDownloadRootDirectory
         ? createShippingPreviewPdfRunDirectory(previewPdfDownloadRootDirectory, previewPdfDirectoryLabel)
         : "";
@@ -12133,11 +12144,14 @@ function extractPoRowsFromWorkbookPayload(body, options = {}) {
 
   const worksheet = workbook.Sheets[sheetName];
   const isXinlongtaiWorkbook = Boolean(options?.isXinlongtaiWorkbook);
-  const rows = xlsx.utils.sheet_to_json(worksheet, {
-    blankrows: true,
+  const sheetToJsonOptions = {
     defval: "",
     raw: false,
-  });
+  };
+  if (options?.includeIncompleteRows) {
+    sheetToJsonOptions.blankrows = true;
+  }
+  const rows = xlsx.utils.sheet_to_json(worksheet, sheetToJsonOptions);
 
   const mappedRows = rows.map((row, index) => ({
       rowIndex: index + 2,

@@ -187,6 +187,9 @@ function Assert-LocalConfiguration {
         throw "TOS_IDENTITY_DB_USERNAME must use the local tos_identity_app account."
     }
     [void](Get-RequiredValue -Values $identity -Name "TOS_IDENTITY_DB_PASSWORD")
+    [void](Get-TosLocalRunMonitorProxySecret -GatewaySecret (
+        Get-RequiredValue -Values $identity -Name "TOS_IDENTITY_GATEWAY_SECRET"
+    ))
     Assert-LoopbackEndpoint -Name "TOS_IDENTITY_REDIS_URL" -Value (Get-RequiredValue -Values $identity -Name "TOS_IDENTITY_REDIS_URL") -ExpectedPort 6380
     [void](Get-ConfiguredDevelopmentSmtp -IdentityEnvironment $identity -Root $Root)
     Assert-TosIdentityMinioConfiguration -Values $identity
@@ -501,6 +504,16 @@ function New-ServiceProcessStartInfo {
             $startInfo.Environment["TOS_EXCEL_SMART_ARCHIVE_BASE_URL"] = ""
             $startInfo.Environment["TOS_FASTAPI_IDENTITY_MODE"] = "local"
             $startInfo.Environment["TMS_CORS_ALLOW_ORIGINS"] = "http://127.0.0.1:5174"
+            # Helper runtime bypasses browser auth and therefore validates its
+            # short device token directly against the loopback Identity service.
+            $identityEnvironment = Read-PropertiesFile -Path (Join-Path $Root "tms-identity-service\.env")
+            $startInfo.Environment["TOS_FASTAPI_LOCAL_RUN_MONITOR_PROXY_SECRET"] = `
+                Get-TosLocalRunMonitorProxySecret -GatewaySecret (
+                    Get-RequiredValue -Values $identityEnvironment -Name "TOS_IDENTITY_GATEWAY_SECRET"
+                )
+            $startInfo.Environment["TOS_IDENTITY_INTERNAL_URL"] = "http://127.0.0.1:8080"
+            $startInfo.Environment["TOS_IDENTITY_HELPER_INTROSPECTION_SECRET"] = Get-RequiredValue `
+                -Values $identityEnvironment -Name "TOS_IDENTITY_HELPER_INTROSPECTION_SECRET"
             if ($EnableRunObserver) {
                 $observerEnvironment = Read-TosLocalRunObserverEnvironmentFile -Path (Get-TosLocalRunObserverEnvironmentPath -RepoRoot $Root)
                 Set-TosBackendRunObserverEnvironment -TargetEnvironment $startInfo.Environment -Values $observerEnvironment

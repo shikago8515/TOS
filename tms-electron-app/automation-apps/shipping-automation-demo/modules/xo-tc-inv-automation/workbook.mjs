@@ -97,12 +97,14 @@ export function parseTcInvWorkbookPayload(body, deps) {
 
   const factories = collectFactories(normalizedRows);
   const poddDatesByInvoice = collectPoddDatesByInvoice(normalizedRows);
-  const validation = assertXoTcInvWorkbookCompleteness({
-    headerInfo,
-    invoiceNumbers,
-    normalizedRows,
-    poddDatesByInvoice,
-  });
+  const validation = body?.preflightOnly === true
+    ? assertXoTcInvWorkbookCompleteness({
+        headerInfo,
+        invoiceNumbers,
+        normalizedRows,
+        poddDatesByInvoice,
+      })
+    : null;
   const firstPoddDate = invoiceNumbers.length > 0 ? poddDatesByInvoice[invoiceNumbers[0]] || "" : "";
 
   return {
@@ -116,7 +118,7 @@ export function parseTcInvWorkbookPayload(body, deps) {
     rowCount: normalizedRows.length,
     rows: normalizedRows,
     sheetName,
-    validation,
+    ...(validation ? { validation } : {}),
     warnings: buildWorkbookWarnings(factories, invoiceNumbers, normalizedRows),
   };
 }
@@ -160,9 +162,12 @@ export function validateXoTcInvWorkbookCompleteness({
   }
 
   for (const row of normalizedRows) {
-    if (row.upchargeRawValue && !isValidCurrencyInput(row.upchargeRawValue)) {
-      errors.push(createValidationError(row.rowIndex, row.upchargeSourceHeader, row.upchargeRawValue, "必须是有效金额"));
-    } else if (SUPPORTED_CHARGE_CODES.has(row.effectiveChargeCode) && !row.upchargeRawValue) {
+    const upchargeRawValue = row.upchargeSourceHeader
+      ? String(row.originalRow?.[row.upchargeSourceHeader] ?? "").trim()
+      : "";
+    if (upchargeRawValue && !isValidCurrencyInput(upchargeRawValue)) {
+      errors.push(createValidationError(row.rowIndex, row.upchargeSourceHeader, upchargeRawValue, "必须是有效金额"));
+    } else if (SUPPORTED_CHARGE_CODES.has(row.effectiveChargeCode) && !upchargeRawValue) {
       errors.push(createValidationError(
         row.rowIndex,
         row.upchargeSourceHeader || "upcharge $ total",
@@ -374,7 +379,6 @@ function normalizeSorRow(rowValues, headerInfo, rowIndex) {
     rowIndex,
     upchargeAmount,
     upchargeInputValue: formatCurrencyAmount(upchargeAmount),
-    upchargeRawValue: amountText,
     upchargeSourceHeader: headerInfo.headers[headerInfo.amountColumn] || "",
     zaddAmount: isZaddCharge ? upchargeAmount : 0,
     zdocAmount: isZdocCharge ? upchargeAmount : 0,

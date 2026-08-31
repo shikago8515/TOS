@@ -1,0 +1,431 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.device.mapper.DeviceMapper">
+    <resultMap id="deviceMap" type="com.luenthai.tos.identity.device.model.DeviceRecord">
+        <id column="device_id" property="deviceId"/>
+        <result column="public_key_fingerprint" property="publicKeyFingerprint"/>
+        <result column="public_key_spki" property="publicKeySpki"/>
+        <result column="key_algorithm" property="keyAlgorithm"/>
+        <result column="device_label" property="deviceLabel"/>
+        <result column="platform" property="platform"/>
+        <result column="app_version" property="appVersion"/>
+        <result column="installation_id" property="installationId"/>
+        <result column="device_status" property="deviceStatus"/>
+        <result column="last_seen_at" property="lastSeenAt"/>
+        <result column="revoked_at" property="revokedAt"/>
+        <result column="revoked_by_user_id" property="revokedByUserId"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <resultMap id="bindingMap" type="com.luenthai.tos.identity.device.model.DeviceBindingRecord">
+        <id column="binding_id" property="bindingId"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="user_id" property="userId"/>
+        <result column="username" property="username"/>
+        <result column="device_id" property="deviceId"/>
+        <result column="device_label" property="deviceLabel"/>
+        <result column="platform" property="platform"/>
+        <result column="app_version" property="appVersion"/>
+        <result column="installation_id" property="installationId"/>
+        <result column="public_key_spki" property="publicKeySpki"/>
+        <result column="public_key_fingerprint" property="publicKeyFingerprint"/>
+        <result column="binding_status" property="bindingStatus"/>
+        <result column="device_status" property="deviceStatus"/>
+        <result column="bound_at" property="boundAt"/>
+        <result column="last_used_at" property="lastUsedAt"/>
+        <result column="binding_revoked_at" property="revokedAt"/>
+    </resultMap>
+
+    <resultMap id="challengeMap" type="com.luenthai.tos.identity.device.model.DeviceChallengeRecord">
+        <id column="challenge_id" property="challengeId"/>
+        <result column="challenge_purpose" property="challengePurpose"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="user_id" property="userId"/>
+        <result column="device_id" property="deviceId"/>
+        <result column="binding_id" property="bindingId"/>
+        <result column="public_key_spki" property="publicKeySpki"/>
+        <result column="public_key_fingerprint" property="publicKeyFingerprint"/>
+        <result column="nonce_hash" property="nonceHash"/>
+        <result column="device_label" property="deviceLabel"/>
+        <result column="platform" property="platform"/>
+        <result column="app_version" property="appVersion"/>
+        <result column="installation_id" property="installationId"/>
+        <result column="expires_at" property="expiresAt"/>
+        <result column="consumed_at" property="consumedAt"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <resultMap id="pairingMap" type="com.luenthai.tos.identity.device.model.DevicePairingRecord">
+        <id column="pairing_id" property="pairingId"/>
+        <result column="start_proof_hash" property="startProofHash"/>
+        <result column="device_code_hash" property="deviceCodeHash"/>
+        <result column="user_code_hash" property="userCodeHash"/>
+        <result column="public_key_spki" property="publicKeySpki"/>
+        <result column="public_key_fingerprint" property="publicKeyFingerprint"/>
+        <result column="device_label" property="deviceLabel"/>
+        <result column="platform" property="platform"/>
+        <result column="app_version" property="appVersion"/>
+        <result column="installation_id" property="installationId"/>
+        <result column="pairing_status" property="pairingStatus"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="user_id" property="userId"/>
+        <result column="approved_at" property="approvedAt"/>
+        <result column="rejected_at" property="rejectedAt"/>
+        <result column="consumed_at" property="consumedAt"/>
+        <result column="last_polled_at" property="lastPolledAt"/>
+        <result column="expires_at" property="expiresAt"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <resultMap id="activeTokenMap" type="com.luenthai.tos.identity.device.model.ActiveHelperTokenRecord">
+        <id column="token_id" property="tokenId"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="user_id" property="userId"/>
+        <result column="username" property="username"/>
+        <result column="device_id" property="deviceId"/>
+        <result column="binding_id" property="bindingId"/>
+        <result column="scope_csv" property="scopeCsv"/>
+        <result column="expires_at" property="expiresAt"/>
+    </resultMap>
+
+    <sql id="deviceColumns">
+        device_id, public_key_fingerprint, public_key_spki, key_algorithm, device_label,
+        platform, app_version, installation_id, device_status, last_seen_at, revoked_at,
+        revoked_by_user_id, created_at, updated_at
+    </sql>
+
+    <sql id="bindingViewColumns">
+        b.binding_id, b.tenant_id, b.user_id, u.username, b.device_id,
+        d.device_label, d.platform, d.app_version, d.installation_id,
+        d.public_key_spki, d.public_key_fingerprint,
+        b.binding_status, d.device_status, b.bound_at, b.last_used_at,
+        b.revoked_at AS binding_revoked_at
+    </sql>
+
+    <select id="selectDeviceByFingerprintForUpdate" resultMap="deviceMap">
+        SELECT <include refid="deviceColumns"/>
+        FROM iam_device
+        WHERE public_key_fingerprint = #{fingerprint}
+        FOR UPDATE
+    </select>
+
+    <select id="selectDeviceByIdForUpdate" resultMap="deviceMap">
+        SELECT <include refid="deviceColumns"/>
+        FROM iam_device
+        WHERE device_id = #{deviceId}
+        FOR UPDATE
+    </select>
+
+    <insert id="insertDeviceIfAbsent" parameterType="com.luenthai.tos.identity.device.model.DeviceRecord">
+        INSERT INTO iam_device
+            (device_id, public_key_fingerprint, public_key_spki, key_algorithm, device_label,
+             platform, app_version, installation_id, device_status)
+        VALUES
+            (#{deviceId}, #{publicKeyFingerprint}, #{publicKeySpki}, #{keyAlgorithm}, #{deviceLabel},
+             #{platform}, #{appVersion}, #{installationId}, #{deviceStatus})
+        ON DUPLICATE KEY UPDATE public_key_fingerprint = public_key_fingerprint
+    </insert>
+
+    <update id="updateActiveDeviceMetadata" parameterType="com.luenthai.tos.identity.device.model.DeviceRecord">
+        UPDATE iam_device
+        SET device_label = #{deviceLabel}, platform = #{platform}, app_version = #{appVersion},
+            installation_id = #{installationId}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE device_id = #{deviceId} AND device_status = 'ACTIVE'
+    </update>
+
+    <update id="revokeDevice">
+        UPDATE iam_device
+        SET device_status = 'REVOKED', revoked_at = #{revokedAt}, revoked_by_user_id = #{actorUserId},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE device_id = #{deviceId} AND device_status = 'ACTIVE'
+    </update>
+
+    <update id="touchDevice">
+        UPDATE iam_device SET last_seen_at = #{lastSeenAt}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE device_id = #{deviceId} AND device_status = 'ACTIVE'
+    </update>
+
+    <update id="updateActiveDeviceAppVersion">
+        UPDATE iam_device
+        SET app_version = #{appVersion}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE device_id = #{deviceId} AND device_status = 'ACTIVE'
+    </update>
+
+    <select id="lockUserForDeviceBinding" resultType="java.lang.String">
+        SELECT user_id
+        FROM iam_user
+        WHERE user_id = #{userId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectBindingByDeviceAndUserForUpdate" resultMap="bindingMap">
+        SELECT <include refid="bindingViewColumns"/>
+        FROM iam_user_device_binding b
+        JOIN iam_device d ON d.device_id = b.device_id
+        JOIN iam_user u ON u.user_id = b.user_id
+        WHERE b.device_id = #{deviceId} AND b.user_id = #{userId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectActiveBindingByUserForUpdate" resultMap="bindingMap">
+        SELECT <include refid="bindingViewColumns"/>
+        FROM iam_user_device_binding b
+        JOIN iam_device d ON d.device_id = b.device_id
+        JOIN iam_user u ON u.user_id = b.user_id
+        WHERE b.active_user_id = #{userId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectBindingByIdForUpdate" resultMap="bindingMap">
+        SELECT <include refid="bindingViewColumns"/>
+        FROM iam_user_device_binding b
+        JOIN iam_device d ON d.device_id = b.device_id
+        JOIN iam_user u ON u.user_id = b.user_id
+        WHERE b.binding_id = #{bindingId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectActiveBindingForHelper" resultMap="bindingMap">
+        SELECT <include refid="bindingViewColumns"/>
+        FROM iam_user_device_binding b
+        JOIN iam_device d ON d.device_id = b.device_id
+        JOIN iam_user u ON u.user_id = b.user_id
+        JOIN iam_tenant t ON t.tenant_id = b.tenant_id
+        WHERE b.binding_id = #{bindingId}
+          AND b.binding_status = 'ACTIVE'
+          AND d.device_status = 'ACTIVE'
+          AND u.enabled = 1 AND u.user_status = 'ACTIVE' AND u.tenant_id = b.tenant_id
+          AND t.enabled = 1
+        FOR UPDATE
+    </select>
+
+    <select id="selectActiveBindingsForRecovery" resultMap="bindingMap">
+        SELECT <include refid="bindingViewColumns"/>
+        FROM iam_user_device_binding b
+        JOIN iam_device d ON d.device_id = b.device_id
+        JOIN iam_user u ON u.user_id = b.user_id
+        JOIN iam_tenant t ON t.tenant_id = b.tenant_id
+        WHERE d.public_key_fingerprint = #{fingerprint}
+          AND d.installation_id = #{installationId}
+          AND b.binding_status = 'ACTIVE'
+          AND d.device_status = 'ACTIVE'
+          AND u.enabled = 1 AND u.user_status = 'ACTIVE' AND u.tenant_id = b.tenant_id
+          AND t.enabled = 1
+        ORDER BY b.bound_at DESC, b.binding_id DESC
+        LIMIT #{limit}
+        FOR UPDATE
+    </select>
+
+    <insert id="insertBinding" parameterType="com.luenthai.tos.identity.device.model.DeviceBindingRecord">
+        INSERT INTO iam_user_device_binding
+            (binding_id, tenant_id, user_id, device_id, binding_status, bound_at)
+        VALUES
+            (#{bindingId}, #{tenantId}, #{userId}, #{deviceId}, #{bindingStatus}, #{boundAt})
+    </insert>
+
+    <update id="touchBinding">
+        UPDATE iam_user_device_binding
+        SET last_used_at = #{lastUsedAt}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE binding_id = #{bindingId} AND binding_status = 'ACTIVE'
+    </update>
+
+    <update id="updateActiveBindingTenant">
+        UPDATE iam_user_device_binding
+        SET tenant_id = #{tenantId}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE binding_id = #{bindingId} AND binding_status = 'ACTIVE'
+    </update>
+
+    <update id="revokeOwnedBinding">
+        UPDATE iam_user_device_binding
+        SET binding_status = 'REVOKED', revoked_at = #{revokedAt}, revoked_by_user_id = #{userId},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE binding_id = #{bindingId} AND tenant_id = #{tenantId} AND user_id = #{userId}
+          AND binding_status = 'ACTIVE'
+    </update>
+
+    <update id="revokeBindingsByDevice">
+        UPDATE iam_user_device_binding
+        SET binding_status = 'REVOKED', revoked_at = #{revokedAt}, revoked_by_user_id = #{actorUserId},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE device_id = #{deviceId} AND binding_status = 'ACTIVE'
+    </update>
+
+    <select id="selectBindingsByUser" resultMap="bindingMap">
+        SELECT <include refid="bindingViewColumns"/>
+        FROM iam_user_device_binding b
+        JOIN iam_device d ON d.device_id = b.device_id
+        JOIN iam_user u ON u.user_id = b.user_id
+        WHERE b.tenant_id = #{tenantId} AND b.user_id = #{userId}
+        ORDER BY b.bound_at DESC, b.binding_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <sql id="bindingFilters">
+        <where>
+            <if test="tenantId != null and tenantId != ''">AND b.tenant_id = #{tenantId}</if>
+            <if test="userId != null and userId != ''">AND b.user_id = #{userId}</if>
+            <if test="status != null and status != ''">AND b.binding_status = #{status}</if>
+        </where>
+    </sql>
+
+    <select id="selectBindingPage" resultMap="bindingMap">
+        SELECT <include refid="bindingViewColumns"/>
+        FROM iam_user_device_binding b
+        JOIN iam_device d ON d.device_id = b.device_id
+        JOIN iam_user u ON u.user_id = b.user_id
+        <include refid="bindingFilters"/>
+        ORDER BY b.bound_at DESC, b.binding_id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countBindings" resultType="long">
+        SELECT COUNT(1) FROM iam_user_device_binding b
+        <include refid="bindingFilters"/>
+    </select>
+
+    <insert id="insertChallenge" parameterType="com.luenthai.tos.identity.device.model.DeviceChallengeRecord">
+        INSERT INTO iam_device_challenge
+            (challenge_id, challenge_purpose, tenant_id, user_id, device_id, binding_id,
+             public_key_spki, public_key_fingerprint, nonce_hash, device_label, platform,
+             app_version, installation_id, expires_at)
+        VALUES
+            (#{challengeId}, #{challengePurpose}, #{tenantId}, #{userId}, #{deviceId}, #{bindingId},
+             #{publicKeySpki}, #{publicKeyFingerprint}, #{nonceHash}, #{deviceLabel}, #{platform},
+             #{appVersion}, #{installationId}, #{expiresAt})
+    </insert>
+
+    <select id="selectChallengeForUpdate" resultMap="challengeMap">
+        SELECT challenge_id, challenge_purpose, tenant_id, user_id, device_id, binding_id,
+               public_key_spki, public_key_fingerprint, nonce_hash, device_label, platform,
+               app_version, installation_id, expires_at, consumed_at, created_at
+        FROM iam_device_challenge
+        WHERE challenge_id = #{challengeId}
+        FOR UPDATE
+    </select>
+
+    <update id="consumeChallenge">
+        UPDATE iam_device_challenge SET consumed_at = #{consumedAt}
+        WHERE challenge_id = #{challengeId} AND consumed_at IS NULL
+    </update>
+
+    <insert id="insertPairing" parameterType="com.luenthai.tos.identity.device.model.DevicePairingRecord">
+        INSERT INTO iam_device_pairing
+            (pairing_id, start_proof_hash, device_code_hash, user_code_hash, public_key_spki, public_key_fingerprint,
+             device_label, platform, app_version, installation_id, pairing_status, expires_at)
+        VALUES
+            (#{pairingId}, #{startProofHash}, #{deviceCodeHash}, #{userCodeHash}, #{publicKeySpki}, #{publicKeyFingerprint},
+             #{deviceLabel}, #{platform}, #{appVersion}, #{installationId}, #{pairingStatus}, #{expiresAt})
+    </insert>
+
+    <select id="selectPairingByUserCodeForUpdate" resultMap="pairingMap">
+        SELECT pairing_id, start_proof_hash, device_code_hash, user_code_hash, public_key_spki, public_key_fingerprint,
+               device_label, platform, app_version, installation_id, pairing_status, tenant_id, user_id,
+               approved_at, rejected_at, consumed_at, last_polled_at, expires_at, created_at
+        FROM iam_device_pairing
+        WHERE user_code_hash = #{userCodeHash}
+        FOR UPDATE
+    </select>
+
+    <select id="selectPairingByUserCode" resultMap="pairingMap">
+        SELECT pairing_id, start_proof_hash, device_code_hash, user_code_hash, public_key_spki, public_key_fingerprint,
+               device_label, platform, app_version, installation_id, pairing_status, tenant_id, user_id,
+               approved_at, rejected_at, consumed_at, last_polled_at, expires_at, created_at
+        FROM iam_device_pairing
+        WHERE user_code_hash = #{userCodeHash}
+    </select>
+
+    <select id="selectPairingByDeviceCodeForUpdate" resultMap="pairingMap">
+        SELECT pairing_id, start_proof_hash, device_code_hash, user_code_hash, public_key_spki, public_key_fingerprint,
+               device_label, platform, app_version, installation_id, pairing_status, tenant_id, user_id,
+               approved_at, rejected_at, consumed_at, last_polled_at, expires_at, created_at
+        FROM iam_device_pairing
+        WHERE device_code_hash = #{deviceCodeHash}
+        FOR UPDATE
+    </select>
+
+    <update id="approvePairing">
+        UPDATE iam_device_pairing
+        SET pairing_status = 'APPROVED', tenant_id = #{tenantId}, user_id = #{userId},
+            approved_at = #{approvedAt}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE pairing_id = #{pairingId} AND pairing_status = 'PENDING'
+    </update>
+
+    <update id="rejectPairing">
+        UPDATE iam_device_pairing
+        SET pairing_status = 'REJECTED', rejected_at = #{rejectedAt}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE pairing_id = #{pairingId} AND pairing_status = 'PENDING'
+    </update>
+
+    <update id="consumePairing">
+        UPDATE iam_device_pairing
+        SET pairing_status = 'CONSUMED', consumed_at = #{consumedAt}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE pairing_id = #{pairingId} AND pairing_status = 'APPROVED'
+    </update>
+
+    <update id="touchPairingPoll">
+        UPDATE iam_device_pairing SET last_polled_at = #{lastPolledAt}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE pairing_id = #{pairingId} AND pairing_status IN ('PENDING', 'APPROVED')
+    </update>
+
+    <insert id="insertHelperToken" parameterType="com.luenthai.tos.identity.device.model.HelperTokenRecord">
+        INSERT INTO iam_helper_token
+            (token_id, token_hash, tenant_id, user_id, device_id, binding_id, scope_csv, expires_at)
+        VALUES
+            (#{tokenId}, #{tokenHash}, #{tenantId}, #{userId}, #{deviceId}, #{bindingId},
+             #{scopeCsv}, #{expiresAt})
+    </insert>
+
+    <select id="selectActiveHelperToken" resultMap="activeTokenMap">
+        SELECT ht.token_id, ht.tenant_id, ht.user_id, u.username, ht.device_id, ht.binding_id,
+               ht.scope_csv, ht.expires_at
+        FROM iam_helper_token ht
+        JOIN iam_user_device_binding b ON b.binding_id = ht.binding_id
+        JOIN iam_device d ON d.device_id = ht.device_id
+        JOIN iam_user u ON u.user_id = ht.user_id
+        JOIN iam_tenant t ON t.tenant_id = ht.tenant_id
+        WHERE ht.token_hash = #{tokenHash}
+          AND ht.revoked_at IS NULL AND ht.expires_at &gt; #{now}
+          AND b.binding_status = 'ACTIVE' AND b.tenant_id = ht.tenant_id
+          AND b.user_id = ht.user_id AND b.device_id = ht.device_id
+          AND d.device_status = 'ACTIVE'
+          AND u.enabled = 1 AND u.user_status = 'ACTIVE' AND u.tenant_id = ht.tenant_id
+          AND t.enabled = 1
+    </select>
+
+    <update id="touchHelperToken">
+        UPDATE iam_helper_token SET last_seen_at = #{lastSeenAt}
+        WHERE token_id = #{tokenId} AND revoked_at IS NULL
+    </update>
+
+    <update id="revokeHelperTokensByBinding">
+        UPDATE iam_helper_token SET revoked_at = #{revokedAt}
+        WHERE binding_id = #{bindingId} AND revoked_at IS NULL
+    </update>
+
+    <update id="revokeHelperTokensByDevice">
+        UPDATE iam_helper_token SET revoked_at = #{revokedAt}
+        WHERE device_id = #{deviceId} AND revoked_at IS NULL
+    </update>
+
+    <delete id="deleteChallengesBefore">
+        DELETE FROM iam_device_challenge
+        WHERE expires_at &lt; #{before} OR consumed_at &lt; #{before}
+        ORDER BY expires_at ASC
+        LIMIT #{limit}
+    </delete>
+
+    <delete id="deletePairingsBefore">
+        DELETE FROM iam_device_pairing
+        WHERE expires_at &lt; #{before} OR consumed_at &lt; #{before} OR rejected_at &lt; #{before}
+        ORDER BY expires_at ASC
+        LIMIT #{limit}
+    </delete>
+
+    <delete id="deleteHelperTokensBefore">
+        DELETE FROM iam_helper_token
+        WHERE expires_at &lt; #{before} OR revoked_at &lt; #{before}
+        ORDER BY expires_at ASC
+        LIMIT #{limit}
+    </delete>
+</mapper>

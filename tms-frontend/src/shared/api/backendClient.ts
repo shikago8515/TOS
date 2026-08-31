@@ -75,6 +75,10 @@ export async function getBackendBaseUrl(
     return await readConfiguredElectronRemoteBackendUrl() || readRemoteBrowserBackendUrl(path)
   }
 
+  if (shouldUseLocalRunMonitorIdentityGateway(path)) {
+    return String(window.location.origin || '').replace(/\/$/, '')
+  }
+
   if (isHermesTosEmbedded()) {
     return getLocalBackendBaseUrl()
   }
@@ -227,6 +231,17 @@ function shouldUseLocalAutomationTemplatesInLoopbackBrowser(path: string): boole
   const normalizedPath = normalizeApiPath(path)
   return normalizedPath === '/api/automation/templates'
     || normalizedPath.startsWith('/api/automation/templates/')
+}
+
+function shouldUseLocalRunMonitorIdentityGateway(path: string): boolean {
+  if (!import.meta.env.DEV || window.electronAPI) return false
+  const hostname = String(window.location?.hostname || '').trim()
+  if (!isLoopbackBackendHostname(hostname)) return false
+  const origin = String(window.location?.origin || '').trim()
+  if (!/^https?:\/\//i.test(origin)) return false
+  const normalizedPath = normalizeApiPath(path)
+  return normalizedPath === '/api/admin/run-observer/monitor'
+    || normalizedPath.startsWith('/api/admin/run-observer/monitor/')
 }
 
 function shouldPreferRemoteDownloadBeforeLocalBackend(path: string): boolean {

@@ -162,7 +162,25 @@ test("stops before browser automation when a non-empty unsupported charge is pre
   );
 });
 
-test("stops before browser automation when an invoice PODD is missing", () => {
+test("keeps the historical execution path tolerant when an invoice PODD is missing", () => {
+  const rows = [
+    ["Inv No", "Charge Code", "upcharge $ total", "PO no.", "Submission"],
+    ["INV-MISSING-DATE-001", "ZEQS", 20, "PO-1", ""],
+  ];
+
+  const result = parseTcInvWorkbookPayload(
+    {
+      fileBase64: Buffer.from("fake workbook").toString("base64"),
+      fileName: "missing-podd.xlsx",
+    },
+    { xlsx: createFakeXlsx(rows) },
+  );
+
+  assert.equal(result.invoiceNumbers[0], "INV-MISSING-DATE-001");
+  assert.equal(Object.hasOwn(result, "validation"), false);
+});
+
+test("stops before browser automation when an invoice PODD is missing during preflight", () => {
   const rows = [
     ["Inv No", "Charge Code", "upcharge $ total", "PO no.", "Submission"],
     ["INV-MISSING-DATE-001", "ZEQS", 20, "PO-1", ""],
@@ -173,6 +191,7 @@ test("stops before browser automation when an invoice PODD is missing", () => {
       {
         fileBase64: Buffer.from("fake workbook").toString("base64"),
         fileName: "missing-podd.xlsx",
+        preflightOnly: true,
       },
       { xlsx: createFakeXlsx(rows) },
     ),

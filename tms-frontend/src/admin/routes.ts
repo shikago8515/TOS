@@ -61,7 +61,7 @@ export const adminRoutes: RouteRecordRaw[] = [
     component: () => import('./pages/run-monitor/RunMonitorPage.vue'),
     meta: {
       title: 'AI 智能监控',
-      requiredPermission: tosPermissions.userManage,
+      requiredPermission: tosPermissions.runMonitorView,
       appArea: 'admin',
       layout: 'monitor',
       hideTabs: true,

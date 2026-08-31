@@ -271,6 +271,36 @@ class MigrationRunnerTests(unittest.TestCase):
         self.assertIn("result_json", upgrade_sql)
         self.assertIn("resultMode", upgrade_sql)
 
+    def test_helper_evidence_queue_is_additive_durable_and_audited(self) -> None:
+        base_sql = (ROOT / "migrations" / "001_initial.sql").read_text(encoding="utf-8")
+        upgrade_sql = (ROOT / "migrations" / "016_helper_evidence_queue.sql").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("run_observer_helper_registrations", base_sql)
+        self.assertIn("information_schema.columns", upgrade_sql)
+        self.assertIn("run_observer_helper_registrations", upgrade_sql)
+        self.assertIn("run_observer_evidence_requests", upgrade_sql)
+        self.assertIn("lease_expires_at", upgrade_sql)
+        self.assertIn("response_sha256", upgrade_sql)
+        self.assertIn("run_observer_evidence_investigation_usage", upgrade_sql)
+        self.assertIn("run_observer_evidence_access_audit", upgrade_sql)
+        self.assertNotIn("ON UPDATE", upgrade_sql.upper())
+
+    def test_monitor_conversation_migration_is_scoped_and_workspace_indexed(self) -> None:
+        sql = (ROOT / "migrations" / "017_monitor_conversations.sql").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("information_schema.statistics", sql)
+        self.assertIn("idx_run_observer_runs_user_workspace_scope", sql)
+        self.assertIn("tenant_id, owner_user_id, workspace_id, last_event_at", sql)
+        self.assertIn("run_observer_monitor_conversations", sql)
+        self.assertIn("run_observer_monitor_turns", sql)
+        self.assertIn("tenant_id", sql)
+        self.assertIn("requester_user_id", sql)
+        self.assertIn("subject_user_id", sql)
+        self.assertIn("metadata_json JSON NOT NULL", sql)
+        self.assertNotIn("email", sql.casefold())
+
 
 if __name__ == "__main__":
     unittest.main()

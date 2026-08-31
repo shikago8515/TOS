@@ -14,79 +14,10 @@
     </header>
 
     <div class="analysis-canvas__scroll">
-      <!-- 空状态时展示：AI 监控实时看板 -->
-      <div v-if="!hasSelection" class="analysis-dashboard">
-        <div class="dashboard-hero">
-          <div class="dashboard-hero__badge">
-            <span class="pulse-dot" />
-            <span>AI 智能监控运行中</span>
-          </div>
-          <h2>智能监控与故障研判中心</h2>
-          <p>实时捕获系统运行异常，由 AI Agent 自动推断根本原因并生成处置建议</p>
-        </div>
-
-        <div class="dashboard-cards">
-          <div class="dash-card">
-            <div class="dash-card__icon dash-card__icon--blue">
-              <ElIcon><Monitor /></ElIcon>
-            </div>
-            <div class="dash-card__body">
-              <strong>全链路异常感知</strong>
-              <p>实时监听业务流与自动化脚本执行，毫秒级捕获中断与错误事件。</p>
-            </div>
-          </div>
-
-          <div class="dash-card">
-            <div class="dash-card__icon dash-card__icon--teal">
-              <ElIcon><MagicStick /></ElIcon>
-            </div>
-            <div class="dash-card__body">
-              <strong>AI 深度根因研判</strong>
-              <p>智能区分业务数据填报问题与底层源码缺陷，提供精准排查指引。</p>
-            </div>
-          </div>
-
-          <div class="dash-card">
-            <div class="dash-card__icon dash-card__icon--amber">
-              <ElIcon><Lock /></ElIcon>
-            </div>
-            <div class="dash-card__body">
-              <strong>安全审批与审计</strong>
-              <p>任何自动化修复均需人工审批，所有排查操作均留存完整可审计轨迹。</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="dashboard-pipeline">
-          <span class="pipeline-title">Agent 自动化诊断流水线</span>
-          <div class="pipeline-steps">
-            <div class="step-item">
-              <span class="step-num">01</span>
-              <span>异常捕获</span>
-            </div>
-            <ElIcon class="step-arrow"><ArrowRight /></ElIcon>
-            <div class="step-item">
-              <span class="step-num">02</span>
-              <span>证据链提取</span>
-            </div>
-            <ElIcon class="step-arrow"><ArrowRight /></ElIcon>
-            <div class="step-item">
-              <span class="step-num">03</span>
-              <span>AI 根因分析</span>
-            </div>
-            <ElIcon class="step-arrow"><ArrowRight /></ElIcon>
-            <div class="step-item">
-              <span class="step-num">04</span>
-              <span>人机协同决策</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="dashboard-empty-hint">
-          <ElIcon><CircleCheck /></ElIcon>
-          <span>当前没有需要研判的问题</span>
-        </div>
-      </div>
+      <GlobalRunAssistantPanel
+        v-if="!hasSelection"
+        :can-request-evidence="canRequestEvidence"
+      />
 
       <!-- 选中具体问题时展示：AI 研判工作流 -->
       <div v-else class="analysis-thread">
@@ -251,14 +182,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
-  ArrowRight,
   CircleCheck,
   CircleClose,
   Document,
   DocumentChecked,
   Lock,
-  MagicStick,
-  Monitor,
   Promotion,
   Warning,
 } from '@element-plus/icons-vue'
@@ -288,6 +216,7 @@ import type {
   SourceInvestigationJob,
 } from '../sourceInvestigationTypes'
 import AgentExecutionFlow from './AgentExecutionFlow.vue'
+import GlobalRunAssistantPanel from './GlobalRunAssistantPanel.vue'
 
 interface ChatMessage {
   id: string
@@ -307,6 +236,7 @@ const props = defineProps<{
   loading: boolean
   errorMessage: string
   actionLoading: boolean
+  canRequestEvidence: boolean
 }>()
 const emit = defineEmits<{
   'update-business': [status: Exclude<RunBusinessStatus, 'not_applicable'>, note: string]
@@ -323,6 +253,7 @@ let tracePollSequence = 0
 
 const hasSelection = computed(() => props.lane === 'business' ? Boolean(props.businessRun) : Boolean(props.sourceJob))
 const activeTitle = computed(() => {
+  if (!hasSelection.value) return '全局用户运行问答'
   if (props.lane === 'business') return props.businessRun ? businessIssueTitle(props.businessRun) : '业务数据问题'
   return props.sourceJob?.cloudAnalysis.summary || props.sourceJob?.failureEvidence.message || '源码问题'
 })
@@ -617,181 +548,6 @@ function formatSize(value: number): string {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-}
-
-/* AI 监控大盘（空状态） */
-.analysis-dashboard {
-  display: flex;
-  min-height: 100%;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 28px;
-  padding: 40px 24px;
-  text-align: center;
-}
-
-.dashboard-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  max-width: 580px;
-}
-
-.dashboard-hero__badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid rgba(21, 145, 95, 0.2);
-  border-radius: 999px;
-  background: var(--monitor-success-soft);
-  color: var(--monitor-success);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.pulse-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--monitor-success);
-  box-shadow: 0 0 0 0 rgba(21, 145, 95, 0.5);
-  animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-.dashboard-hero h2 {
-  margin: 0;
-  color: var(--monitor-text);
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.dashboard-hero p {
-  margin: 0;
-  color: var(--monitor-text-secondary);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.dashboard-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  max-width: 820px;
-  width: 100%;
-  text-align: left;
-}
-
-.dash-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  border: 1px solid var(--monitor-border);
-  border-radius: 12px;
-  background: var(--monitor-surface);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
-  transition: transform 0.18s ease, border-color 0.18s ease;
-}
-
-.dash-card:hover {
-  border-color: var(--monitor-border-strong);
-  transform: translateY(-2px);
-}
-
-.dash-card__icon {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  font-size: 18px;
-}
-
-.dash-card__icon--blue { background: #eff6ff; color: #2563eb; }
-.dash-card__icon--teal { background: #f0fdfa; color: #0d9488; }
-.dash-card__icon--amber { background: #fffbeb; color: #d97706; }
-
-.dash-card__body strong {
-  display: block;
-  color: var(--monitor-text);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 18px;
-}
-
-.dash-card__body p {
-  margin: 4px 0 0;
-  color: var(--monitor-muted);
-  font-size: 11px;
-  line-height: 16px;
-}
-
-.dashboard-pipeline {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 820px;
-  width: 100%;
-  padding: 16px 20px;
-  border: 1px dashed var(--monitor-border-strong);
-  border-radius: 12px;
-  background: var(--monitor-fill);
-}
-
-.pipeline-title {
-  color: var(--monitor-muted);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-
-.pipeline-steps {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.step-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--monitor-text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.step-num {
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: var(--monitor-surface);
-  color: var(--monitor-accent);
-  font-size: 10px;
-  font-weight: 800;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-}
-
-.step-arrow {
-  color: var(--monitor-muted);
-  font-size: 14px;
-}
-
-.dashboard-empty-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--monitor-muted);
-  font-size: 12px;
-}
-
-.dashboard-empty-hint .el-icon {
-  color: var(--monitor-success);
-  font-size: 15px;
 }
 
 /* 研判工作区（选中时） */
@@ -1185,18 +941,10 @@ function formatSize(value: number): string {
 }
 
 @keyframes thinking-pulse { 70%, 100% { box-shadow: 0 0 0 8px transparent; } }
-@keyframes pulse-ring {
-  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(21, 145, 95, 0.7); }
-  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(21, 145, 95, 0); }
-  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(21, 145, 95, 0); }
-}
 
 @media (max-width: 720px) {
   .analysis-canvas__meta { display: none; }
   .analysis-thread { width: calc(100% - 24px); padding-top: 14px; }
-  .dashboard-cards { grid-template-columns: 1fr; }
-  .pipeline-steps { flex-direction: column; gap: 6px; }
-  .step-arrow { transform: rotate(90deg); }
   .evidence-grid { grid-template-columns: 1fr; }
   .verdict { grid-template-columns: 34px minmax(0, 1fr); }
   .verdict button { grid-column: 2; justify-self: start; }
@@ -1205,7 +953,6 @@ function formatSize(value: number): string {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .assistant-thinking span,
-  .pulse-dot { animation: none; }
+  .assistant-thinking span { animation: none; }
 }
 </style>

@@ -1,36 +1,52 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-import threading
-import time
-from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal, Protocol
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
-from utils.request_identity import DataScope
+from modules.run_observer_bridge.helper_token_identity import HelperIdentity
 
 
 MAX_EVIDENCE_PAGE_BYTES = 2 * 1024 * 1024
+MAX_EVIDENCE_ATTACHMENT_BYTES = 20 * 1024 * 1024
+MAX_EVIDENCE_RESPONSE_BYTES = 22 * 1024 * 1024
+FULL_LOG_ATTACHMENT_CAPABILITY = "full-log-attachment"
+FULL_LOG_ATTACHMENT_SOURCE_PATTERN = re.compile(
+    r"^automation\.[A-Za-z0-9][A-Za-z0-9._-]{0,95}$"
+)
 _FORBIDDEN_FIELD = re.compile(
     r"path|file|sql|url|uri|dsn|command|shell|bucket|object.?key|signed", re.IGNORECASE
 )
 _SAFE_CAPABILITY = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
+
+
+def _is_full_log_attachment_source(value: str) -> bool:
+    """Accept only Helper-registered automation log source identifiers.
+
+    The remote caller still cannot submit a path or filename.  The bound
+    Helper maps this logical identifier to a locally enumerated ``.log`` file
+    under its fixed trusted log directory.
+    """
+
+    return FULL_LOG_ATTACHMENT_SOURCE_PATTERN.fullmatch(str(value or "")) is not None
 
 
 def _required_identifier(value: str) -> str:
     normalized = value.strip()
-    if not normalized or "\r" in normalized or "\n" in normalized:
+    if value != normalized or not normalized or "\r" in normalized or "\n" in normalized:
         raise ValueError("invalid identifier")
     return normalized
 
 
 def _optional_identifier(value: str) -> str:
     normalized = value.strip()
-    if "\r" in normalized or "\n" in normalized:
+    if value != normalized or "\r" in normalized or "\n" in normalized:
         raise ValueError("invalid identifier")
     return normalized
 
@@ -59,17 +75,31 @@ class LogicalEvidenceSource(_StrictModel):
             item = value.strip()
             if not _SAFE_CAPABILITY.fullmatch(item) or _FORBIDDEN_FIELD.search(item):
                 raise ValueError("unsafe logical source capability")
-            normalized.append(item)
+            if item not in normalized:
+                normalized.append(item)
         return normalized
+
+    @model_validator(mode="after")
+    def validate_attachment_capability(self) -> "LogicalEvidenceSource":
+        if (
+            FULL_LOG_ATTACHMENT_CAPABILITY in self.capabilities
+            and not _is_full_log_attachment_source(self.sourceId)
+        ):
+            raise ValueError(
+                "full-log-attachment capability requires an automation source"
+            )
+        return self
 
 
 class HelperRegistrationRequest(_StrictModel):
     instanceId: str = Field(min_length=1, max_length=128)
+    bindingId: str = Field(min_length=1, max_length=128)
+    deviceId: str = Field(min_length=1, max_length=128)
     helperVersion: str = Field(default="", max_length=64)
     capabilities: dict[str, bool | int | str] = Field(default_factory=dict)
     logicalSources: list[LogicalEvidenceSource] = Field(default_factory=list, max_length=128)
 
-    @field_validator("instanceId")
+    @field_validator("instanceId", "bindingId", "deviceId")
     @classmethod
     def validate_instance_id(cls, value: str) -> str:
         return _required_identifier(value)
@@ -107,8 +137,14 @@ class EvidenceTimeRange(_StrictModel):
         return value
 
 
+class EvidenceAttachmentRequest(_StrictModel):
+    format: Literal["text"]
+    maxBytes: int = Field(ge=4096, le=MAX_EVIDENCE_ATTACHMENT_BYTES)
+
+
 class EvidenceRequest(_StrictModel):
     requestId: str = Field(min_length=1, max_length=128)
+    leaseId: str = Field(min_length=1, max_length=64)
     instanceId: str = Field(min_length=1, max_length=128)
     runId: str = Field(default="", max_length=128)
     attemptId: str = Field(default="", max_length=128)
@@ -120,8 +156,12 @@ class EvidenceRequest(_StrictModel):
     maxLines: int = Field(default=500, ge=1, le=5000)
     maxBytes: int = Field(default=262_144, ge=4096, le=MAX_EVIDENCE_PAGE_BYTES)
     query: str = Field(default="", max_length=512)
+    levels: list[Literal["info", "warning", "error"]] = Field(
+        default_factory=list, max_length=3
+    )
+    attachment: EvidenceAttachmentRequest | None = None
 
-    @field_validator("requestId", "instanceId", "component")
+    @field_validator("requestId", "leaseId", "instanceId", "component")
     @classmethod
     def validate_required_identifiers(cls, value: str) -> str:
         return _required_identifier(value)
@@ -130,6 +170,14 @@ class EvidenceRequest(_StrictModel):
     @classmethod
     def validate_optional_identifiers(cls, value: str) -> str:
         return _optional_identifier(value)
+
+    @model_validator(mode="after")
+    def validate_attachment_source(self) -> "EvidenceRequest":
+        if self.attachment is not None and not _is_full_log_attachment_source(
+            self.component
+        ):
+            raise ValueError("evidence attachment request source is not allowed")
+        return self
 
 
 class EvidenceLine(_StrictModel):
@@ -144,21 +192,80 @@ class EvidenceLine(_StrictModel):
         return _required_identifier(value)
 
 
+class EvidenceSourceAvailability(_StrictModel):
+    available: bool = False
+    fileExists: bool = False
+    emptyReason: str = Field(default="", max_length=128)
+    lastModifiedAt: str = Field(default="", max_length=64)
+
+
+class EvidenceAttachment(_StrictModel):
+    filename: str = Field(min_length=1, max_length=160)
+    content: str = Field(max_length=MAX_EVIDENCE_ATTACHMENT_BYTES)
+    contentType: Literal["text/plain; charset=utf-8"]
+    lineCount: int = Field(ge=0, le=10_000_000)
+    sizeBytes: int = Field(ge=0, le=MAX_EVIDENCE_ATTACHMENT_BYTES)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    truncated: StrictBool = False
+    redacted: Literal[True]
+
+    @model_validator(mode="after")
+    def validate_content_integrity(self) -> "EvidenceAttachment":
+        if (
+            self.filename != self.filename.strip()
+            or "/" in self.filename
+            or "\\" in self.filename
+            or "\r" in self.filename
+            or "\n" in self.filename
+            or "\0" in self.filename
+            or self.filename in {".", ".."}
+            or "\0" in self.content
+        ):
+            raise ValueError("invalid evidence attachment")
+        encoded = self.content.encode("utf-8")
+        if len(encoded) > MAX_EVIDENCE_ATTACHMENT_BYTES:
+            raise ValueError("evidence attachment exceeds 20 MiB")
+        if self.sizeBytes != len(encoded):
+            raise ValueError("evidence attachment size does not match content")
+        if (
+            _SHA256.fullmatch(self.sha256) is None
+            or hashlib.sha256(encoded).hexdigest() != self.sha256
+        ):
+            raise ValueError("evidence attachment digest does not match content")
+        if self.lineCount != len(self.content.splitlines()):
+            raise ValueError("evidence attachment line count does not match content")
+        return self
+
+
 class EvidencePage(_StrictModel):
     source: LogicalEvidenceSource
     lines: list[EvidenceLine] = Field(default_factory=list, max_length=5000)
     refs: list[dict[str, str]] = Field(default_factory=list, max_length=0)
     sourceTruncated: bool = False
+    sourceAvailability: EvidenceSourceAvailability = Field(
+        default_factory=EvidenceSourceAvailability
+    )
+    attachment: EvidenceAttachment | None = None
+
+    @model_validator(mode="after")
+    def validate_attachment_source(self) -> "EvidencePage":
+        if self.attachment is not None:
+            if not _is_full_log_attachment_source(self.source.sourceId):
+                raise ValueError("evidence attachment source is not allowed")
+            if FULL_LOG_ATTACHMENT_CAPABILITY not in self.source.capabilities:
+                raise ValueError("evidence attachment source lacks capability")
+        return self
 
 
 class EvidenceResponseRequest(_StrictModel):
     requestId: str = Field(min_length=1, max_length=128)
+    leaseId: str = Field(min_length=1, max_length=64)
     status: Literal["fulfilled", "unavailable", "denied", "failed"]
     reason: str = Field(default="", max_length=256)
     nextCursor: str = Field(default="", max_length=1024)
     previousCursor: str = Field(default="", max_length=1024)
     hasMore: bool = False
-    returnedBytes: int = Field(default=0, ge=0, le=MAX_EVIDENCE_PAGE_BYTES)
+    returnedBytes: int = Field(default=0, ge=0, le=MAX_EVIDENCE_RESPONSE_BYTES)
     evidence: EvidencePage | None = None
 
     @field_validator("requestId")
@@ -170,7 +277,27 @@ class EvidenceResponseRequest(_StrictModel):
     def validate_page_size(self) -> "EvidenceResponseRequest":
         if self.status == "fulfilled" and self.evidence is None:
             raise ValueError("fulfilled evidence response requires an evidence page")
-        page = self.evidence.model_dump(mode="json") if self.evidence is not None else {}
+        attachment = self.evidence.attachment if self.evidence is not None else None
+        if attachment is not None:
+            line_message_bytes = sum(
+                len(line.message.encode("utf-8")) for line in self.evidence.lines
+            )
+            if (
+                self.returnedBytes != attachment.sizeBytes + line_message_bytes
+                or self.hasMore
+                or self.nextCursor
+                or self.previousCursor
+                or self.evidence.refs
+                or self.evidence.sourceTruncated
+            ):
+                raise ValueError("complete evidence attachment response is invalid")
+        elif self.returnedBytes > MAX_EVIDENCE_PAGE_BYTES:
+            raise ValueError("evidence page returnedBytes exceeds 2 MiB")
+        page = (
+            self.evidence.model_dump(mode="json", exclude={"attachment"})
+            if self.evidence is not None
+            else {}
+        )
         actual_bytes = len(
             json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         )
@@ -193,99 +320,57 @@ class _ObserverClient(Protocol):
     async def ingest_evidence_response(self, envelope: dict[str, Any]) -> dict[str, Any]: ...
 
 
-@dataclass(frozen=True, slots=True)
-class _Registration:
-    instance_id: str
-    owner_key: tuple[str, str]
-    expires_at: float
-
-
-@dataclass(frozen=True, slots=True)
-class _PendingResponse:
-    instance_id: str
-    owner_key: tuple[str, str]
-    expires_at: float
-
-
 class HelperEvidenceBridge:
-    """把本机 helper 的最小 DTO 转换为 Observer 的可信 envelope。"""
+    """把 Helper Token 主体转换为 Observer 的可信 envelope。
 
-    def __init__(
-        self,
-        client: _ObserverClient,
-        *,
-        registration_ttl_seconds: float = 10 * 60,
-        response_ttl_seconds: float = 10 * 60,
-        clock: Any = time.monotonic,
-    ) -> None:
+    注册、离线请求与租约的唯一事实源位于 Run Observer 数据库。FastAPI
+    不保留内存授权状态，因此重启不会丢失请求，也不会把 ``instanceId``
+    当作设备凭证。
+    """
+
+    def __init__(self, client: _ObserverClient) -> None:
         self._client = client
-        self._registration_ttl = max(0.1, registration_ttl_seconds)
-        self._response_ttl = max(0.1, response_ttl_seconds)
-        self._clock = clock
-        self._lock = threading.RLock()
-        self._registrations: dict[str, _Registration] = {}
-        self._pending_responses: dict[str, _PendingResponse] = {}
 
     async def register(
-        self, payload: HelperRegistrationRequest, scope: DataScope
+        self, payload: HelperRegistrationRequest, identity: HelperIdentity
     ) -> dict[str, Any]:
-        now = self._clock()
-        owner_key = self._owner_key(scope)
-        provisional = _Registration(
-            instance_id=payload.instanceId,
-            owner_key=owner_key,
-            expires_at=now + self._registration_ttl,
-        )
-        with self._lock:
-            self._sweep_locked(now)
-            previous = self._registrations.get(payload.instanceId)
-            self._registrations[payload.instanceId] = provisional
-
+        self._require_device_claims(payload.bindingId, payload.deviceId, identity)
+        # Observer 只接收稳定摘要，不保存 Identity bindingId 明文。注册心跳会带
+        # 新时间，但 Observer 对同一摘要保留首次见到时间作为安全日志下界。
+        binding_session_id = hashlib.sha256(
+            f"tos-helper-binding-session-v1:{identity.binding_id}".encode("utf-8")
+        ).hexdigest()
         observer_payload = {
-            "source": self._source(payload.instanceId),
-            "scope": self._scope(scope),
+            "source": self._source(payload.instanceId, identity.device_id),
+            "scope": self._scope(identity),
             "helperVersion": payload.helperVersion,
             "capabilities": payload.capabilities,
             "logicalSources": [
                 item.model_dump(mode="json") for item in payload.logicalSources
             ],
+            "bindingSession": {
+                "scopeMarker": "trusted-device-binding-v1",
+                "sessionId": binding_session_id,
+                "startedAt": datetime.now(timezone.utc).isoformat(),
+            },
         }
-        try:
-            result = await self._client.register_helper(observer_payload)
-        except Exception:
-            with self._lock:
-                if self._registrations.get(payload.instanceId) == provisional:
-                    if previous is None:
-                        self._registrations.pop(payload.instanceId, None)
-                    else:
-                        self._registrations[payload.instanceId] = previous
-            raise
-        with self._lock:
-            if self._registrations.get(payload.instanceId) == provisional:
-                self._pending_responses = {
-                    request_id: pending
-                    for request_id, pending in self._pending_responses.items()
-                    if not (
-                        pending.instance_id == payload.instanceId
-                        and pending.owner_key != owner_key
-                    )
-                }
-        return result
+        return await self._client.register_helper(observer_payload)
 
     async def poll(
         self,
         instance_id: str,
         wait_seconds: float,
-        scope: DataScope,
+        identity: HelperIdentity,
     ) -> dict[str, Any]:
-        registration = self._require_registration(instance_id, scope)
         payload = await self._client.poll_evidence_requests(
             {
                 "sourceSystem": self._client.source_system,
                 "environment": self._client.environment,
                 "instanceId": instance_id,
-                "tenantId": scope.tenant_id or "",
-                "ownerUserId": scope.user_id or "",
+                "deviceId": identity.device_id,
+                "tenantId": identity.tenant_id,
+                "ownerUserId": identity.user_id,
+                "workspaceId": "",
                 "waitSeconds": wait_seconds,
             }
         )
@@ -305,77 +390,48 @@ class HelperEvidenceBridge:
                 status_code=503, detail="Observer returned an invalid evidence request."
             ) from exc
 
-        now = self._clock()
-        with self._lock:
-            self._sweep_locked(now)
-            for request in requests:
-                self._pending_responses[request.requestId] = _PendingResponse(
-                    instance_id=instance_id,
-                    owner_key=registration.owner_key,
-                    expires_at=now + self._response_ttl,
-                )
         return {"ok": True, "requests": [item.model_dump(mode="json") for item in requests]}
 
     async def respond(
-        self, response: EvidenceResponseRequest, scope: DataScope
+        self,
+        instance_id: str,
+        response: EvidenceResponseRequest,
+        identity: HelperIdentity,
     ) -> dict[str, Any]:
-        owner_key = self._owner_key(scope)
-        now = self._clock()
-        with self._lock:
-            self._sweep_locked(now)
-            pending = self._pending_responses.get(response.requestId)
-            if pending is None or pending.owner_key != owner_key:
-                raise HTTPException(status_code=409, detail="Evidence request is not leased to this user.")
-            registration = self._registrations.get(pending.instance_id)
-            if registration is None or registration.owner_key != owner_key:
-                raise HTTPException(status_code=409, detail="Helper must register again.")
-
-        result = await self._client.ingest_evidence_response(
+        return await self._client.ingest_evidence_response(
             {
-                "source": self._source(pending.instance_id),
-                "scope": self._scope(scope),
+                "source": self._source(instance_id, identity.device_id),
+                "scope": self._scope(identity),
                 "response": response.model_dump(mode="json", exclude_none=True),
             }
         )
-        with self._lock:
-            if self._pending_responses.get(response.requestId) == pending:
-                self._pending_responses.pop(response.requestId, None)
-        return result
 
-    def _require_registration(self, instance_id: str, scope: DataScope) -> _Registration:
-        now = self._clock()
-        owner_key = self._owner_key(scope)
-        with self._lock:
-            self._sweep_locked(now)
-            registration = self._registrations.get(instance_id)
-            if registration is None or registration.owner_key != owner_key:
-                raise HTTPException(status_code=409, detail="Helper must register again.")
-            return registration
-
-    def _sweep_locked(self, now: float) -> None:
-        self._registrations = {
-            key: value for key, value in self._registrations.items() if value.expires_at > now
-        }
-        self._pending_responses = {
-            key: value for key, value in self._pending_responses.items() if value.expires_at > now
-        }
-
-    def _source(self, instance_id: str) -> dict[str, str]:
+    def _source(self, instance_id: str, device_id: str) -> dict[str, str]:
         return {
             "system": self._client.source_system,
             "instanceId": instance_id,
             "environment": self._client.environment,
+            "deviceId": device_id,
         }
 
     @staticmethod
-    def _owner_key(scope: DataScope) -> tuple[str, str]:
-        return (scope.tenant_id or "", scope.user_id or "")
+    def _require_device_claims(
+        binding_id: str,
+        device_id: str,
+        identity: HelperIdentity,
+    ) -> None:
+        if binding_id != identity.binding_id or device_id != identity.device_id:
+            raise HTTPException(
+                status_code=403,
+                detail="小助手注册信息与设备凭证不匹配。",
+            )
 
     @staticmethod
-    def _scope(scope: DataScope) -> dict[str, str]:
+    def _scope(identity: HelperIdentity) -> dict[str, str]:
         return {
-            "tenantId": scope.tenant_id or "",
+            "tenantId": identity.tenant_id,
             "organizationId": "",
-            "ownerUserId": scope.user_id or "",
-            "ownerName": scope.username,
+            "ownerUserId": identity.user_id,
+            "ownerName": identity.username,
+            "workspaceId": "",
         }

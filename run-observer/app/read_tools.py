@@ -36,11 +36,22 @@ def build_read_tool_registry(broker: EvidenceBroker) -> ToolRegistry:
             raise ToolPermissionDenied("local helper identity is unavailable")
         arguments["attemptId"] = str(trusted.get("attemptId") or arguments.get("attemptId") or "")
         arguments["investigationId"] = context.task_id
+        arguments["requesterUserId"] = str(
+            trusted.get("requesterUserId") or "run-observer-agent"
+        )
+        arguments["requesterName"] = str(
+            trusted.get("requesterName") or "Run Observer Agent"
+        )
+        arguments["purpose"] = "automatic_run_analysis"
 
     def read_local_evidence(arguments: dict[str, Any]) -> dict[str, Any]:
         wait_seconds = min(10.0, max(0.0, float(arguments.pop("waitSeconds", 8.0))))
         spec = EvidenceRequestSpec.model_validate(arguments)
-        return broker.request_and_wait(spec, wait_seconds=wait_seconds)
+        return broker.request_and_wait(
+            spec,
+            wait_seconds=wait_seconds,
+            persist_on_timeout=True,
+        )
 
     registry.register(
         ToolDefinition(

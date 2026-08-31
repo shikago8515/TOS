@@ -3,11 +3,12 @@ import test from "node:test";
 
 import { parseTcInvWorkbookPayload } from "./workbook.mjs";
 
-function parseRows(rows) {
+function parseRows(rows, bodyOverrides = {}) {
   return parseTcInvWorkbookPayload(
     {
       fileBase64: Buffer.from("fake TC INV workbook").toString("base64"),
       fileName: "tc-inv.xlsx",
+      ...bodyOverrides,
     },
     {
       xlsx: {
@@ -123,11 +124,20 @@ test("parses 500 invoices with qualified amount headers", () => {
   }
 });
 
-test("blocks an invoice whose PODD is missing before automation starts", () => {
+test("keeps the historical execution path tolerant when an invoice PODD is missing", () => {
+  const result = parseRows([
+    { "Invoice#": "10-07-26-0999", ZADD: "10", PODD: "" },
+  ]);
+
+  assert.equal(result.invoiceNumbers[0], "10-07-26-0999");
+  assert.equal(Object.hasOwn(result, "validation"), false);
+});
+
+test("blocks an invoice whose PODD is missing during preflight", () => {
   assert.throws(
     () => parseRows([
       { "Invoice#": "10-07-26-0999", ZADD: "10", PODD: "" },
-    ]),
+    ], { preflightOnly: true }),
     (error) => {
       assert.equal(error.statusCode, 400);
       assert.equal(error.code, "TC_INV_WORKBOOK_VALIDATION_FAILED");

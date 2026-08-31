@@ -13,6 +13,9 @@ from .models import AgentTask, TaskStatus
 
 _SENSITIVE_KEY = re.compile(r"password|passwd|secret|token|api[-_]?key|cookie|authorization", re.I)
 _BEARER = re.compile(r"(?i)bearer\s+[a-z0-9._~+/=-]+")
+_SAFE_TOKEN_COUNT_KEYS = frozenset(
+    {"promptTokens", "completionTokens", "totalTokens"}
+)
 
 
 def _now() -> str:
@@ -21,10 +24,26 @@ def _now() -> str:
 
 def _redact(value: Any) -> Any:
     if isinstance(value, dict):
-        return {
-            str(key): "[redacted]" if _SENSITIVE_KEY.search(str(key)) else _redact(item)
-            for key, item in value.items()
-        }
+        output: dict[str, Any] = {}
+        for key, item in value.items():
+            normalized_key = str(key)
+            if (
+                normalized_key in _SAFE_TOKEN_COUNT_KEYS
+                and isinstance(item, int)
+                and not isinstance(item, bool)
+                and 0 <= item <= 100_000_000
+            ):
+                # Model accounting counters are not credentials. Only exact,
+                # bounded integer keys are exempt; strings and every other
+                # token-like key remain redacted.
+                output[normalized_key] = item
+            else:
+                output[normalized_key] = (
+                    "[redacted]"
+                    if _SENSITIVE_KEY.search(normalized_key)
+                    else _redact(item)
+                )
+        return output
     if isinstance(value, (list, tuple)):
         return [_redact(item) for item in value]
     if isinstance(value, str):

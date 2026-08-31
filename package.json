@@ -37,6 +37,7 @@
     "dev:frontend:local": "node scripts/engineering/run-npm.mjs --prefix tms-frontend run dev:local",
     "dev:backend:restart": "node scripts/engineering/restart-local-backend.mjs",
     "dev:evidence-helper": "node scripts/local/run-observer-evidence-helper.mjs",
+    "dev:trusted-helper": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/start-local-trusted-helper.ps1",
     "dev:services": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/start-local-services.ps1",
     "dev:services:observer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/start-local-services.ps1 -EnableRunObserver",
     "dev:services:no-observer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local/start-local-services.ps1 -DisableRunObserver",

@@ -44,12 +44,15 @@ function target(
 }
 
 describe('authGuard', () => {
-  it('selects the default route in password, admin, portal, and cloud-drive priority order', () => {
+  it('selects the default route in password, admin, monitor, portal, and cloud-drive priority order', () => {
     expect(getDefaultAuthenticatedPath(identityUser({ mustChangePassword: true }))).toBe('/change-password')
     expect(getDefaultAuthenticatedPath(identityUser({
       roleCodes: [tosRoleCodes.platformAdmin],
       permissions: [tosPermissions.portalUse, tosPermissions.userManage],
     }))).toBe('/admin')
+    expect(getDefaultAuthenticatedPath(identityUser({
+      permissions: [tosPermissions.runMonitorView],
+    }))).toBe('/admin/run-monitor')
     expect(getDefaultAuthenticatedPath(identityUser())).toBe('/')
     expect(getDefaultAuthenticatedPath(identityUser({
       permissions: [tosPermissions.cloudDriveOpen],

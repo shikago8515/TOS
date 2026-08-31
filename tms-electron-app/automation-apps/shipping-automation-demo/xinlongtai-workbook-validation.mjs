@@ -65,9 +65,38 @@ export function parseXinlongtaiBusinessDate(value) {
 }
 
 export function assertValidXinlongtaiWorkbookRows(rows) {
-  return assertValidShippingWorkbookRows(rows, {
-    automationId: "xinlongtai-shipping-automation",
+  const validationErrors = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const rawValue = String(row?.issueDate ?? "").trim();
+    if (parseXinlongtaiBusinessDate(rawValue)) {
+      continue;
+    }
+    validationErrors.push({
+      rowIndex: Number(row?.rowIndex || 0),
+      column: "PODD DATE",
+      value: rawValue,
+      reason: rawValue ? "不是有效日期" : "不能为空",
+    });
+  }
+
+  if (validationErrors.length === 0) {
+    return;
+  }
+
+  const visibleErrors = validationErrors.slice(0, 6).map((item) => {
+    const valueText = item.value ? `当前值“${truncateValue(item.value)}”${item.reason}` : item.reason;
+    return `第 ${item.rowIndex || "?"} 行“${item.column}”${valueText}`;
   });
+  const remainingCount = Math.max(0, validationErrors.length - visibleErrors.length);
+  const remainingText = remainingCount > 0 ? `；另有 ${remainingCount} 处错误` : "";
+  const error = new Error(
+    `新龙泰 Excel 数据校验失败：${visibleErrors.join("；")}${remainingText}。`
+    + "请填写 yyyy/M/d 或 M/d/yy 格式，例如 2026/7/10 或 7/10/26。任务尚未启动，Infor Nexus 未执行。",
+  );
+  error.statusCode = 400;
+  error.code = "XINLONGTAI_WORKBOOK_VALIDATION_FAILED";
+  error.validationErrors = validationErrors;
+  throw error;
 }
 
 export function validateShippingWorkbookRows(rows, options = {}) {

@@ -19,6 +19,10 @@ from starlette.responses import Response
 IDENTITY_MODE_ENV = "TOS_FASTAPI_IDENTITY_MODE"
 PROXY_SECRET_ENV = "TOS_FASTAPI_PROXY_SECRET"
 PROXY_SECRET_HEADER = "X-TOS-Proxy-Secret"
+LOCAL_RUN_MONITOR_PROXY_SECRET_ENV = (
+    "TOS_FASTAPI_LOCAL_RUN_MONITOR_PROXY_SECRET"
+)
+LOCAL_RUN_MONITOR_PATH_PREFIX = "/api/admin/run-observer/monitor"
 MAX_USERNAME_LENGTH = 64
 MAX_ROLE_CODE_LENGTH = 64
 MAX_PERMISSION_CODE_LENGTH = 96
@@ -27,6 +31,8 @@ MAX_ROLE_COUNT = 32
 MAX_PERMISSION_COUNT = 64
 MAX_WORKSPACE_COUNT = 32
 LEGACY_UNSCOPED_DATA_PERMISSION = "iam.user.manage"
+RUN_MONITOR_VIEW_PERMISSION = "run.monitor.view"
+RUN_MONITOR_EVIDENCE_PERMISSION = "run.monitor.evidence.read"
 
 IdentitySource = Literal["legacy_local", "trusted_proxy", "untrusted_proxy"]
 ScopeVisibility = Literal["legacy_all", "global", "shared", "tenant", "owner"]
@@ -267,10 +273,35 @@ def build_request_identity(
 def resolve_request_identity(request: Request) -> RequestIdentity:
     """从进程环境解析当前请求身份；生产部署必须显式使用 server 模式。"""
 
+    identity_mode = os.environ.get(IDENTITY_MODE_ENV, "local")
+    normalized_mode = identity_mode.strip().lower()
+    local_monitor_secret = os.environ.get(
+        LOCAL_RUN_MONITOR_PROXY_SECRET_ENV
+    )
+    if (
+        normalized_mode == "local"
+        and local_monitor_secret
+        and _is_local_run_monitor_gateway_request(request)
+    ):
+        # 仅本地 Web 的 Run Monitor 路径采用可信中继身份；其他本机接口
+        # 继续保持 legacy-local，不改变现有自动化运行与历史写入行为。
+        return build_request_identity(
+            request,
+            identity_mode="server",
+            expected_proxy_secret=local_monitor_secret,
+        )
     return build_request_identity(
         request,
-        identity_mode=os.environ.get(IDENTITY_MODE_ENV, "local"),
+        identity_mode=identity_mode,
         expected_proxy_secret=os.environ.get(PROXY_SECRET_ENV),
+    )
+
+
+def _is_local_run_monitor_gateway_request(request: Request) -> bool:
+    path = str(request.scope.get("path") or "")
+    return (
+        path == LOCAL_RUN_MONITOR_PATH_PREFIX
+        or path.startswith(f"{LOCAL_RUN_MONITOR_PATH_PREFIX}/")
     )
 
 
@@ -372,6 +403,65 @@ def require_admin_data_scope(request: Request) -> DataScope:
     )
 
 
+def require_run_monitor_data_scope(request: Request) -> DataScope:
+    """返回智能监控只读范围；租户观察员不能越权读取其他租户。"""
+
+    return _require_scoped_permission(
+        request,
+        permission=RUN_MONITOR_VIEW_PERMISSION,
+        forbidden_detail="当前账号无权查看 AI 智能监控。",
+    )
+
+
+def require_run_evidence_data_scope(request: Request) -> DataScope:
+    """返回本机日志取证范围；此能力与普通监控查看权限分离。"""
+
+    return _require_scoped_permission(
+        request,
+        permission=RUN_MONITOR_EVIDENCE_PERMISSION,
+        forbidden_detail="当前账号无权请求用户本机日志证据。",
+    )
+
+
+def _require_scoped_permission(
+    request: Request,
+    *,
+    permission: str,
+    forbidden_detail: str,
+) -> DataScope:
+    identity = getattr(request.state, "tos_identity", None)
+    if not isinstance(identity, RequestIdentity):
+        identity = resolve_request_identity(request)
+    if identity.is_legacy_local:
+        return LEGACY_LOCAL_DATA_SCOPE
+    if not identity.is_trusted:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="请先登录 TOS。",
+        )
+    if permission not in identity.permissions:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=forbidden_detail,
+        )
+    if not identity.tenant_id or not identity.user_id or not identity.username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="登录身份不完整，请重新登录。",
+        )
+    return DataScope(
+        tenant_id=identity.tenant_id,
+        user_id=identity.user_id,
+        username=identity.username,
+        permissions=identity.permissions,
+        visibility=(
+            "global"
+            if LEGACY_UNSCOPED_DATA_PERMISSION in identity.permissions
+            else "tenant"
+        ),
+    )
+
+
 async def request_identity_middleware(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
@@ -379,6 +469,20 @@ async def request_identity_middleware(
     """只注入身份上下文；由逐步迁移的业务端点决定何时强制授权。"""
 
     identity = resolve_request_identity(request)
+    identity_mode = os.environ.get(IDENTITY_MODE_ENV, "local").strip().lower()
+    local_monitor_gateway_enabled = bool(
+        identity_mode == "local"
+        and os.environ.get(LOCAL_RUN_MONITOR_PROXY_SECRET_ENV)
+        and _is_local_run_monitor_gateway_request(request)
+    )
+    if local_monitor_gateway_enabled and not identity.is_trusted:
+        # 已启用专用中继时，禁止浏览器绕过 5174 直接调用 8000 的监控接口。
+        return Response(
+            content='{"detail":"请通过已登录的本地 Web 页面访问 AI 智能监控。"}',
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
     request.state.tos_identity = identity
     scope_token = _CURRENT_REQUEST_DATA_SCOPE.set(
         _optional_portal_data_scope(identity)

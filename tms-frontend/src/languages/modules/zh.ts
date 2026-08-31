@@ -914,6 +914,15 @@ export default {
       userManage: {
         label: '管理账号与权限',
       },
+      runMonitorView: {
+        label: '查看 AI 智能监控',
+      },
+      runMonitorEvidenceRead: {
+        label: '请求本机日志证据',
+      },
+      deviceSelfManage: {
+        label: '管理自己的本机小助手',
+      },
     },
     userStatus: {
       active: '已通过',

@@ -12,7 +12,8 @@ export function createEvidenceOutbox(options) {
 
   function put(response) {
     const requestId = requireId(response?.requestId)
-    const responseId = createHash('sha256').update(requestId).digest('hex')
+    const leaseId = requireLeaseId(response?.leaseId)
+    const responseId = createHash('sha256').update(`${requestId}\0${leaseId}`).digest('hex')
     fs.mkdirSync(directory, { recursive: true })
     const targetPath = path.join(directory, `${responseId}.json`)
     if (fs.existsSync(targetPath)) return responseId
@@ -97,4 +98,10 @@ function requireId(value) {
   const normalized = String(value || '').trim()
   if (!normalized || normalized.length > 128 || /[\r\n]/.test(normalized)) throw new TypeError('requestId_invalid')
   return normalized
+}
+
+function requireLeaseId(value) {
+  if (typeof value !== 'string' || value !== value.trim()
+      || !value || value.length > 64 || /[\r\n]/.test(value)) throw new TypeError('leaseId_invalid')
+  return value
 }

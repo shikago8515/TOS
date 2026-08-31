@@ -16,6 +16,11 @@ const PROFILE_SESSIONS_PATH = `${PROFILE_ROOT_PATH}/sessions`
 const PROFILE_ACTIVITIES_PATH = `${PROFILE_ROOT_PATH}/activities`
 const PROFILE_AVATAR_PATH = `${PROFILE_ROOT_PATH}/avatar`
 const PROFILE_NOTIFICATION_PREFERENCES_PATH = `${PROFILE_ROOT_PATH}/notification-preferences`
+const PROFILE_DEVICES_PATH = `${PROFILE_ROOT_PATH}/devices`
+const PROFILE_DEVICE_REVOKE_PATH = new RegExp(
+  `^${PROFILE_DEVICES_PATH}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/revoke$`,
+  'i',
+)
 const PROFILE_REVOKE_OTHERS_PATH = `${PROFILE_SESSIONS_PATH}/revoke-others`
 const PROFILE_SESSION_REVOKE_PATH = new RegExp(
   `^${PROFILE_SESSIONS_PATH}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/revoke$`,
@@ -28,6 +33,9 @@ const NOTIFICATION_READ_PATH = new RegExp(
   `^${NOTIFICATION_ROOT_PATH}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/read$`,
   'i',
 )
+const DEVICE_PAIRING_AUTHORIZATION_PATH = '/api/v1/device-pairings/authorization'
+const DEVICE_PAIRING_APPROVE_PATH = '/api/v1/device-pairings/approve'
+const DEVICE_PAIRING_REJECT_PATH = '/api/v1/device-pairings/reject'
 const EXPOSED_RESPONSE_HEADERS = [
   'content-type',
   'cache-control',
@@ -117,7 +125,13 @@ function deriveIdentityBaseUrl(remoteBackendUrl) {
   return parsedUrl.toString().replace(/\/$/, '')
 }
 
-function createIdentityTransport({ baseUrl, fetchImpl, isTrustedSender = () => true }) {
+function createIdentityTransport({
+  baseUrl,
+  fetchImpl,
+  isTrustedSender = () => true,
+  onSessionAuthenticated = () => undefined,
+  onSessionCleared = () => undefined,
+}) {
   const normalizedBaseUrl = normalizeIdentityBaseUrl(baseUrl)
   if (typeof fetchImpl !== 'function') {
     throw new TypeError('fetchImpl must be a function')
@@ -125,13 +139,18 @@ function createIdentityTransport({ baseUrl, fetchImpl, isTrustedSender = () => t
   if (typeof isTrustedSender !== 'function') {
     throw new TypeError('isTrustedSender must be a function')
   }
+  if (typeof onSessionAuthenticated !== 'function' || typeof onSessionCleared !== 'function') {
+    throw new TypeError('identity session callbacks must be functions')
+  }
 
   let bearerToken = ''
   let csrfToken = ''
 
   function clearSession() {
+    const sessionWasPresent = Boolean(bearerToken || csrfToken)
     bearerToken = ''
     csrfToken = ''
+    if (sessionWasPresent) invokeSessionCallback(onSessionCleared)
   }
 
   return {
@@ -279,6 +298,11 @@ function createIdentityTransport({ baseUrl, fetchImpl, isTrustedSender = () => t
         bearerToken = nextBearerToken
         delete jsonPayload.accessToken
         bodyText = JSON.stringify(jsonPayload)
+        if (nextBearerToken) {
+          invokeSessionCallback(onSessionAuthenticated, {
+            user: selectAuthenticatedUser(jsonPayload.user),
+          })
+        }
       }
       const nextCsrfToken = readCsrfToken(jsonPayload, responseHeaders)
       if (nextCsrfToken) {
@@ -414,6 +438,12 @@ function isAllowedIdentityRequest(method, pathname) {
   if (pathname === PROFILE_NOTIFICATION_PREFERENCES_PATH) {
     return method === 'GET' || method === 'PUT'
   }
+  if (pathname === PROFILE_DEVICES_PATH) {
+    return method === 'GET'
+  }
+  if (PROFILE_DEVICE_REVOKE_PATH.test(pathname)) {
+    return method === 'POST'
+  }
   if (pathname === PROFILE_SESSIONS_PATH || pathname === PROFILE_ACTIVITIES_PATH) {
     return method === 'GET'
   }
@@ -426,7 +456,35 @@ function isAllowedIdentityRequest(method, pathname) {
   if (pathname === NOTIFICATION_READ_ALL_PATH || NOTIFICATION_READ_PATH.test(pathname)) {
     return method === 'POST'
   }
+  if (pathname === DEVICE_PAIRING_AUTHORIZATION_PATH) {
+    return method === 'GET'
+  }
+  if (pathname === DEVICE_PAIRING_APPROVE_PATH || pathname === DEVICE_PAIRING_REJECT_PATH) {
+    return method === 'POST'
+  }
   return false
+}
+
+function selectAuthenticatedUser(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const userId = typeof value.id === 'string'
+    ? value.id.trim()
+    : typeof value.userId === 'string'
+      ? value.userId.trim()
+      : ''
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
+    return null
+  }
+  return { id: userId.toLowerCase() }
+}
+
+function invokeSessionCallback(callback, payload) {
+  try {
+    const result = callback(payload)
+    result?.catch?.(() => undefined)
+  } catch {
+    // Session bookkeeping must never break the primary identity request.
+  }
 }
 
 async function consumeNotificationSse(reader, onSignal) {

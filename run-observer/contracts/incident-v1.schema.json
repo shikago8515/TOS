@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tos.local/contracts/run-observer/incident-v1.schema.json",
   "title": "Run Observer incident batch v1",
-  "$comment": "Each future evidence shard is bounded by RUN_OBSERVER_INCIDENT_EVIDENCE_FRAGMENT_BYTES (default 2 MiB); cumulative investigation evidence is bounded by RUN_OBSERVER_INCIDENT_INVESTIGATION_TOTAL_BYTES (default 64 MiB). This ingest envelope remains intentionally smaller.",
+  "$comment": "Each future evidence shard is bounded by RUN_OBSERVER_INCIDENT_EVIDENCE_FRAGMENT_BYTES (default 2 MiB); cumulative investigation evidence is bounded by RUN_OBSERVER_INCIDENT_INVESTIGATION_TOTAL_BYTES (default 128 MiB). This ingest envelope remains intentionally smaller.",
   "type": "object",
   "additionalProperties": false,
   "required": ["incidents"],

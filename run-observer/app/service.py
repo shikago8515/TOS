@@ -164,10 +164,11 @@ class ObserverService:
         incident_analysis_cooldown_seconds: int = 900,
         incident_rate_per_minute: int = 1_200,
         incident_rate_burst: int = 300,
-        incident_investigation_total_bytes: int = 67_108_864,
+        incident_investigation_total_bytes: int = 134_217_728,
         agent_task_timeout_seconds: float = 30.0,
         agent_max_attempts: int = 3,
         knowledge_candidate_sink: KnowledgeCandidateSink | None = None,
+        retention_cleanup_interval_seconds: float = 60.0,
     ) -> None:
         self.store = store
         self.analyzer = analyzer
@@ -195,6 +196,11 @@ class ObserverService:
         self.agent_task_timeout_seconds = agent_task_timeout_seconds
         self.agent_max_attempts = agent_max_attempts
         self.knowledge_candidate_sink = knowledge_candidate_sink
+        self._retention_cleanup_interval_seconds = max(
+            5.0, retention_cleanup_interval_seconds
+        )
+        self._retention_stop = threading.Event()
+        self._retention_thread: threading.Thread | None = None
         self._run_locks = [threading.RLock() for _ in range(257)]
         self._incident_locks = [threading.RLock() for _ in range(257)]
         self._incident_analysis_guard = threading.Lock()
@@ -213,9 +219,19 @@ class ObserverService:
             self.store.initialize()
         self.agent_runtime.start()
         self._ready = True
+        self._retention_stop.clear()
+        self._retention_thread = threading.Thread(
+            target=self._retention_loop,
+            name="run-observer-diagnostic-retention",
+            daemon=True,
+        )
+        self._retention_thread.start()
 
     def close(self) -> None:
         self._ready = False
+        self._retention_stop.set()
+        if self._retention_thread:
+            self._retention_thread.join(timeout=5)
         self._analysis_pool.shutdown(wait=True, cancel_futures=True)
         self.agent_runtime.close(wait=True, cancel_pending=True)
         self.store.close()
@@ -1144,6 +1160,14 @@ class ObserverService:
 
     def purge_expired_diagnostics(self) -> int:
         return self.store.purge_expired_diagnostics(datetime.now(timezone.utc))
+
+    def _retention_loop(self) -> None:
+        while not self._retention_stop.wait(self._retention_cleanup_interval_seconds):
+            try:
+                self.purge_expired_diagnostics()
+            except Exception:
+                # 后台清理失败不影响采集；数据库恢复后下一周期继续。
+                continue
 
 
 def _serialize_datetimes(value: Any) -> Any:

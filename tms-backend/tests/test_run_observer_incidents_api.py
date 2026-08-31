@@ -26,6 +26,8 @@ from utils.request_identity import (  # noqa: E402
     DataScope,
     require_admin_data_scope,
     require_portal_data_scope,
+    require_run_evidence_data_scope,
+    require_run_monitor_data_scope,
 )
 
 
@@ -166,6 +168,8 @@ class RunObserverIncidentApiTests(unittest.TestCase):
         app.include_router(run_observer_api.router, prefix="/api")
         app.dependency_overrides[require_admin_data_scope] = lambda: TENANT_SCOPE
         app.dependency_overrides[require_portal_data_scope] = lambda: TENANT_SCOPE
+        app.dependency_overrides[require_run_monitor_data_scope] = lambda: TENANT_SCOPE
+        app.dependency_overrides[require_run_evidence_data_scope] = lambda: TENANT_SCOPE
         self.app = app
         self.client = TestClient(app)
         self.incident_id = encode_incident_id(
@@ -259,6 +263,8 @@ class RunObserverIncidentApiTests(unittest.TestCase):
 
     def test_list_same_fingerprint_for_two_tenants_produces_two_ids(self) -> None:
         self.app.dependency_overrides[require_admin_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_monitor_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_evidence_data_scope] = lambda: GLOBAL_SCOPE
         self.bridge.list_incidents.return_value = {
             "items": [incident_payload(TENANT_ID), incident_payload(OTHER_TENANT_ID)],
             "total": 2,
@@ -274,6 +280,8 @@ class RunObserverIncidentApiTests(unittest.TestCase):
         self.bridge.get_model_config.assert_not_awaited()
 
         self.app.dependency_overrides[require_admin_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_monitor_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_evidence_data_scope] = lambda: GLOBAL_SCOPE
         self.bridge.get_model_config.return_value = {"provider": "rules", "hasApiKey": False}
         self.bridge.update_model_config.return_value = {"provider": "rules", "hasApiKey": False}
         self.bridge.test_model_config.return_value = {"ok": True, "provider": "rules"}
@@ -312,6 +320,8 @@ class RunObserverIncidentApiTests(unittest.TestCase):
 
     def test_platform_global_scope_can_query_without_a_tenant_filter(self) -> None:
         self.app.dependency_overrides[require_admin_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_monitor_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_evidence_data_scope] = lambda: GLOBAL_SCOPE
         self.bridge.list_incidents.return_value = {"items": [], "total": 0}
 
         response = self.client.get("/api/admin/run-observer/incidents")

@@ -23,7 +23,23 @@ from .config import Settings
 from .service import ObserverService
 from .store import EventStore, MemoryEventStore, MySqlEventStore
 from .evidence_broker import EvidenceBroker
+from .durable_evidence import (
+    DurableEvidenceBroker,
+    MemoryDurableEvidenceRepository,
+    MySqlDurableEvidenceRepository,
+)
 from .read_tools import build_read_tool_registry
+from .global_monitor import GlobalMonitorService, register_global_monitor_tools
+from .monitor_conversations import (
+    MemoryMonitorConversationRepository,
+    MonitorConversationRepository,
+    MonitorConversationService,
+    MySqlMonitorConversationRepository,
+)
+from .monitor_turn_stream import (
+    MonitorConversationTurnProvider,
+    MonitorTurnRunService,
+)
 from .model_config import (
     AnalyzerManager,
     DynamicAnalyzer,
@@ -56,10 +72,11 @@ def create_app(
     settings: Settings | None = None,
     store: EventStore | None = None,
     runtime_store: RuntimeStore | None = None,
-    evidence_broker: EvidenceBroker | None = None,
+    evidence_broker: EvidenceBroker | DurableEvidenceBroker | None = None,
     model_config_repository: ModelConfigRepository | None = None,
     knowledge_repository: KnowledgeRepository | None = None,
     source_investigation_repository: SourceInvestigationRepository | None = None,
+    monitor_conversation_repository: MonitorConversationRepository | None = None,
 ) -> FastAPI:
     resolved_settings = settings or Settings.from_env()
     resolved_store = store or MySqlEventStore(
@@ -102,13 +119,49 @@ def create_app(
     incident_provider = IncidentAgentProvider(incident_analyzer)
     providers.register(analyzer_provider)
     providers.register(incident_provider)
-    resolved_evidence_broker = evidence_broker or EvidenceBroker(
-        investigation_budget_bytes=resolved_settings.incident_investigation_total_bytes
+    resolved_evidence_broker = evidence_broker or DurableEvidenceBroker(
+        (
+            MemoryDurableEvidenceRepository()
+            if isinstance(resolved_store, MemoryEventStore)
+            else MySqlDurableEvidenceRepository(resolved_settings)
+        ),
+        investigation_budget_bytes=resolved_settings.incident_investigation_total_bytes,
+        request_ttl_seconds=resolved_settings.helper_evidence_request_ttl_seconds,
+        lease_seconds=resolved_settings.helper_evidence_lease_seconds,
+        attachment_lease_seconds=(
+            resolved_settings.helper_evidence_attachment_lease_seconds
+        ),
+        response_ttl_seconds=resolved_settings.helper_evidence_response_ttl_seconds,
+        terminal_retention_seconds=(
+            resolved_settings.helper_evidence_terminal_retention_days * 86_400
+        ),
+        registration_retention_seconds=(
+            resolved_settings.helper_evidence_registration_retention_days * 86_400
+        ),
+        cleanup_interval_seconds=(
+            resolved_settings.helper_evidence_cleanup_interval_seconds
+        ),
     )
+    global_monitor_service = GlobalMonitorService(
+        resolved_store,
+        resolved_evidence_broker,
+    )
+    resolved_monitor_conversation_repository = monitor_conversation_repository or (
+        MemoryMonitorConversationRepository()
+        if isinstance(resolved_store, MemoryEventStore)
+        else MySqlMonitorConversationRepository(resolved_settings)
+    )
+    monitor_conversation_service = MonitorConversationService(
+        resolved_monitor_conversation_repository,
+        global_monitor_service,
+        analyzer,
+    )
+    read_tools = build_read_tool_registry(resolved_evidence_broker)
+    register_global_monitor_tools(read_tools, global_monitor_service)
     agent_runtime = AgentRuntime(
         providers,
         runtime_store or SQLiteRuntimeStore(resolved_settings.agent_runtime_trace_path),
-        tools=build_read_tool_registry(resolved_evidence_broker),
+        tools=read_tools,
         config=RuntimeConfig(
             max_concurrency=resolved_settings.agent_runtime_concurrency,
             max_pending=resolved_settings.agent_runtime_max_pending,
@@ -129,6 +182,16 @@ def create_app(
             )
         ),
     )
+    providers.register(
+        MonitorConversationTurnProvider(
+            monitor_conversation_service,
+            agent_runtime.store.append_event,
+        )
+    )
+    monitor_turn_run_service = MonitorTurnRunService(
+        agent_runtime,
+        timeout_seconds=resolved_settings.monitor_turn_timeout_seconds,
+    )
     service = ObserverService(
         resolved_store,
         analyzer,
@@ -145,6 +208,9 @@ def create_app(
         agent_task_timeout_seconds=resolved_settings.agent_runtime_task_timeout_seconds,
         agent_max_attempts=resolved_settings.agent_runtime_max_attempts,
         knowledge_candidate_sink=knowledge_service,
+        retention_cleanup_interval_seconds=(
+            resolved_settings.helper_evidence_cleanup_interval_seconds
+        ),
     )
     resolved_source_investigation_repository = source_investigation_repository or (
         MemorySourceInvestigationRepository()
@@ -175,8 +241,17 @@ def create_app(
         resolved_settings.validate_runtime_secrets()
         service_started = False
         projector_started = False
+        evidence_started = False
         try:
             await run_in_threadpool(resolved_store.initialize)
+            await run_in_threadpool(
+                resolved_monitor_conversation_repository.initialize
+            )
+            if hasattr(resolved_evidence_broker, "initialize"):
+                await run_in_threadpool(resolved_evidence_broker.initialize)
+            if hasattr(resolved_evidence_broker, "start"):
+                await run_in_threadpool(resolved_evidence_broker.start)
+                evidence_started = True
             await run_in_threadpool(resolved_source_investigation_repository.initialize)
             await run_in_threadpool(knowledge_service.initialize)
             await run_in_threadpool(model_config_service.start)
@@ -192,6 +267,9 @@ def create_app(
             await run_in_threadpool(model_config_service.close)
             await run_in_threadpool(knowledge_service.close)
             await run_in_threadpool(resolved_source_investigation_repository.close)
+            if evidence_started and hasattr(resolved_evidence_broker, "close"):
+                await run_in_threadpool(resolved_evidence_broker.close)
+            await run_in_threadpool(resolved_monitor_conversation_repository.close)
             if service_started:
                 await run_in_threadpool(service.close)
             else:
@@ -211,8 +289,19 @@ def create_app(
     application.state.knowledge_service = knowledge_service
     application.state.source_investigation_broker = source_investigation_broker
     application.state.source_investigation_projector = source_investigation_projector
+    application.state.global_monitor_service = global_monitor_service
+    application.state.monitor_conversation_service = monitor_conversation_service
+    application.state.monitor_turn_run_service = monitor_turn_run_service
     application.include_router(
-        build_router(resolved_settings, service, resolved_evidence_broker, model_config_service)
+        build_router(
+            resolved_settings,
+            service,
+            resolved_evidence_broker,
+            model_config_service,
+            global_monitor_service,
+            monitor_conversation_service,
+            monitor_turn_run_service,
+        )
     )
     application.include_router(build_knowledge_router(resolved_settings, knowledge_service))
     application.include_router(

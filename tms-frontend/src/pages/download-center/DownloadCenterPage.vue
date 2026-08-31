@@ -274,6 +274,7 @@
             <th>{{ text('可下载文件') }}</th>
             <th>{{ text('耗时') }}</th>
             <th>{{ text('开始时间') }}</th>
+            <th class="dc-owner-heading">{{ text('执行账号') }}</th>
             <th class="dc-action-heading">{{ text('操作') }}</th>
           </tr>
         </thead>
@@ -318,6 +319,9 @@
             </td>
             <td>{{ formatDuration(record.durationMs) }}</td>
             <td class="dc-time">{{ record.startedAtBeijing || record.createdAtBeijing || '—' }}</td>
+            <td class="dc-owner" :title="ownerAccountLabel(record)">
+              <span>{{ ownerAccountLabel(record) }}</span>
+            </td>
             <td>
               <div class="dc-row-actions">
                 <button class="dc-detail-button" type="button" @click="openActivity(record)">
@@ -338,7 +342,7 @@
             </td>
           </tr>
           <tr v-if="!loading && activities.length === 0">
-            <td class="dc-empty" colspan="9">
+            <td class="dc-empty" colspan="10">
               <AppIcon name="file-search" />
               <strong>{{ text('没有匹配的执行记录') }}</strong>
               <span>{{ text('请调整筛选条件后重新搜索') }}</span>
@@ -358,6 +362,7 @@
             <th>{{ text('所属任务状态') }}</th>
             <th>{{ text('文件大小') }}</th>
             <th>{{ text('生成时间') }}</th>
+            <th class="dc-owner-heading">{{ text('执行账号') }}</th>
             <th class="dc-action-heading">{{ text('操作') }}</th>
           </tr>
         </thead>
@@ -406,6 +411,9 @@
             </td>
             <td>{{ formatFileSize(file.fileSize) }}</td>
             <td class="dc-time">{{ file.createdAtBeijing || file.createdAt || '—' }}</td>
+            <td class="dc-owner" :title="ownerAccountLabel(file)">
+              <span>{{ ownerAccountLabel(file) }}</span>
+            </td>
             <td>
               <div class="dc-row-actions">
                 <button
@@ -431,7 +439,7 @@
             </td>
           </tr>
           <tr v-if="!loading && files.length === 0">
-            <td class="dc-empty" colspan="9">
+            <td class="dc-empty" colspan="10">
               <AppIcon name="download-cloud" />
               <strong>{{ text('没有匹配的可下载文件') }}</strong>
               <span>{{ text('只有已经写入文件存储的 Excel、PDF、截图等文件会显示在这里') }}</span>
@@ -641,6 +649,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElDatePicker, ElDialog, ElMessageBox, ElOption, ElSelect } from 'element-plus'
 import { useRoute } from 'vue-router'
 
+import { fetchIdentityUsers } from '../../admin/api/identityAdminApi'
+import { useAuthStore } from '../../app/stores/authStore'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import type { BackendTarget } from '../../shared/api/backendClient'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
@@ -681,6 +691,7 @@ const props = withDefaults(defineProps<{
 
 const { text } = useAppLanguage()
 const route = useRoute()
+const authStore = useAuthStore()
 const adminMode = computed(() => props.adminMode)
 const backendTarget = computed(() => props.backendTarget)
 const activeView = ref<DownloadCenterView>(route.query.view === 'activities' ? 'activities' : 'files')
@@ -709,6 +720,7 @@ const actionNotice = ref('')
 const noticeTone = ref<'info' | 'success' | 'error'>('info')
 const activityViewTotal = ref(0)
 const fileViewTotal = ref(0)
+const ownerDirectory = ref(new Map<string, { ownerName: string; ownerEmail: string }>())
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
 let currentPageRequestSequence = 0
 let summaryRequestSequence = 0
@@ -832,7 +844,11 @@ const deletionInProgress = computed(() => (
 ))
 
 onMounted(async () => {
-  await Promise.all([loadFilterOptions(), loadCurrentPage({ refreshSummaries: true })])
+  await Promise.all([
+    loadOwnerDirectory(),
+    loadFilterOptions(),
+    loadCurrentPage({ refreshSummaries: true }),
+  ])
 })
 
 watch(
@@ -859,6 +875,61 @@ async function loadFilterOptions(): Promise<void> {
   } catch (error) {
     showNotice(readError(error, '筛选项读取失败。'), 'error')
   }
+}
+
+async function loadOwnerDirectory(): Promise<void> {
+  const nextDirectory = new Map<string, { ownerName: string; ownerEmail: string }>()
+  const currentUser = authStore.user
+  if (currentUser?.id) {
+    nextDirectory.set(currentUser.id, {
+      ownerName: currentUser.username || currentUser.displayName,
+      ownerEmail: currentUser.email,
+    })
+  }
+
+  if (adminMode.value) {
+    try {
+      const pageSize = 100
+      const firstPage = await fetchIdentityUsers({
+        tenantId: currentUser?.tenantId || undefined,
+        page: 1,
+        pageSize,
+      })
+      addOwnerDirectoryUsers(nextDirectory, firstPage.items)
+      const pageCount = Math.max(1, Math.ceil(firstPage.total / pageSize))
+      for (let page = 2; page <= pageCount; page += 1) {
+        const response = await fetchIdentityUsers({
+          tenantId: currentUser?.tenantId || undefined,
+          page,
+          pageSize,
+        })
+        addOwnerDirectoryUsers(nextDirectory, response.items)
+        if (response.items.length === 0) break
+      }
+    } catch (error) {
+      showNotice(
+        readError(error, text('账号目录读取失败，暂时仅显示任务保存的用户名。')),
+        'error',
+      )
+    }
+  }
+
+  ownerDirectory.value = nextDirectory
+  enrichVisibleOwnerAccounts()
+}
+
+function addOwnerDirectoryUsers(
+  directory: Map<string, { ownerName: string; ownerEmail: string }>,
+  users: Array<{ id: string; username: string; displayName: string; email: string }>,
+): void {
+  users.forEach((user) => {
+    const ownerUserId = String(user.id || '').trim()
+    if (!ownerUserId) return
+    directory.set(ownerUserId, {
+      ownerName: String(user.username || user.displayName || '').trim(),
+      ownerEmail: String(user.email || '').trim(),
+    })
+  })
 }
 
 async function loadCurrentPage(options: {
@@ -895,14 +966,14 @@ async function loadCurrentPage(options: {
     if (requestedView === 'activities') {
       const payload = await fetchDownloadCenterActivities(commonQuery)
       if (requestSequence === currentPageRequestSequence) {
-        activities.value = payload.records
+        activities.value = payload.records.map(enrichOwnerAccount)
         Object.assign(pagination, payload.pagination)
         activityViewTotal.value = payload.pagination.total
       }
     } else {
       const payload = await fetchDownloadCenterFiles(summaryQuery)
       if (requestSequence === currentPageRequestSequence) {
-        files.value = payload.files
+        files.value = payload.files.map(enrichOwnerAccount)
         Object.assign(pagination, payload.pagination)
         fileViewTotal.value = payload.pagination.total
       }
@@ -1024,8 +1095,10 @@ async function openActivity(record: DownloadCenterActivity): Promise<void> {
       adminMode: adminMode.value,
       backendTarget: backendTarget.value,
     })
-    selectedActivity.value = payload.record
-    detailFiles.value = payload.files.filter((file) => Boolean(file.downloadPath))
+    selectedActivity.value = enrichOwnerAccount(payload.record)
+    detailFiles.value = payload.files
+      .filter((file) => Boolean(file.downloadPath))
+      .map(enrichOwnerAccount)
   } catch (error) {
     showNotice(readError(error, '执行详情读取失败。'), 'error')
   } finally {
@@ -1238,6 +1311,44 @@ function fileActivityStatus(file: DownloadCenterFile): DownloadCenterStatus {
 
 function fileActivityStatusLabel(file: DownloadCenterFile): string {
   return file.activityStatusLabel || file.statusLabel || statusLabel(fileActivityStatus(file))
+}
+
+function enrichOwnerAccount<TOwner extends {
+  ownerUserId?: string
+  ownerName?: string
+  ownerEmail?: string
+}>(owner: TOwner): TOwner {
+  const ownerUserId = String(owner.ownerUserId || '').trim()
+  if (!ownerUserId) return owner
+  const directoryOwner = ownerDirectory.value.get(ownerUserId)
+  if (!directoryOwner) return owner
+  return {
+    ...owner,
+    ownerName: String(owner.ownerName || '').trim() || directoryOwner.ownerName,
+    ownerEmail: String(owner.ownerEmail || '').trim() || directoryOwner.ownerEmail,
+  }
+}
+
+function enrichVisibleOwnerAccounts(): void {
+  activities.value = activities.value.map(enrichOwnerAccount)
+  files.value = files.value.map(enrichOwnerAccount)
+  if (selectedActivity.value) selectedActivity.value = enrichOwnerAccount(selectedActivity.value)
+  detailFiles.value = detailFiles.value.map(enrichOwnerAccount)
+}
+
+function ownerAccountLabel(owner: {
+  ownerUserId?: string
+  ownerName?: string
+  ownerEmail?: string
+}): string {
+  const ownerUserId = String(owner.ownerUserId || '').trim()
+  if (!ownerUserId) return text('未记录账号')
+  const ownerName = String(owner.ownerName || '').trim()
+  const ownerEmail = String(owner.ownerEmail || '').trim()
+  if (ownerName && ownerEmail && ownerName.toLowerCase() !== ownerEmail.toLowerCase()) {
+    return `${ownerName} · ${ownerEmail}`
+  }
+  return ownerName || ownerEmail || ownerUserId
 }
 
 function fileTypeKey(fileType: string): string {
@@ -1699,7 +1810,7 @@ function readError(error: unknown, fallback: string): string {
   outline: 3px solid rgba(13, 148, 136, 0.2);
   outline-offset: 2px;
 }
-.dc-table { width: 100%; min-width: 1120px; border-collapse: collapse; table-layout: fixed; }
+.dc-table { width: 100%; min-width: 1310px; border-collapse: collapse; table-layout: fixed; }
 .dc-table th {
   position: sticky;
   z-index: 2;
@@ -1731,8 +1842,9 @@ function readError(error: unknown, fallback: string): string {
 .dc-table th:nth-child(7) { width: 90px; }
 .dc-table th:nth-child(8) { width: 145px; }
 .dc-table th:nth-child(9) { width: 110px; }
+.dc-table th.dc-owner-heading { width: 190px; }
 .dc-table th.dc-action-heading { width: 92px; }
-.download-center--admin .dc-table { min-width: 1210px; }
+.download-center--admin .dc-table { min-width: 1400px; }
 .download-center--admin .dc-table th.dc-action-heading { width: 158px; }
 
 .dc-module,
@@ -1789,6 +1901,14 @@ function readError(error: unknown, fallback: string): string {
 
 .dc-message { overflow: hidden; max-width: 220px; text-overflow: ellipsis; white-space: nowrap; }
 .dc-time { color: #667085; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dc-owner { min-width: 0; }
+.dc-owner span {
+  display: block;
+  overflow: hidden;
+  color: #475467;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dc-file-count {
   display: inline-grid;
   min-width: 24px;

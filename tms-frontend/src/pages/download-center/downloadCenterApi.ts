@@ -41,6 +41,9 @@ export interface DownloadCenterActivity {
   moduleId: string
   moduleName: string
   personId: string
+  ownerUserId?: string
+  ownerName?: string
+  ownerEmail?: string
   activityType: string
   activityTypeLabel: string
   activityName: string
@@ -71,6 +74,9 @@ export interface DownloadCenterFile {
   moduleId: string
   moduleName: string
   personId: string
+  ownerUserId?: string
+  ownerName?: string
+  ownerEmail?: string
   activityType: string
   activityName: string
   status: DownloadCenterStatus

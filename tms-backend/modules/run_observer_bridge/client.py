@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -12,6 +14,7 @@ from fastapi import HTTPException
 
 DEFAULT_TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 EVIDENCE_POLL_TIMEOUT = httpx.Timeout(35.0, connect=3.0)
+EVIDENCE_RESPONSE_TIMEOUT = httpx.Timeout(60.0, connect=3.0, pool=3.0)
 ASSISTANT_TIMEOUT = httpx.Timeout(40.0, connect=3.0)
 STREAM_TIMEOUT = httpx.Timeout(connect=3.0, read=None, write=8.0, pool=3.0)
 STREAM_UNAVAILABLE_FRAME = (
@@ -19,6 +22,22 @@ STREAM_UNAVAILABLE_FRAME = (
     b"event: observer.unavailable\n"
     b'data: {"reason":"upstream_unavailable"}\n\n'
 )
+ERROR_LOG_EXPORT_ERROR_DETAILS = {
+    400: "错误日志导出请求无效。",
+    403: "当前账号无权导出该错误日志。",
+    404: "错误日志证据不存在。",
+    409: "错误日志证据当前不可导出。",
+    410: "错误日志证据已过期。",
+    503: "错误日志导出服务暂时不可用。",
+}
+LOG_FILE_EXPORT_ERROR_DETAILS = {
+    400: "日志附件导出请求无效。",
+    403: "当前账号无权导出该日志附件。",
+    404: "日志附件证据不存在。",
+    409: "日志附件证据当前不可导出。",
+    410: "日志附件证据已过期。",
+    503: "日志附件导出服务暂时不可用。",
+}
 
 
 class RunObserverBridgeClient:
@@ -103,7 +122,11 @@ class RunObserverBridgeClient:
     async def ingest_evidence_response(self, envelope: dict[str, Any]) -> dict[str, Any]:
         self._require(self.ingest_token)
         return await self._request(
-            "POST", "/v1/evidence-responses", self.ingest_token, json_body=envelope
+            "POST",
+            "/v1/evidence-responses",
+            self.ingest_token,
+            json_body=envelope,
+            timeout=EVIDENCE_RESPONSE_TIMEOUT,
         )
 
     async def register_source_agent(
@@ -179,6 +202,226 @@ class RunObserverBridgeClient:
     async def list_runs(self, query: dict[str, Any]) -> dict[str, Any]:
         self._require(self.internal_token)
         return await self._request("GET", "/internal/v1/runs", self.internal_token, query=query)
+
+    async def answer_global_monitor(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require(self.internal_token)
+        return await self._request(
+            "POST",
+            "/internal/v1/monitor/assistant:answer",
+            self.internal_token,
+            json_body=payload,
+            timeout=ASSISTANT_TIMEOUT,
+            preserve_error_detail=True,
+        )
+
+    async def analyze_global_monitor(self, query: dict[str, Any]) -> dict[str, Any]:
+        self._require(self.internal_token)
+        return await self._request(
+            "GET",
+            "/internal/v1/monitor/analysis",
+            self.internal_token,
+            query=query,
+            preserve_error_detail=True,
+        )
+
+    async def list_monitor_conversations(
+        self, query: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._require(self.internal_token)
+        return await self._request(
+            "GET",
+            "/internal/v1/monitor/conversations",
+            self.internal_token,
+            query=query,
+            preserve_error_detail=True,
+        )
+
+    async def create_monitor_conversation(
+        self, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._require(self.internal_token)
+        return await self._request(
+            "POST",
+            "/internal/v1/monitor/conversations",
+            self.internal_token,
+            json_body=payload,
+            preserve_error_detail=True,
+        )
+
+    async def archive_monitor_conversation(
+        self, conversation_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._require(self.internal_token)
+        path = "/internal/v1/monitor/conversations/{}:archive".format(
+            quote(conversation_id, safe="")
+        )
+        return await self._request(
+            "POST",
+            path,
+            self.internal_token,
+            json_body=payload,
+            preserve_error_detail=True,
+        )
+
+    async def list_monitor_conversation_turns(
+        self, conversation_id: str, query: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._require(self.internal_token)
+        path = "/internal/v1/monitor/conversations/{}/turns".format(
+            quote(conversation_id, safe="")
+        )
+        return await self._request(
+            "GET",
+            path,
+            self.internal_token,
+            query=query,
+            preserve_error_detail=True,
+        )
+
+    async def ask_monitor_conversation(
+        self, conversation_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._require(self.internal_token)
+        path = "/internal/v1/monitor/conversations/{}/turns:ask".format(
+            quote(conversation_id, safe="")
+        )
+        return await self._request(
+            "POST",
+            path,
+            self.internal_token,
+            json_body=payload,
+            timeout=ASSISTANT_TIMEOUT,
+            preserve_error_detail=True,
+        )
+
+    async def start_monitor_conversation_turn_run(
+        self, conversation_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._require(self.internal_token)
+        path = "/internal/v1/monitor/conversations/{}/turn-runs".format(
+            quote(conversation_id, safe="")
+        )
+        return await self._request(
+            "POST",
+            path,
+            self.internal_token,
+            json_body=payload,
+            preserve_error_detail=True,
+        )
+
+    async def stream_monitor_conversation_turn_run_events(
+        self,
+        conversation_id: str,
+        turn_run_id: str,
+        query: dict[str, Any],
+        *,
+        last_event_id: str | None = "",
+    ) -> AsyncIterator[bytes]:
+        unavailable_frame = _monitor_turn_stream_unavailable_frame(
+            conversation_id, turn_run_id
+        )
+        try:
+            self._require(self.internal_token)
+            headers = {
+                "Authorization": f"Bearer {self.internal_token}",
+                "Accept": "text/event-stream",
+                "Cache-Control": "no-cache",
+            }
+            normalized_last_event_id = (last_event_id or "").strip()
+            if normalized_last_event_id:
+                headers["Last-Event-ID"] = normalized_last_event_id
+            path = (
+                "/internal/v1/monitor/conversations/{}/turn-runs/{}/events".format(
+                    quote(conversation_id, safe=""),
+                    quote(turn_run_id, safe=""),
+                )
+            )
+            client = await self._get_client()
+            async with client.stream(
+                "GET",
+                f"{self.base_url}{path}",
+                headers=headers,
+                params=_clean_query(query),
+                timeout=STREAM_TIMEOUT,
+            ) as response:
+                content_type = response.headers.get("content-type", "").lower()
+                if (
+                    response.status_code != 200
+                    or "text/event-stream" not in content_type
+                ):
+                    yield unavailable_frame
+                    return
+                async for chunk in response.aiter_bytes():
+                    if chunk:
+                        yield chunk
+        except (HTTPException, httpx.HTTPError, OSError):
+            # BFF 的响应头可能已经发出，不能再抛出上游错误或 HTML 错误页。
+            yield unavailable_frame
+
+    async def request_global_monitor_evidence(
+        self, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._require(self.internal_token)
+        return await self._request(
+            "POST",
+            "/internal/v1/monitor/evidence-requests",
+            self.internal_token,
+            json_body=payload,
+            preserve_error_detail=True,
+        )
+
+    async def authorize_monitor_error_log_export(
+        self, request_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        path = (
+            "/internal/v1/monitor/evidence-requests/{}"
+            ":authorize-error-log-export"
+        ).format(quote(request_id, safe=""))
+        try:
+            self._require(self.internal_token)
+            return await self._request(
+                "POST",
+                path,
+                self.internal_token,
+                json_body=payload,
+                timeout=EVIDENCE_RESPONSE_TIMEOUT,
+            )
+        except HTTPException as exc:
+            status_code = (
+                exc.status_code
+                if exc.status_code in {400, 403, 404, 409, 410}
+                else 503
+            )
+            raise HTTPException(
+                status_code=status_code,
+                detail=ERROR_LOG_EXPORT_ERROR_DETAILS[status_code],
+            ) from exc
+
+    async def authorize_monitor_log_file_export(
+        self, request_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        path = (
+            "/internal/v1/monitor/evidence-requests/{}"
+            ":authorize-log-file-export"
+        ).format(quote(request_id, safe=""))
+        try:
+            self._require(self.internal_token)
+            return await self._request(
+                "POST",
+                path,
+                self.internal_token,
+                json_body=payload,
+            )
+        except HTTPException as exc:
+            status_code = (
+                exc.status_code
+                if exc.status_code in {400, 403, 404, 409, 410}
+                else 503
+            )
+            raise HTTPException(
+                status_code=status_code,
+                detail=LOG_FILE_EXPORT_ERROR_DETAILS[status_code],
+            ) from exc
 
     async def list_knowledge(self, query: dict[str, Any]) -> dict[str, Any]:
         self._require(self.internal_token)
@@ -594,7 +837,10 @@ class RunObserverBridgeClient:
             raise HTTPException(
                 status_code=(
                     400 if response.status_code in {400, 422}
+                    else 403 if response.status_code == 403
                     else 409 if response.status_code == 409
+                    else 410 if response.status_code == 410
+                    else 429 if response.status_code == 429
                     else 503
                 ),
                 detail=upstream_detail or "运行监控服务暂时无法处理该请求。",
@@ -614,6 +860,32 @@ def _clean_query(query: dict[str, Any]) -> dict[str, str]:
         for key, value in query.items()
         if value is not None and str(value).strip() != ""
     }
+
+
+def _monitor_turn_stream_unavailable_frame(
+    conversation_id: str, turn_run_id: str
+) -> bytes:
+    safe_turn_run_id = quote(turn_run_id, safe="-")[:128] or "turn-run"
+    event_id = f"{safe_turn_run_id}:proxy-failed"
+    failure = {
+        "reason": "upstream_unavailable",
+        "message": "运行监控实时连接暂时不可用。",
+        "retryable": True,
+    }
+    created_at = datetime.now(timezone.utc).isoformat()
+    envelope = {
+        "eventId": event_id,
+        "turnRunId": turn_run_id[:128],
+        "conversationId": conversation_id[:128],
+        "seq": 0,
+        "type": "turn.failed",
+        "createdAt": created_at,
+        "payload": failure,
+        "occurredAt": created_at,
+        "data": failure,
+    }
+    data = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
+    return f"id: {event_id}\nevent: turn.failed\ndata: {data}\n\n".encode("utf-8")
 
 
 def _model_request_timeout(payload: dict[str, Any]) -> httpx.Timeout:

@@ -43,7 +43,7 @@ export function createSampleAutomation(deps) {
             inputMode: "sample-automation",
             generatedAt: new Date().toISOString(),
             message: error instanceof Error ? error.message : String(error || "样品自动化执行失败。"),
-            validation: error?.validation || null,
+            ...(error?.validation ? { validation: error.validation } : {}),
           },
         };
       }

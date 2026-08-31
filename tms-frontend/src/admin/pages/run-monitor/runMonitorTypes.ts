@@ -30,6 +30,9 @@ export interface RunObserverRunRef {
 
 export interface RunObserverRun extends RunObserverRunRef {
   instanceId: string
+  deviceId?: string
+  workspaceId?: string
+  instanceMetadata?: Record<string, unknown>
   attemptId: string
   moduleId: string
   batchId: string
@@ -285,6 +288,252 @@ export interface RunObserverAssistantAnswer {
   answer: string
   evidenceReferences: string[]
   createdAt: string
+}
+
+export interface GlobalRunAssistantRequest {
+  question: string
+  userId?: string
+  deviceId?: string
+  workspaceId?: string
+  dateFrom?: string
+  dateTo?: string
+}
+
+export interface GlobalRunAssistantCandidate {
+  userId: string
+  name: string
+  latestRunAt: string
+  deviceIds: string[]
+  workspaceIds: string[]
+}
+
+export interface GlobalRunAssistantRange {
+  start: string
+  end: string
+}
+
+export interface GlobalRunAssistantSummary {
+  ok: boolean
+  tenantId: string
+  userId: string
+  range: GlobalRunAssistantRange | null
+  totalRuns: number
+  failureRuns: number
+  statusCounts: Record<string, number>
+  topFailureModules: Array<{ moduleId: string; count: number }>
+  topFingerprints: Array<{ fingerprint: string; count: number }>
+  recentFailures: RunObserverRun[]
+}
+
+export interface GlobalRunAssistantToolTrace {
+  tool: string
+  status: string
+  count: number | null
+  failureRuns: number | null
+  reason?: string
+  requestId?: string
+  component?: string
+  canonicalRunKey?: string
+  provider?: string
+  details?: Record<string, string | number | boolean | null>
+}
+
+export interface GlobalRunAssistantTopUser {
+  userId: string
+  ownerName: string
+  totalRuns: number
+  failureRuns: number
+  lastRunAt: string
+}
+
+export interface MonitorErrorLogExport {
+  available: boolean
+  sourceId: string
+  format: string
+  errorOnly: boolean
+  lineCount: number
+  sha256: string
+  expiresAt: string
+}
+
+export interface GlobalRunAssistantEvidenceRequest {
+  requestId: string
+  status: string
+  reason: string
+  canonicalRunKey: string
+  runId: string
+  component: string
+  logScope: string
+  returnedBytes: number | null
+  hasMore: boolean
+  errorLogExport?: MonitorErrorLogExport | null
+}
+
+export interface MonitorLogFileAttachment {
+  requestId: string
+  sourceId: string
+  status: 'pending' | 'fulfilled' | 'unavailable' | 'denied' | 'failed' | string
+  reason: string
+  filename: string
+  contentType: string
+  lineCount: number
+  sizeBytes: number
+  sha256: string
+  truncated: boolean
+  redacted: boolean
+  expiresAt: string
+}
+
+export interface GlobalRunAssistantModelAnalysis {
+  answerId: string
+  provider: string
+  model: string
+  status: string
+  durationMs: number | null
+  usage: {
+    promptTokens: number | null
+    completionTokens: number | null
+    totalTokens: number | null
+  }
+}
+
+export interface GlobalRunAssistantAnswer {
+  text: string
+  requiresDisambiguation: boolean
+  candidates: GlobalRunAssistantCandidate[]
+  requester: { userId: string; name: string } | null
+  subject: GlobalRunAssistantCandidate | null
+  scope?: { kind: string; tenantId: string } | null
+  range: GlobalRunAssistantRange | null
+  summary: GlobalRunAssistantSummary | null
+  topUsers?: GlobalRunAssistantTopUser[]
+  runs: RunObserverRun[]
+  toolTrace: GlobalRunAssistantToolTrace[]
+  dataSource?: string
+  evidenceReferences?: string[]
+  evidenceRequest?: GlobalRunAssistantEvidenceRequest | null
+  logFiles?: MonitorLogFileAttachment[]
+  analysis?: GlobalRunAssistantModelAnalysis | null
+}
+
+export interface GlobalRunEvidenceRequest {
+  canonicalRunKey: string
+  userId?: string
+  purpose: string
+  component: string
+  query?: string
+  maxLines?: number
+  maxBytes?: number
+}
+
+export interface GlobalRunEvidenceReceipt {
+  ok: boolean
+  requestId: string
+  status: 'queued' | string
+  reason: string
+}
+
+export type MonitorConversationStatus = 'active' | 'archived'
+
+export interface MonitorConversation {
+  conversationId: string
+  title: string
+  subjectUserId: string | null
+  status: MonitorConversationStatus
+  turnCount: number
+  createdAt: string
+  updatedAt: string
+  lastTurnAt: string
+}
+
+export interface MonitorConversationPage {
+  ok: boolean
+  items: MonitorConversation[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface MonitorConversationTurn {
+  turnId: string
+  role: 'user' | 'assistant'
+  content: string
+  metadata: Record<string, unknown>
+  createdAt: string
+}
+
+export interface MonitorConversationTurnPage {
+  ok: boolean
+  conversation: MonitorConversation
+  items: MonitorConversationTurn[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface MonitorConversationAskRequest {
+  question: string
+  deviceId?: string
+  workspaceId?: string
+  dateFrom?: string
+  dateTo?: string
+}
+
+export interface MonitorConversationAskResponse {
+  ok: boolean
+  conversation: MonitorConversation
+  userTurn: MonitorConversationTurn
+  assistantTurn: MonitorConversationTurn
+  answer: GlobalRunAssistantAnswer
+}
+
+export interface MonitorConversationTurnRun {
+  turnRunId: string
+  conversationId: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MonitorConversationTurnRunStartResponse {
+  ok: boolean
+  turnRun: MonitorConversationTurnRun
+}
+
+export interface MonitorDailyTrendItem {
+  date: string
+  totalRuns: number
+  failureRuns: number
+}
+
+export interface MonitorUserTelemetrySummary {
+  userId: string
+  totalRuns: number
+  failureRuns: number
+  lastRunAt: string
+  lastStatus: string
+  deviceIds: string[]
+  workspaceIds: string[]
+}
+
+export interface MonitorAutomaticAnalysis {
+  ok: boolean
+  tenantId: string
+  subjectUserId: string | null
+  range: GlobalRunAssistantRange | null
+  totalRuns: number
+  failureRuns: number
+  statusCounts: Record<string, number>
+  topFailureModules: Array<{ moduleId: string; count: number }>
+  topFingerprints: Array<{ fingerprint: string; count: number }>
+  recentFailures: RunObserverRun[]
+  dailyTrend: MonitorDailyTrendItem[]
+  userSummaries: MonitorUserTelemetrySummary[]
+  scannedRuns: number
+  totalMatchingRuns: number
+  truncated: boolean
+  generatedAt: string
+  dataSource: 'structured_run_telemetry' | string
 }
 
 export type RunObserverIncidentSeverity =

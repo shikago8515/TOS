@@ -239,6 +239,8 @@ def activity_payload(row: dict[str, Any], *, include_payloads: bool = False) -> 
         "moduleId": str(row.get("module_id") or ""),
         "moduleName": str(row.get("module_name") or row.get("activity_name") or row.get("module_id") or ""),
         "personId": str(row.get("person_id") or ""),
+        "ownerUserId": str(row.get("actor_user_id") or ""),
+        "ownerName": str(row.get("actor_username_snapshot") or ""),
         "activityType": str(row.get("activity_type") or ""),
         "activityTypeLabel": activity_type_label(row.get("activity_type")),
         "activityName": str(row.get("activity_name") or ""),
@@ -289,6 +291,8 @@ def file_payload(
         "moduleId": str(activity.get("module_id") or ""),
         "moduleName": str(activity.get("module_name") or activity.get("activity_name") or activity.get("module_id") or ""),
         "personId": str(activity.get("person_id") or ""),
+        "ownerUserId": str(activity.get("actor_user_id") or ""),
+        "ownerName": str(activity.get("actor_username_snapshot") or ""),
         "activityType": str(activity.get("activity_type") or ""),
         "activityName": str(activity.get("activity_name") or ""),
         # status/statusLabel 保留为所属任务状态，兼容既有下载中心调用方。

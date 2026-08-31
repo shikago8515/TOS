@@ -18,6 +18,8 @@ $InstallerPath = Join-Path $OutputRoot $InstallerName
 $PayloadArchiveName = "TOS-Automation-Helper-Payload.zip"
 $PayloadArchivePath = Join-Path $OutputRoot $PayloadArchiveName
 $NsiPath = Join-Path $OutputRoot "automation-helper.nsi"
+$DpapiBridgeSourcePath = Join-Path $PSScriptRoot "automation-helper-dpapi-bridge.cs"
+$DpapiBridgeExePath = Join-Path $PayloadRoot "TOS-Automation-Helper-Dpapi.exe"
 $Csc = if (Test-Path (Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319\csc.exe")) {
   Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 } else {
@@ -82,7 +84,10 @@ Require-Path $MakeNsis "NSIS compiler"
 Require-Path $Csc "C# compiler"
 Require-Path $HelperVersionPath "automation helper version file"
 Require-Path (Join-Path $ElectronDir "automation-launcher") "automation launcher"
+Require-Path (Join-Path $ElectronDir "automation-launcher\server.js") "automation launcher server"
+Require-Path (Join-Path $ElectronDir "automation-launcher\windows-dpapi-safe-storage.js") "automation helper DPAPI adapter"
 Require-Path (Join-Path $ElectronDir "run-observer-helper") "run observer evidence helper"
+Require-Path (Join-Path $ElectronDir "trusted-device-identity.js") "trusted device identity runtime"
 Require-Path (Join-Path $ElectronDir "automation-apps") "automation apps"
 Require-Path (Join-Path $ElectronDir "adidas-materials-main.js") "adidas Materials collector entry"
 Require-Path (Join-Path $ElectronDir "adidas-materials-preload.js") "adidas Materials preload entry"
@@ -92,6 +97,7 @@ Require-Path (Join-Path $ElectronDir "automation-apps\microsoft-login-n8n-demo\n
 Require-Path (Join-Path $ElectronDir "automation-apps\playwright-console\node_modules\playwright\package.json") "shared Playwright dependency"
 Require-Path (Join-Path $ElectronDir "automation-apps\playwright-console\node_modules\xlsx\package.json") "shared XLSX dependency"
 Require-Path (Join-Path $PSScriptRoot "copy-automation-helper-dependencies.js") "automation helper dependency copier"
+Require-Path $DpapiBridgeSourcePath "automation helper DPAPI bridge source"
 Require-Path (Join-Path $InforNexusBridgeSource "FactoryBridge.exe") "Infor Nexus Desktop Utility bridge executable"
 Require-Path (Join-Path $InforNexusBridgeSource "Newtonsoft.Json.dll") "Infor Nexus Desktop Utility bridge dependency"
 
@@ -106,6 +112,9 @@ Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $PayloadRoot "node\node.
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-helper-version.json") -Destination (Join-Path $PayloadRoot "automation-helper-version.json") -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-launcher") -Destination (Join-Path $PayloadRoot "automation-launcher") -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "run-observer-helper") -Destination (Join-Path $PayloadRoot "run-observer-helper") -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $ElectronDir "trusted-device-identity.js") -Destination (Join-Path $PayloadRoot "trusted-device-identity.js") -Force
+Require-Path (Join-Path $PayloadRoot "automation-launcher\server.js") "packaged automation launcher server"
+Require-Path (Join-Path $PayloadRoot "automation-launcher\windows-dpapi-safe-storage.js") "packaged automation helper DPAPI adapter"
 Copy-AutomationAppsPayload (Join-Path $ElectronDir "automation-apps") (Join-Path $PayloadRoot "automation-apps")
 Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\playwright\package.json") "packaged Microsoft/SAP Playwright dependency"
 Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\xlsx\package.json") "packaged Microsoft/SAP XLSX dependency"
@@ -121,6 +130,12 @@ Copy-Item -LiteralPath (Join-Path $InforNexusBridgeSource "Newtonsoft.Json.dll")
 if ($LASTEXITCODE -ne 0) {
   throw "Automation helper dependency copy failed with exit code $LASTEXITCODE"
 }
+
+& $Csc /nologo /target:exe /platform:anycpu /reference:System.Security.dll /out:$DpapiBridgeExePath $DpapiBridgeSourcePath
+if ($LASTEXITCODE -ne 0) {
+  throw "C# DPAPI bridge build failed with exit code $LASTEXITCODE"
+}
+Require-Path $DpapiBridgeExePath "automation helper DPAPI bridge exe"
 
 $LauncherSourcePath = Join-Path $OutputRoot "TOS-Automation-Helper-Launcher.cs"
 $LauncherExePath = Join-Path $PayloadRoot "TOS-Automation-Helper.exe"
@@ -138,6 +153,7 @@ $CleanupExePath = Join-Path $OutputRoot "TOS-Automation-Helper-Cleanup.exe"
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 internal static class Program
@@ -150,6 +166,8 @@ internal static class Program
             string appHome = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string nodeExe = Path.Combine(appHome, "node", "node.exe");
             string bootstrap = Path.Combine(appHome, "automation-launcher", "bootstrap.js");
+            string launcherServer = Path.Combine(appHome, "automation-launcher", "server.js");
+            string dpapiBridge = Path.Combine(appHome, "TOS-Automation-Helper-Dpapi.exe");
             string appRoot = Path.Combine(appHome, "automation-apps");
             string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TOS-Automation-Helper");
             string protocolUrl = FindProtocolUrl(args);
@@ -161,6 +179,14 @@ internal static class Program
             if (!File.Exists(bootstrap))
             {
                 throw new FileNotFoundException("Automation launcher bootstrap not found.", bootstrap);
+            }
+            if (!File.Exists(launcherServer))
+            {
+                throw new FileNotFoundException("Automation launcher server not found.", launcherServer);
+            }
+            if (!File.Exists(dpapiBridge))
+            {
+                throw new FileNotFoundException("Automation helper DPAPI bridge not found.", dpapiBridge);
             }
 
             if (string.IsNullOrWhiteSpace(protocolUrl))
@@ -219,12 +245,16 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                ex.Message,
-                "TOS Automation Helper",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error
-            );
+            WriteStartupError(ex);
+            if (ShouldNotify(args))
+            {
+                MessageBox.Show(
+                    ex.Message,
+                    "TOS Automation Helper",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+            }
             return 1;
         }
     }
@@ -338,6 +368,27 @@ internal static class Program
         }
 
         return true;
+    }
+
+    private static void WriteStartupError(Exception error)
+    {
+        try
+        {
+            string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TOS-Automation-Helper");
+            string logDir = Path.Combine(dataDir, "logs");
+            Directory.CreateDirectory(logDir);
+            string message = DateTimeOffset.Now.ToString("o")
+                + " Automation helper startup failed: "
+                + error.GetType().Name
+                + ": "
+                + error.Message
+                + Environment.NewLine;
+            File.AppendAllText(Path.Combine(logDir, "automation-helper-startup.log"), message, Encoding.UTF8);
+        }
+        catch
+        {
+            // Startup diagnostics must never keep the silent launcher alive.
+        }
     }
 }
 '@ | Set-Content -Path $LauncherSourcePath -Encoding ASCII
@@ -980,7 +1031,11 @@ $runtimeFiles = @(
   "*.local.json",
   "*.secret.local.json",
   "executor.secret*.json",
-  "temp-*.py"
+  "temp-*.py",
+  "*.test.js",
+  "*.test.mjs",
+  "*.spec.js",
+  "*.spec.mjs"
 )
 foreach ($pattern in $runtimeFiles) {
   Get-ChildItem -LiteralPath $PayloadRoot -Recurse -File -Force -Filter $pattern |
@@ -1104,6 +1159,7 @@ Section "$nsisAppName" SecMain
   Delete "`$INSTDIR\TOS-Automation-Helper-Payload.zip"
   Delete "`$INSTDIR\7za.exe"
   Delete "`$INSTDIR\TOS-Automation-Helper.exe"
+  Delete "`$INSTDIR\TOS-Automation-Helper-Dpapi.exe"
 
   DetailPrint "Verifying embedded automation helper payload..."
   IfFileExists "`$PLUGINSDIR\TOS-Automation-Helper-Payload.zip" +2 0
@@ -1139,6 +1195,12 @@ Section "$nsisAppName" SecMain
   IfFileExists "`$INSTDIR\node\node.exe" +2 0
     Goto install_incomplete
   IfFileExists "`$INSTDIR\automation-launcher\bootstrap.js" +2 0
+    Goto install_incomplete
+  IfFileExists "`$INSTDIR\automation-launcher\server.js" +2 0
+    Goto install_incomplete
+  IfFileExists "`$INSTDIR\automation-launcher\windows-dpapi-safe-storage.js" +2 0
+    Goto install_incomplete
+  IfFileExists "`$INSTDIR\TOS-Automation-Helper-Dpapi.exe" +2 0
     Goto install_incomplete
   IfFileExists "`$INSTDIR\automation-apps\registry.json" +2 0
     Goto install_incomplete

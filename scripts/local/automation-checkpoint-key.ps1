@@ -24,8 +24,19 @@ function Protect-TosLocalAutomationCheckpointSigningKey {
         throw "无法识别当前 Windows 用户，不能保护本机自动化 checkpoint 签名密钥。"
     }
 
+    $ownerSecurity = [System.IO.File]::GetAccessControl(
+        $Path,
+        [System.Security.AccessControl.AccessControlSections]::Owner
+    )
+    $currentOwner = $ownerSecurity.GetOwner([System.Security.Principal.SecurityIdentifier])
+    if (-not $currentOwner.Equals($currentUser)) {
+        throw "本机自动化 checkpoint 签名密钥不属于当前 Windows 用户，拒绝使用。"
+    }
+
     $security = New-Object System.Security.AccessControl.FileSecurity
-    $security.SetOwner($currentUser)
+    # The existing owner can always rewrite the DACL, but setting the owner field
+    # again requires WRITE_OWNER. Workspace ACLs commonly grant Modify without
+    # WRITE_OWNER, so preserve the already-verified owner instead of rewriting it.
     $security.SetAccessRuleProtection($true, $false)
     $allowedIdentities = @(
         $currentUser,

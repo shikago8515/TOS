@@ -94,6 +94,36 @@ class RunObserverPdfExclusionTests(unittest.IsolatedAsyncioTestCase):
             result,
         )
 
+    async def test_portal_device_hint_is_forwarded_inside_the_authenticated_owner_scope(self) -> None:
+        payload = run_observer_api.PortalRunEvent(
+            runId="run-1",
+            moduleId="shipping",
+            instanceId="tos-helper-local",
+            deviceId="device-a",
+            sequence=0,
+            type="run.started",
+            occurredAt=datetime.now(timezone.utc),
+            payload={"message": "started"},
+        )
+        scope = DataScope(
+            tenant_id="tenant-a",
+            user_id="user-a",
+            username="User A",
+            permissions=(),
+            visibility="tenant",
+        )
+        with (
+            patch.object(run_observer_api, "_require_owned_run", return_value={"module_id": "shipping"}),
+            patch.object(run_observer_api.bridge, "ingest_events", new=AsyncMock(return_value={"ok": True})) as ingest,
+        ):
+            result = await run_observer_api.write_portal_event(payload, scope)
+
+        self.assertEqual({"ok": True}, result)
+        event = ingest.await_args.args[0][0]
+        self.assertEqual("tenant-a", event["scope"]["tenantId"])
+        self.assertEqual("user-a", event["scope"]["ownerUserId"])
+        self.assertEqual("device-a", event["scope"]["deviceId"])
+
 
 if __name__ == "__main__":
     unittest.main()

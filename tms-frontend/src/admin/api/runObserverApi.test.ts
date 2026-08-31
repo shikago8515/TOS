@@ -1,29 +1,41 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { requestBackendJsonMock, buildBackendDownloadUrlMock } = vi.hoisted(() => ({
+const { requestBackendJsonMock, buildBackendDownloadUrlMock, buildBackendEventStreamUrlMock } = vi.hoisted(() => ({
   requestBackendJsonMock: vi.fn(),
   buildBackendDownloadUrlMock: vi.fn(),
+  buildBackendEventStreamUrlMock: vi.fn(),
 }))
 
 vi.mock('../../shared/api/backendClient', () => ({
   requestBackendJson: requestBackendJsonMock,
   buildBackendDownloadUrl: buildBackendDownloadUrlMock,
+  buildBackendEventStreamUrl: buildBackendEventStreamUrlMock,
 }))
 
 import {
+  askMonitorConversation,
+  askGlobalRunObserverAssistant,
   askRunObserverAssistant,
   buildRunObserverStreamUrl,
+  buildMonitorConversationTurnRunStreamUrl,
+  buildMonitorEvidenceErrorLogDownloadUrl,
+  buildMonitorEvidenceLogFileDownloadUrl,
   fetchRunObserverDetail,
   fetchRunObserverDaily,
   fetchRunObserverIncidents,
   fetchRunObserverRuns,
+  fetchMonitorAutomaticAnalysis,
+  fetchMonitorConversations,
   retryRunObserverAnalysis,
+  requestGlobalRunObserverEvidence,
+  startMonitorConversationTurnRun,
   updateRunBusinessFollowUp,
 } from './runObserverApi'
 
 beforeEach(() => {
   requestBackendJsonMock.mockReset()
   buildBackendDownloadUrlMock.mockReset()
+  buildBackendEventStreamUrlMock.mockReset()
 })
 
 describe('administrator run observer bridge client', () => {
@@ -86,6 +98,285 @@ describe('administrator run observer bridge client', () => {
       analysisId: 'answer-1',
       answer: 'The browser was closed.',
       evidenceReferences: ['log:12', 'event:run.failed'],
+    })
+  })
+
+  it('asks the global assistant with optional user, device, workspace, and date filters', async () => {
+    const canonicalRunKey = 'a'.repeat(64)
+    requestBackendJsonMock.mockResolvedValue({
+      ok: true,
+      answer: {
+        text: 'Jane 最近共有 2 次运行，其中 1 次需要关注。',
+        requiresDisambiguation: false,
+        requester: { userId: 'admin-a', name: 'Admin' },
+        subject: {
+          userId: 'user-jane', name: 'Jane', latestRunAt: '2026-08-28T01:00:00Z',
+          deviceIds: ['device-a'], workspaceIds: ['workspace-a'],
+        },
+        range: { start: '2026-08-21T00:00:00Z', end: '2026-08-28T00:00:00Z' },
+        summary: {
+          ok: true, tenantId: 'tenant-a', userId: 'user-jane', totalRuns: 2, failureRuns: 1,
+          statusCounts: { success: 1, failed: 1 },
+          topFailureModules: [{ moduleId: 'packing-list', count: 1 }],
+          recentFailures: [],
+        },
+        runs: [{
+          canonicalRunKey, sourceSystem: 'tos', environment: 'desktop', runId: 'run-1',
+          ownerUserId: 'user-jane', ownerName: 'Jane', deviceId: 'device-a',
+          workspaceId: 'workspace-a', moduleId: 'packing-list', status: 'failed',
+        }],
+        toolTrace: [
+          { tool: 'resolve_user', status: 'succeeded', count: 1 },
+          {
+            tool: 'request_run_evidence', status: 'fulfilled', requestId: 'evidence-1',
+            component: 'helper-runtime', canonicalRunKey, reason: '',
+          },
+          { tool: 'analyze_helper_evidence', status: 'succeeded', provider: 'rules' },
+        ],
+        dataSource: 'helper_log_evidence',
+        evidenceRequest: {
+          requestId: 'evidence-1', status: 'fulfilled', canonicalRunKey,
+          runId: 'run-1', component: 'electron.diagnostics', logScope: 'errors_only',
+          returnedBytes: 2048, hasMore: false,
+          errorLogExport: {
+            available: true, sourceId: 'electron.diagnostics', format: 'log',
+            errorOnly: true, lineCount: 3, sha256: '', expiresAt: '',
+          },
+        },
+        evidenceReferences: ['helper-runtime:12#sha256:abc'],
+        logFiles: [{
+          requestId: 'attachment-1', sourceId: 'automation.shipping-local-cache.err', status: 'fulfilled', reason: '',
+          filename: 'tos-shipping-local-cache.err-attachme.log', contentType: 'text/plain; charset=utf-8',
+          lineCount: 0, sizeBytes: 0,
+          sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', truncated: false,
+          redacted: true, expiresAt: '2099-08-30T08:10:00Z', authorizePath: '/ignored',
+        }],
+        analysis: {
+          answerId: 'answer-1', provider: 'deepseek', model: 'deepseek-v4-flash',
+          status: 'succeeded', durationMs: 842,
+          usage: { promptTokens: 31, completionTokens: 4, totalTokens: 35 },
+        },
+      },
+    })
+
+    const answer = await askGlobalRunObserverAssistant({
+      question: '  Jane 最近七天有什么错误  ',
+      userId: ' user-jane ',
+      deviceId: ' device-a ',
+      workspaceId: ' workspace-a ',
+      dateFrom: '2026-08-21T00:00:00.000Z',
+      dateTo: '2026-08-28T23:59:59.999Z',
+    })
+
+    expect(requestBackendJsonMock).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/api/admin/run-observer/assistant',
+      body: {
+        question: 'Jane 最近七天有什么错误',
+        userId: 'user-jane',
+        deviceId: 'device-a',
+        workspaceId: 'workspace-a',
+        dateFrom: '2026-08-21T00:00:00.000Z',
+        dateTo: '2026-08-28T23:59:59.999Z',
+      },
+      timeoutMs: 45_000,
+      backendTarget: 'local',
+    })
+    expect(answer).toMatchObject({
+      text: expect.stringContaining('Jane'),
+      requiresDisambiguation: false,
+      requester: { userId: 'admin-a', name: 'Admin' },
+      subject: { userId: 'user-jane', deviceIds: ['device-a'] },
+      summary: { ok: true, totalRuns: 2, failureRuns: 1, statusCounts: { failed: 1 } },
+      runs: [{ canonicalRunKey, deviceId: 'device-a', workspaceId: 'workspace-a' }],
+      toolTrace: [
+        { tool: 'resolve_user', count: 1, failureRuns: null },
+        {
+          tool: 'request_run_evidence', count: null, failureRuns: null,
+          requestId: 'evidence-1', component: 'helper-runtime', canonicalRunKey,
+        },
+        { tool: 'analyze_helper_evidence', count: null, failureRuns: null, provider: 'rules' },
+      ],
+      dataSource: 'helper_log_evidence',
+      evidenceRequest: {
+        requestId: 'evidence-1', component: 'electron.diagnostics', logScope: 'errors_only',
+        returnedBytes: 2048, hasMore: false,
+        errorLogExport: {
+          available: true, sourceId: 'electron.diagnostics', format: 'log',
+          errorOnly: true, lineCount: 3,
+        },
+      },
+      evidenceReferences: ['helper-runtime:12#sha256:abc'],
+      logFiles: [{
+        requestId: 'attachment-1', sourceId: 'automation.shipping-local-cache.err', status: 'fulfilled',
+        filename: 'tos-shipping-local-cache.err-attachme.log', lineCount: 0, sizeBytes: 0, redacted: true,
+      }],
+      analysis: {
+        answerId: 'answer-1', provider: 'deepseek', model: 'deepseek-v4-flash',
+        status: 'succeeded', durationMs: 842,
+        usage: { promptTokens: 31, completionTokens: 4, totalTokens: 35 },
+      },
+    })
+  })
+
+  it('omits empty global filters and bounds explicit evidence requests', async () => {
+    requestBackendJsonMock
+      .mockResolvedValueOnce({ ok: true, answer: { text: '没有找到匹配账号。', candidates: [] } })
+      .mockResolvedValueOnce({ ok: true, requestId: 'evidence-1', status: 'queued' })
+
+    await askGlobalRunObserverAssistant({ question: 'Jane 的运行情况', userId: ' ' })
+    await expect(requestGlobalRunObserverEvidence({
+      canonicalRunKey: 'A'.repeat(64),
+      userId: ' user-jane ',
+      purpose: ' investigate timeout ',
+      component: ' packing-list ',
+      query: ' timeout ',
+      maxLines: 5_000,
+      maxBytes: 2_000_000,
+    })).resolves.toEqual({ ok: true, requestId: 'evidence-1', status: 'queued', reason: '' })
+
+    expect(requestBackendJsonMock.mock.calls[0][0].body).toEqual({ question: 'Jane 的运行情况' })
+    expect(requestBackendJsonMock.mock.calls[1][0]).toEqual({
+      method: 'POST',
+      path: '/api/admin/run-observer/evidence-requests',
+      body: {
+        canonicalRunKey: 'a'.repeat(64),
+        userId: 'user-jane',
+        purpose: 'investigate timeout',
+        component: 'packing-list',
+        query: 'timeout',
+        maxLines: 500,
+        maxBytes: 262_144,
+      },
+      backendTarget: 'local',
+    })
+  })
+
+  it('keeps monitor conversations scoped by immutable subject user id', async () => {
+    requestBackendJsonMock.mockResolvedValue({
+      ok: true,
+      items: [{
+        conversationId: 'conversation-1', title: 'Jane · 管理员诊断',
+        subjectUserId: 'user-jane', status: 'active', turnCount: 2,
+      }],
+      total: 1,
+    })
+
+    const page = await fetchMonitorConversations({ subjectUserId: 'user-jane' })
+
+    expect(page.items[0]).toMatchObject({
+      conversationId: 'conversation-1', subjectUserId: 'user-jane', status: 'active',
+    })
+    expect(requestBackendJsonMock).toHaveBeenCalledWith({
+      path: '/api/admin/run-observer/monitor/conversations?subjectUserId=user-jane&includeArchived=false&page=1&pageSize=50',
+      backendTarget: 'local',
+    })
+  })
+
+  it('converts local monitor dates to timezone-aware boundaries for analysis and chat', async () => {
+    requestBackendJsonMock
+      .mockResolvedValueOnce({
+        ok: true, totalRuns: 3, failureRuns: 1,
+        dailyTrend: [{ date: '2026-08-21', totalRuns: 3, failureRuns: 1 }],
+        scannedRuns: 3, totalMatchingRuns: 3, truncated: false,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        conversation: { conversationId: 'conversation-1', status: 'active' },
+        userTurn: { turnId: 'turn-user', role: 'user', content: '最近错误', metadata: {} },
+        assistantTurn: { turnId: 'turn-ai', role: 'assistant', content: '有 1 次错误', metadata: {} },
+        answer: {
+          text: '有 1 次错误',
+          scope: { kind: 'all_users', tenantId: 'tenant-1' },
+          topUsers: [{
+            userId: 'user-jane', ownerName: 'Jane', totalRuns: 3, failureRuns: 1,
+            lastRunAt: '2026-08-29T01:00:00Z',
+          }],
+          runs: [], toolTrace: [],
+        },
+      })
+    const start = new Date(2026, 7, 21, 0, 0, 0, 0).toISOString()
+    const end = new Date(2026, 7, 29, 23, 59, 59, 999).toISOString()
+
+    await expect(fetchMonitorAutomaticAnalysis({
+      subjectUserId: 'user-jane', dateFrom: '2026-08-21', dateTo: '2026-08-29',
+    })).resolves.toMatchObject({
+      totalRuns: 3, failureRuns: 1, scannedRuns: 3, totalMatchingRuns: 3, truncated: false,
+    })
+    const chat = await askMonitorConversation('conversation-1', {
+      question: '最近错误', dateFrom: '2026-08-21', dateTo: '2026-08-29',
+    })
+
+    expect(requestBackendJsonMock.mock.calls[0][0].path).toContain(`dateFrom=${encodeURIComponent(start)}`)
+    expect(requestBackendJsonMock.mock.calls[0][0].path).toContain(`dateTo=${encodeURIComponent(end)}`)
+    expect(requestBackendJsonMock.mock.calls[1][0].body).toEqual({
+      question: '最近错误', dateFrom: start, dateTo: end,
+    })
+    expect(chat.answer).toMatchObject({
+      scope: { kind: 'all_users', tenantId: 'tenant-1' },
+      topUsers: [{ userId: 'user-jane', failureRuns: 1 }],
+    })
+  })
+
+  it('starts one durable monitor turn and builds the resumable SSE and error-log URLs', async () => {
+    requestBackendJsonMock.mockResolvedValue({
+      ok: true,
+      turnRun: {
+        turnRunId: 'turn-run-1', conversationId: 'conversation-1', status: 'queued',
+        createdAt: '2026-08-30T01:00:00Z', updatedAt: '2026-08-30T01:00:00Z',
+      },
+    })
+    buildBackendEventStreamUrlMock.mockResolvedValue('http://127.0.0.1:8000/turn-events')
+    buildBackendDownloadUrlMock.mockResolvedValue('http://127.0.0.1:8000/error-log')
+
+    await expect(startMonitorConversationTurnRun('conversation-1', {
+      question: ' 获取错误日志 ', dateFrom: '2026-08-21', dateTo: '2026-08-29',
+    })).resolves.toMatchObject({
+      ok: true,
+      turnRun: { turnRunId: 'turn-run-1', status: 'queued' },
+    })
+    await expect(buildMonitorConversationTurnRunStreamUrl(
+      'conversation-1', 'turn-run-1', 12,
+    )).resolves.toBe('http://127.0.0.1:8000/turn-events')
+    await expect(buildMonitorEvidenceErrorLogDownloadUrl(
+      'user-jane', 'evidence-1',
+    )).resolves.toBe('http://127.0.0.1:8000/error-log')
+    await expect(buildMonitorEvidenceLogFileDownloadUrl(
+      'user-jane', 'attachment-1',
+    )).resolves.toBe('http://127.0.0.1:8000/error-log')
+
+    expect(requestBackendJsonMock).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'POST',
+      path: '/api/admin/run-observer/monitor/conversations/conversation-1/turn-runs',
+      body: expect.objectContaining({ question: '获取错误日志' }),
+      backendTarget: 'local',
+    }))
+    expect(buildBackendEventStreamUrlMock).toHaveBeenCalledWith(
+      '/api/admin/run-observer/monitor/conversations/conversation-1/turn-runs/turn-run-1/events?afterSeq=12',
+      'local',
+    )
+    expect(buildBackendDownloadUrlMock).toHaveBeenCalledWith(
+      '/api/admin/run-observer/monitor/users/user-jane/evidence-requests/evidence-1/error-log',
+      'local',
+    )
+    expect(buildBackendDownloadUrlMock).toHaveBeenCalledWith(
+      '/api/admin/run-observer/monitor/users/user-jane/evidence-requests/attachment-1/log-file',
+      'local',
+    )
+  })
+
+  it('preserves rejected evidence reasons instead of defaulting them to queued', async () => {
+    requestBackendJsonMock.mockResolvedValue({ ok: false, reason: 'run_not_found' })
+
+    await expect(requestGlobalRunObserverEvidence({
+      canonicalRunKey: 'a'.repeat(64),
+      purpose: 'investigate timeout',
+      component: 'packing-list',
+    })).resolves.toEqual({
+      ok: false,
+      requestId: '',
+      status: 'rejected',
+      reason: 'run_not_found',
     })
   })
 

@@ -16,7 +16,12 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from api import run_observer_api  # noqa: E402
 from modules.run_observer_bridge.incident_codec import IncidentKey, encode_incident_id  # noqa: E402
-from utils.request_identity import DataScope, require_admin_data_scope  # noqa: E402
+from utils.request_identity import (  # noqa: E402
+    DataScope,
+    require_admin_data_scope,
+    require_run_evidence_data_scope,
+    require_run_monitor_data_scope,
+)
 
 
 TENANT_ID = "tenant-a"
@@ -115,6 +120,8 @@ class RunObserverSourceInvestigationApiTests(unittest.TestCase):
         self.app = FastAPI()
         self.app.include_router(run_observer_api.router, prefix="/api")
         self.app.dependency_overrides[require_admin_data_scope] = lambda: TENANT_SCOPE
+        self.app.dependency_overrides[require_run_monitor_data_scope] = lambda: TENANT_SCOPE
+        self.app.dependency_overrides[require_run_evidence_data_scope] = lambda: TENANT_SCOPE
         self.client = TestClient(self.app)
 
     def tearDown(self) -> None:
@@ -260,6 +267,8 @@ class RunObserverSourceInvestigationApiTests(unittest.TestCase):
     def test_global_run_filter_derives_trusted_scope_from_canonical_run(self) -> None:
         canonical_run_key = "a" * 64
         self.app.dependency_overrides[require_admin_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_monitor_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_evidence_data_scope] = lambda: GLOBAL_SCOPE
         self.bridge.get_run_by_key.return_value = {
             "ok": True,
             "run": {
@@ -289,6 +298,8 @@ class RunObserverSourceInvestigationApiTests(unittest.TestCase):
     def test_incident_filter_derives_scope_from_signed_incident_id(self) -> None:
         fingerprint = "b" * 64
         self.app.dependency_overrides[require_admin_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_monitor_data_scope] = lambda: GLOBAL_SCOPE
+        self.app.dependency_overrides[require_run_evidence_data_scope] = lambda: GLOBAL_SCOPE
         key = IncidentKey(
             "tos backend", "production/cn", "tenant", OTHER_TENANT_ID, fingerprint
         )

@@ -6,10 +6,12 @@ import { normalizeSampleCheckpointConfig } from "./checkpoint.mjs";
 import { assertValidSampleAutomationWorkbookRows } from "./workbook.mjs";
 
 export function prepareSampleAutomationRequest(body, deps) {
-  const workbook = prepareSampleAutomationWorkbook(body, deps);
   const credentials = deps.resolveCredentials(body);
   const headless = deps.resolveRunHeadless(body);
   const inputFileName = deps.normalizeUploadFileName(body);
+  const poRows = normalizeSamplePdfPoRows(deps.extractPoRowsFromWorkbookPayload(body, {
+    isXinlongtaiWorkbook: false,
+  }));
   const downloadPreviewPdf = deps.shouldDownloadPreviewPdf(body);
   const previewPdfDownloadRootDirectory = downloadPreviewPdf
     ? deps.resolveShippingPreviewPdfDownloadDirectory(body, "VENT")
@@ -28,10 +30,9 @@ export function prepareSampleAutomationRequest(body, deps) {
     inputMode: String(body?.inputMode || "").trim() === "pdf-summary"
       ? "pdf-summary"
       : SAMPLE_AUTOMATION_INPUT_MODE,
-    poRows: workbook.poRows,
+    poRows,
     previewPdfDownloadDirectory,
     previewPdfDownloadRootDirectory,
-    validation: workbook.validation,
   };
 }
 

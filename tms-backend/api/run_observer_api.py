@@ -1,18 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 from datetime import date, datetime, timezone
 from typing import Any, Literal
 from urllib.parse import quote
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path as ApiPath, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from modules.run_observer_bridge.client import RunObserverBridgeClient
 from modules.run_observer_bridge.artifact_evidence import (
     load_artifact_analysis_preview,
     trusted_artifact_payload,
@@ -30,6 +31,7 @@ from modules.run_observer_bridge.incident_codec import (
 )
 from modules.run_observer_bridge.incident_reporter import BackendIncidentReporter
 from modules.run_observer_bridge.review_notification import publish_source_review_ready
+from modules.run_observer_bridge.runtime import bridge
 from modules.run_observer_bridge.trace_dto import sanitize_agent_traces
 from modules.run_observer_bridge.source_agent_contracts import (
     SourceAgentRegistration,
@@ -52,11 +54,23 @@ from modules.run_observer_bridge.source_agent_authorization import (
 from api.run_observer_knowledge_api import build_knowledge_admin_router
 from utils.minio_storage import get_object_response
 from utils.mysql_store import get_automation_run, get_automation_run_file
-from utils.request_identity import DataScope, require_admin_data_scope, require_portal_data_scope
+from utils.request_identity import (
+    DataScope,
+    RUN_MONITOR_EVIDENCE_PERMISSION,
+    require_admin_data_scope,
+    require_portal_data_scope,
+    require_run_evidence_data_scope,
+    require_run_monitor_data_scope,
+)
+from modules.run_observer_bridge.helper_token_identity import (
+    HELPER_EVIDENCE_SUBMIT_SCOPE,
+    HELPER_POLL_SCOPE,
+    HelperIdentity,
+    require_helper_identity,
+)
 
 
 router = APIRouter(tags=["Run Observer Bridge"])
-bridge = RunObserverBridgeClient()
 router.include_router(build_knowledge_admin_router(bridge))
 helper_evidence_bridge = HelperEvidenceBridge(bridge)
 backend_incident_reporter = BackendIncidentReporter(bridge)
@@ -66,6 +80,54 @@ ALLOWED_EVENT_TYPES = {
     "run.interrupted", "run.canceled",
 }
 SOURCE_AGENT_PROXY_BODY_LIMIT = 262_144
+ERROR_LOG_EXPORT_MAX_BYTES = 2_097_152
+LOG_FILE_EXPORT_MAX_BYTES = 20 * 1024 * 1024
+ERROR_LOG_EXPORT_FILENAME_PATTERN = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.log$"
+)
+ERROR_LOG_EXPORT_AUTOMATION_SOURCE_PATTERN = re.compile(
+    r"^automation\.([A-Za-z0-9][A-Za-z0-9._-]{0,95})$"
+)
+ERROR_LOG_EXPORT_ERROR_DETAILS = {
+    400: "错误日志导出请求无效。",
+    403: "当前账号无权导出该错误日志。",
+    404: "错误日志证据不存在。",
+    409: "错误日志证据当前不可导出。",
+    410: "错误日志证据已过期。",
+    503: "错误日志导出服务暂时不可用。",
+}
+LOG_FILE_EXPORT_AUTOMATION_SOURCE_PATTERN = re.compile(
+    r"^automation\.[A-Za-z0-9][A-Za-z0-9._-]{0,95}$"
+)
+LOG_FILE_EXPORT_DYNAMIC_SOURCE_PATTERN = re.compile(
+    r"^automation\.local-log-([a-f0-9]{64})$"
+)
+LOG_FILE_EXPORT_OPAQUE_FILENAME_PATTERN = re.compile(
+    r"^tos-log-[a-f0-9]{64}\.log$"
+)
+LOG_FILE_EXPORT_FIELDS = frozenset(
+    {
+        "requestId",
+        "filename",
+        "content",
+        "contentType",
+        "lineCount",
+        "sizeBytes",
+        "sha256",
+        "expiresAt",
+        "sourceId",
+        "truncated",
+        "redacted",
+    }
+)
+LOG_FILE_EXPORT_ERROR_DETAILS = {
+    400: "日志附件导出请求无效。",
+    403: "当前账号无权导出该日志附件。",
+    404: "日志附件证据不存在。",
+    409: "日志附件证据当前不可导出。",
+    410: "日志附件证据已过期。",
+    503: "日志附件导出服务暂时不可用。",
+}
 
 
 class PortalRunEvent(BaseModel):
@@ -74,6 +136,7 @@ class PortalRunEvent(BaseModel):
     moduleId: str = Field(default="", max_length=128)
     attemptId: str = Field(default="", max_length=128)
     instanceId: str = Field(min_length=1, max_length=128)
+    deviceId: str = Field(default="", max_length=128)
     sequence: int = Field(ge=0)
     type: str = Field(min_length=1, max_length=40)
     occurredAt: datetime
@@ -83,6 +146,65 @@ class PortalRunEvent(BaseModel):
 
 class AssistantQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+
+
+class GlobalMonitorQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=2000)
+    userId: str = Field(default="", max_length=128)
+    deviceId: str = Field(default="", max_length=128)
+    workspaceId: str = Field(default="", max_length=128)
+    dateFrom: datetime | None = None
+    dateTo: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "GlobalMonitorQuestion":
+        if any(value is not None and value.tzinfo is None for value in (self.dateFrom, self.dateTo)):
+            raise ValueError("monitor dates must include a timezone")
+        if self.dateFrom and self.dateTo and self.dateFrom > self.dateTo:
+            raise ValueError("dateFrom must not be after dateTo")
+        return self
+
+
+class MonitorConversationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subjectUserId: str | None = Field(default=None, max_length=128)
+    title: str = Field(default="", max_length=256)
+
+
+class MonitorConversationAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=2000)
+    deviceId: str = Field(default="", max_length=128)
+    workspaceId: str = Field(default="", max_length=128)
+    dateFrom: datetime | None = None
+    dateTo: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "MonitorConversationAsk":
+        if any(
+            value is not None and value.tzinfo is None
+            for value in (self.dateFrom, self.dateTo)
+        ):
+            raise ValueError("monitor dates must include a timezone")
+        if self.dateFrom and self.dateTo and self.dateFrom > self.dateTo:
+            raise ValueError("dateFrom must not be after dateTo")
+        return self
+
+
+class GlobalMonitorEvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    canonicalRunKey: str = Field(pattern=r"^[a-f0-9]{64}$")
+    userId: str = Field(default="", max_length=128)
+    purpose: str = Field(min_length=1, max_length=256)
+    component: str = Field(min_length=1, max_length=128)
+    query: str = Field(default="", max_length=512)
+    maxLines: int = Field(default=500, ge=1, le=500)
+    maxBytes: int = Field(default=262_144, ge=4096, le=262_144)
 
 
 class BusinessFollowUpRequest(BaseModel):
@@ -203,6 +325,215 @@ async def close_run_observer_bridge() -> None:
 
 def _owner_scope(scope: DataScope) -> DataScope:
     return scope.for_owner_data()
+
+
+def _trusted_monitor_identity(scope: DataScope) -> tuple[str, str, str]:
+    tenant_id = scope.tenant_id or os.getenv(
+        "RUN_OBSERVER_LEGACY_TENANT_ID", "legacy-local"
+    ).strip()
+    if not tenant_id:
+        raise HTTPException(status_code=503, detail="本机监控租户标识尚未配置。")
+    return (
+        tenant_id,
+        scope.user_id or "legacy-local-admin",
+        scope.username,
+    )
+
+
+def _safe_error_log_export_error(exc: HTTPException) -> HTTPException:
+    status_code = (
+        exc.status_code if exc.status_code in {400, 403, 404, 409, 410} else 503
+    )
+    return HTTPException(
+        status_code=status_code,
+        detail=ERROR_LOG_EXPORT_ERROR_DETAILS[status_code],
+    )
+
+
+def _is_allowed_error_log_export_source(source_id: Any) -> bool:
+    if source_id == "electron.diagnostics":
+        return True
+    if not isinstance(source_id, str) or source_id == "automation.launcher":
+        return False
+    return ERROR_LOG_EXPORT_AUTOMATION_SOURCE_PATTERN.fullmatch(source_id) is not None
+
+
+def _validated_error_log_export(payload: Any) -> tuple[str, bytes]:
+    if not isinstance(payload, dict):
+        raise ValueError("invalid_error_log_export")
+    export = payload.get("export")
+    if payload.get("ok") is not True or not isinstance(export, dict):
+        raise ValueError("invalid_error_log_export")
+
+    filename = export.get("filename")
+    content = export.get("content")
+    content_type = export.get("contentType")
+    line_count = export.get("lineCount")
+    content_sha256 = export.get("sha256")
+    expires_at = export.get("expiresAt")
+    if (
+        not isinstance(filename, str)
+        or filename != os.path.basename(filename)
+        or "/" in filename
+        or "\\" in filename
+        or ".." in filename
+        or ERROR_LOG_EXPORT_FILENAME_PATTERN.fullmatch(filename) is None
+        or not isinstance(content, str)
+        or "\0" in content
+        or content_type != "text/plain; charset=utf-8"
+        or not isinstance(line_count, int)
+        or isinstance(line_count, bool)
+        or not 0 <= line_count <= 5_000
+        or not isinstance(content_sha256, str)
+        or re.fullmatch(r"[a-f0-9]{64}", content_sha256) is None
+        or not isinstance(expires_at, str)
+        or not expires_at
+        or len(expires_at) > 64
+        or not _is_allowed_error_log_export_source(export.get("sourceId"))
+        or export.get("errorOnly") is not True
+    ):
+        raise ValueError("invalid_error_log_export")
+
+    encoded = content.encode("utf-8")
+    if len(encoded) > ERROR_LOG_EXPORT_MAX_BYTES:
+        raise ValueError("error_log_export_too_large")
+    if hashlib.sha256(encoded).hexdigest() != content_sha256:
+        raise ValueError("error_log_export_integrity_mismatch")
+    return filename, encoded
+
+
+def _safe_log_file_export_error(exc: HTTPException) -> HTTPException:
+    status_code = (
+        exc.status_code if exc.status_code in {400, 403, 404, 409, 410} else 503
+    )
+    return HTTPException(
+        status_code=status_code,
+        detail=LOG_FILE_EXPORT_ERROR_DETAILS[status_code],
+    )
+
+
+def _is_allowed_log_file_export_source(source_id: Any) -> bool:
+    return (
+        isinstance(source_id, str)
+        and LOG_FILE_EXPORT_AUTOMATION_SOURCE_PATTERN.fullmatch(source_id) is not None
+    )
+
+
+def _validated_log_file_basename(
+    value: Any, *, source_id: str, request_id: str
+) -> str:
+    filename = value if isinstance(value, str) else ""
+    legacy_filename = (
+        f"tos-{source_id.removeprefix('automation.')[:96]}-{request_id[:8]}.log"
+    )
+    if filename == legacy_filename:
+        return filename
+    if (
+        not filename
+        or len(filename) > 160
+        or filename != filename.strip()
+        or filename != os.path.basename(filename)
+        or not filename.lower().endswith(".log")
+        or filename.endswith((".", " "))
+        or filename in {".", ".."}
+        or any(
+            ord(character) < 32
+            or ord(character) == 127
+            or character in '<>:"/\\|?*'
+            for character in filename
+        )
+    ):
+        raise ValueError("invalid_log_file_export_filename")
+    dynamic = LOG_FILE_EXPORT_DYNAMIC_SOURCE_PATTERN.fullmatch(source_id)
+    if dynamic is not None:
+        digest = hashlib.sha256(filename.encode("utf-8")).hexdigest()
+        if (
+            digest != dynamic.group(1)
+            and LOG_FILE_EXPORT_OPAQUE_FILENAME_PATTERN.fullmatch(filename) is None
+        ):
+            raise ValueError("invalid_log_file_export_filename")
+    return filename
+
+
+def _validated_log_file_export(
+    payload: Any, *, expected_request_id: str
+) -> tuple[str, bytes, bool]:
+    if not isinstance(payload, dict):
+        raise ValueError("invalid_log_file_export")
+    export = payload.get("export")
+    if (
+        payload.get("ok") is not True
+        or not isinstance(export, dict)
+        or frozenset(export) != LOG_FILE_EXPORT_FIELDS
+    ):
+        raise ValueError("invalid_log_file_export")
+
+    filename = export.get("filename")
+    source_id = export.get("sourceId")
+    content = export.get("content")
+    line_count = export.get("lineCount")
+    size_bytes = export.get("sizeBytes")
+    content_sha256 = export.get("sha256")
+    expires_at = export.get("expiresAt")
+    truncated = export.get("truncated")
+    if (
+        export.get("requestId") != expected_request_id
+        or not isinstance(content, str)
+        or "\0" in content
+        or export.get("contentType") != "text/plain; charset=utf-8"
+        or not isinstance(line_count, int)
+        or isinstance(line_count, bool)
+        or not 0 <= line_count <= 10_000_000
+        or not isinstance(size_bytes, int)
+        or isinstance(size_bytes, bool)
+        or not 0 <= size_bytes <= LOG_FILE_EXPORT_MAX_BYTES
+        or not isinstance(content_sha256, str)
+        or re.fullmatch(r"[a-f0-9]{64}", content_sha256) is None
+        or not isinstance(expires_at, str)
+        or not expires_at
+        or len(expires_at) > 64
+        or not _is_allowed_log_file_export_source(source_id)
+        or not isinstance(truncated, bool)
+        or export.get("redacted") is not True
+    ):
+        raise ValueError("invalid_log_file_export")
+
+    filename = _validated_log_file_basename(
+        filename,
+        source_id=str(source_id),
+        request_id=expected_request_id,
+    )
+
+    try:
+        expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("invalid_log_file_export_expiry") from exc
+    if expiry.tzinfo is None or expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+        raise ValueError("invalid_log_file_export_expiry")
+
+    encoded = content.encode("utf-8")
+    if len(encoded) > LOG_FILE_EXPORT_MAX_BYTES or size_bytes != len(encoded):
+        raise ValueError("invalid_log_file_export_size")
+    if len(content.splitlines()) != line_count:
+        raise ValueError("invalid_log_file_export_line_count")
+    if hashlib.sha256(encoded).hexdigest() != content_sha256:
+        raise ValueError("invalid_log_file_export_integrity")
+    return filename, encoded, truncated
+
+
+def _hardened_attachment_content_disposition(filename: str) -> str:
+    ascii_filename = filename.encode("ascii", "ignore").decode("ascii").strip()
+    ascii_filename = re.sub(r"[^A-Za-z0-9._ -]+", "-", ascii_filename)
+    if (
+        not ascii_filename
+        or not ascii_filename.lower().endswith(".log")
+        or ascii_filename.startswith(".")
+    ):
+        ascii_filename = "tos-log.log"
+    return (
+        f'attachment; filename="{ascii_filename}"; '
+        f"filename*=UTF-8''{quote(filename, safe='')}"
+    )
 
 
 def _require_platform_model_config_scope(scope: DataScope) -> None:
@@ -649,10 +980,11 @@ async def _read_scoped_source_investigation(
 @router.post("/run-observer/helpers/register")
 async def register_evidence_helper(
     payload: HelperRegistrationRequest,
-    scope: DataScope = Depends(require_portal_data_scope),
+    identity: HelperIdentity = Depends(require_helper_identity),
 ) -> dict[str, Any]:
+    identity.require_scope(HELPER_POLL_SCOPE)
     try:
-        return await helper_evidence_bridge.register(payload, scope)
+        return await helper_evidence_bridge.register(payload, identity)
     except HTTPException as exc:
         if exc.status_code == 503 and exc.detail == "运行监控服务尚未配置。":
             # 运行证据服务是可选能力。未部署时向网页明确返回 disabled，
@@ -669,17 +1001,20 @@ async def register_evidence_helper(
 async def poll_evidence_requests(
     instanceId: str = Query(..., min_length=1, max_length=128),
     waitSeconds: float = Query(25.0, ge=0, le=25),
-    scope: DataScope = Depends(require_portal_data_scope),
+    identity: HelperIdentity = Depends(require_helper_identity),
 ) -> dict[str, Any]:
-    return await helper_evidence_bridge.poll(instanceId, waitSeconds, scope)
+    identity.require_scope(HELPER_POLL_SCOPE)
+    return await helper_evidence_bridge.poll(instanceId, waitSeconds, identity)
 
 
 @router.post("/run-observer/evidence-responses")
 async def write_evidence_response(
     payload: EvidenceResponseRequest,
-    scope: DataScope = Depends(require_portal_data_scope),
+    instanceId: str = Query(..., min_length=1, max_length=128),
+    identity: HelperIdentity = Depends(require_helper_identity),
 ) -> dict[str, Any]:
-    return await helper_evidence_bridge.respond(payload, scope)
+    identity.require_scope(HELPER_EVIDENCE_SUBMIT_SCOPE)
+    return await helper_evidence_bridge.respond(instanceId, payload, identity)
 
 
 @router.post("/run-observer/events")
@@ -732,6 +1067,9 @@ async def write_portal_event(
             "organizationId": "",
             "ownerUserId": scope.user_id or "",
             "ownerName": scope.username,
+            # This remains an untrusted hint until Run Observer resolves it
+            # against the authenticated Helper registration for this owner.
+            "deviceId": payload.deviceId,
         },
         "sequence": payload.sequence,
         "type": payload.type,
@@ -912,7 +1250,7 @@ async def read_admin_incidents(
     keyword: str = Query("", max_length=128),
     dateFrom: str = Query("", max_length=64),
     dateTo: str = Query("", max_length=64),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     query: dict[str, Any] = {
         "page": page,
@@ -941,7 +1279,7 @@ async def read_admin_incidents(
 @router.get("/admin/run-observer/incidents/{incident_id}")
 async def read_admin_incident_detail(
     incident_id: str,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     _, payload = await _read_scoped_incident(incident_id, scope)
     return _adapt_incident_detail(payload, _incident_codec_secret())
@@ -970,7 +1308,7 @@ async def reanalyze_admin_incident(
 async def ask_admin_incident_assistant(
     incident_id: str,
     payload: AssistantQuestion,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
 ) -> dict[str, Any]:
     question = payload.question.strip()
     if not question:
@@ -1268,7 +1606,7 @@ async def read_admin_source_investigations(
     fingerprint: str = Query("", max_length=256),
     dateFrom: str = Query("", max_length=64),
     dateTo: str = Query("", max_length=64),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     query: dict[str, Any] = {
         "page": page,
@@ -1327,7 +1665,7 @@ async def read_admin_source_investigations(
 async def project_admin_run_source_investigation(
     payload: SourceInvestigationProjectionRequest,
     canonical_run_key: str = ApiPath(pattern=r"^[a-f0-9]{64}$"),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
 ) -> dict[str, Any]:
     # The canonical key is resolved against Observer and checked against the
     # authenticated administrator scope before any job is created. Browser
@@ -1347,7 +1685,7 @@ async def project_admin_run_source_investigation(
 async def project_admin_incident_source_investigation(
     payload: SourceInvestigationProjectionRequest,
     incident_id: str,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
 ) -> dict[str, Any]:
     # Signed incidentId is decoded and re-read from Observer; no caller-defined
     # scope is forwarded to the projector.
@@ -1370,7 +1708,7 @@ async def project_admin_incident_source_investigation(
 @router.get("/admin/run-observer/source-investigations/{job_id}")
 async def read_admin_source_investigation_detail(
     job_id: str,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     payload = await _read_scoped_source_investigation(job_id, scope)
     events = payload.get("events")
@@ -1388,7 +1726,7 @@ async def read_admin_source_investigation_detail(
 @router.post("/admin/run-observer/source-investigations/{job_id}/cancel")
 async def cancel_admin_source_investigation(
     job_id: str,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
 ) -> dict[str, Any]:
     await _read_scoped_source_investigation(job_id, scope)
     payload = await bridge.cancel_source_investigation(job_id)
@@ -1402,7 +1740,7 @@ async def cancel_admin_source_investigation(
 @router.post("/admin/run-observer/source-investigations/{job_id}/retry")
 async def retry_admin_source_investigation(
     job_id: str,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
 ) -> dict[str, Any]:
     await _read_scoped_source_investigation(job_id, scope)
     payload = await bridge.retry_source_investigation(job_id)
@@ -1441,23 +1779,35 @@ async def read_admin_runs(
     pageSize: int = Query(20, ge=1, le=100),
     status: str = Query(""),
     sourceSystem: str = Query(""),
+    environment: str = Query("", max_length=64),
     moduleId: str = Query(""),
     outcomeCategory: str = Query(""),
     businessStatus: str = Query(""),
     keyword: str = Query(""),
+    ownerUserId: str = Query("", max_length=128),
+    ownerName: str = Query("", max_length=128),
+    instanceId: str = Query("", max_length=128),
+    deviceId: str = Query("", max_length=128),
+    workspaceId: str = Query("", max_length=128),
     dateFrom: str = Query(""),
     dateTo: str = Query(""),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     query: dict[str, Any] = {
         "page": page,
         "pageSize": pageSize,
         "status": status,
         "sourceSystem": sourceSystem,
+        "environment": environment,
         "moduleId": moduleId,
         "outcomeCategory": outcomeCategory,
         "businessStatus": businessStatus,
         "keyword": keyword,
+        "ownerUserId": ownerUserId,
+        "ownerName": ownerName,
+        "instanceId": instanceId,
+        "deviceId": deviceId,
+        "workspaceId": workspaceId,
         "dateFrom": dateFrom,
         "dateTo": dateTo,
     }
@@ -1466,12 +1816,378 @@ async def read_admin_runs(
     return await bridge.list_runs(query)
 
 
+@router.post("/admin/run-observer/assistant")
+async def ask_global_run_monitor_assistant(
+    payload: GlobalMonitorQuestion,
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="请输入要查询的用户运行情况。")
+    tenant_id = scope.tenant_id or os.getenv(
+        "RUN_OBSERVER_LEGACY_TENANT_ID", "legacy-local"
+    ).strip()
+    if not tenant_id:
+        raise HTTPException(status_code=503, detail="本机监控租户标识尚未配置。")
+    return await bridge.answer_global_monitor(
+        {
+            "tenantId": tenant_id,
+            "requesterUserId": scope.user_id or "legacy-local-admin",
+            "requesterName": scope.username,
+            "question": question,
+            "userId": payload.userId.strip(),
+            "deviceId": payload.deviceId.strip(),
+            "workspaceId": payload.workspaceId.strip(),
+            "dateFrom": payload.dateFrom.astimezone(timezone.utc).isoformat()
+            if payload.dateFrom
+            else "",
+            "dateTo": payload.dateTo.astimezone(timezone.utc).isoformat()
+            if payload.dateTo
+            else "",
+        }
+    )
+
+
+@router.get("/admin/run-observer/monitor/analysis")
+async def read_global_run_monitor_analysis(
+    subjectUserId: str = Query("", max_length=128),
+    deviceId: str = Query("", max_length=128),
+    workspaceId: str = Query("", max_length=128),
+    dateFrom: datetime | None = Query(None),
+    dateTo: datetime | None = Query(None),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    if any(value is not None and value.tzinfo is None for value in (dateFrom, dateTo)):
+        raise HTTPException(status_code=400, detail="monitor dates must include a timezone")
+    if dateFrom and dateTo and dateFrom > dateTo:
+        raise HTTPException(status_code=400, detail="dateFrom must not be after dateTo")
+    tenant_id, _, _ = _trusted_monitor_identity(scope)
+    return await bridge.analyze_global_monitor(
+        {
+            "tenantId": tenant_id,
+            "subjectUserId": subjectUserId.strip(),
+            "deviceId": deviceId.strip(),
+            "workspaceId": workspaceId.strip(),
+            "dateFrom": dateFrom.astimezone(timezone.utc).isoformat()
+            if dateFrom
+            else "",
+            "dateTo": dateTo.astimezone(timezone.utc).isoformat() if dateTo else "",
+        }
+    )
+
+
+@router.get("/admin/run-observer/monitor/conversations")
+async def read_monitor_conversations(
+    subjectUserId: str = Query("", max_length=128),
+    includeArchived: bool = Query(False),
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(50, ge=1, le=100),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    tenant_id, requester_user_id, _ = _trusted_monitor_identity(scope)
+    return await bridge.list_monitor_conversations(
+        {
+            "tenantId": tenant_id,
+            "requesterUserId": requester_user_id,
+            "subjectUserId": subjectUserId.strip(),
+            "includeArchived": includeArchived,
+            "page": page,
+            "pageSize": pageSize,
+        }
+    )
+
+
+@router.post("/admin/run-observer/monitor/conversations")
+async def create_monitor_conversation(
+    payload: MonitorConversationCreate,
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    tenant_id, requester_user_id, requester_name = _trusted_monitor_identity(scope)
+    return await bridge.create_monitor_conversation(
+        {
+            "tenantId": tenant_id,
+            "requesterUserId": requester_user_id,
+            "requesterName": requester_name,
+            "subjectUserId": (payload.subjectUserId or "").strip(),
+            "title": payload.title.strip(),
+        }
+    )
+
+
+@router.post("/admin/run-observer/monitor/conversations/{conversation_id}:archive")
+async def archive_monitor_conversation(
+    conversation_id: UUID,
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    tenant_id, requester_user_id, _ = _trusted_monitor_identity(scope)
+    return await bridge.archive_monitor_conversation(
+        str(conversation_id),
+        {
+            "tenantId": tenant_id,
+            "requesterUserId": requester_user_id,
+        },
+    )
+
+
+@router.get("/admin/run-observer/monitor/conversations/{conversation_id}/turns")
+async def read_monitor_conversation_turns(
+    conversation_id: UUID,
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(100, ge=1, le=200),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    tenant_id, requester_user_id, _ = _trusted_monitor_identity(scope)
+    return await bridge.list_monitor_conversation_turns(
+        str(conversation_id),
+        {
+            "tenantId": tenant_id,
+            "requesterUserId": requester_user_id,
+            "page": page,
+            "pageSize": pageSize,
+        },
+    )
+
+
+@router.post(
+    "/admin/run-observer/monitor/conversations/{conversation_id}/turns:ask"
+)
+async def ask_monitor_conversation(
+    payload: MonitorConversationAsk,
+    conversation_id: UUID,
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    tenant_id, requester_user_id, requester_name = _trusted_monitor_identity(scope)
+    return await bridge.ask_monitor_conversation(
+        str(conversation_id),
+        {
+            "tenantId": tenant_id,
+            "requesterUserId": requester_user_id,
+            "requesterName": requester_name,
+            # 只能由可信身份范围推导，浏览器请求模型不暴露此字段。
+            "allowEvidence": (
+                scope.is_legacy_all
+                or RUN_MONITOR_EVIDENCE_PERMISSION in scope.permissions
+            ),
+            "question": payload.question.strip(),
+            "deviceId": payload.deviceId.strip(),
+            "workspaceId": payload.workspaceId.strip(),
+            "dateFrom": payload.dateFrom.astimezone(timezone.utc).isoformat()
+            if payload.dateFrom
+            else "",
+            "dateTo": payload.dateTo.astimezone(timezone.utc).isoformat()
+            if payload.dateTo
+            else "",
+        },
+    )
+
+
+@router.post(
+    "/admin/run-observer/monitor/conversations/{conversation_id}/turn-runs",
+    status_code=202,
+)
+async def start_monitor_conversation_turn_run(
+    payload: MonitorConversationAsk,
+    conversation_id: UUID,
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> dict[str, Any]:
+    tenant_id, requester_user_id, requester_name = _trusted_monitor_identity(scope)
+    return await bridge.start_monitor_conversation_turn_run(
+        str(conversation_id),
+        {
+            "tenantId": tenant_id,
+            "requesterUserId": requester_user_id,
+            "requesterName": requester_name,
+            # 浏览器只能提交问题与筛选条件，证据权限始终由可信身份决定。
+            "allowEvidence": (
+                scope.is_legacy_all
+                or RUN_MONITOR_EVIDENCE_PERMISSION in scope.permissions
+            ),
+            "question": payload.question.strip(),
+            "deviceId": payload.deviceId.strip(),
+            "workspaceId": payload.workspaceId.strip(),
+            "dateFrom": payload.dateFrom.astimezone(timezone.utc).isoformat()
+            if payload.dateFrom
+            else "",
+            "dateTo": payload.dateTo.astimezone(timezone.utc).isoformat()
+            if payload.dateTo
+            else "",
+        },
+    )
+
+
+@router.get(
+    "/admin/run-observer/monitor/conversations/{conversation_id}"
+    "/turn-runs/{turn_run_id}/events"
+)
+async def stream_monitor_conversation_turn_run_events(
+    conversation_id: UUID,
+    turn_run_id: UUID,
+    afterSeq: int = Query(0, ge=0),
+    last_event_id: str | None = Header(
+        default=None, alias="Last-Event-ID", max_length=512
+    ),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
+) -> StreamingResponse:
+    tenant_id, requester_user_id, _ = _trusted_monitor_identity(scope)
+    return StreamingResponse(
+        bridge.stream_monitor_conversation_turn_run_events(
+            str(conversation_id),
+            str(turn_run_id),
+            {
+                "tenantId": tenant_id,
+                "requesterUserId": requester_user_id,
+                "afterSeq": afterSeq,
+            },
+            last_event_id=(last_event_id or "").strip(),
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/admin/run-observer/evidence-requests")
+async def request_global_run_monitor_evidence(
+    payload: GlobalMonitorEvidenceRequest,
+    scope: DataScope = Depends(require_run_evidence_data_scope),
+) -> dict[str, Any]:
+    tenant_id = scope.tenant_id or os.getenv(
+        "RUN_OBSERVER_LEGACY_TENANT_ID", "legacy-local"
+    ).strip()
+    if not tenant_id:
+        raise HTTPException(status_code=503, detail="本机监控租户标识尚未配置。")
+    return await bridge.request_global_monitor_evidence(
+        {
+            "tenantId": tenant_id,
+            "canonicalRunKey": payload.canonicalRunKey,
+            "userId": payload.userId.strip(),
+            "requesterUserId": scope.user_id or "legacy-local-admin",
+            "requesterName": scope.username,
+            "purpose": payload.purpose.strip(),
+            "component": payload.component.strip(),
+            "query": payload.query.strip(),
+            "maxLines": payload.maxLines,
+            "maxBytes": payload.maxBytes,
+        }
+    )
+
+
+@router.get(
+    "/admin/run-observer/monitor/users/{subject_user_id}"
+    "/evidence-requests/{request_id}/error-log"
+)
+async def download_monitor_error_log(
+    request: Request,
+    subject_user_id: str = ApiPath(min_length=1, max_length=128),
+    request_id: str = ApiPath(
+        pattern=(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+            r"[0-9a-f]{4}-[0-9a-f]{12}$"
+        )
+    ),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
+) -> Response:
+    if request.query_params:
+        raise HTTPException(
+            status_code=400,
+            detail=ERROR_LOG_EXPORT_ERROR_DETAILS[400],
+        )
+    tenant_id, requester_user_id, requester_name = _trusted_monitor_identity(scope)
+    try:
+        payload = await bridge.authorize_monitor_error_log_export(
+            request_id,
+            {
+                "tenantId": tenant_id,
+                "requesterUserId": requester_user_id,
+                "requesterName": requester_name,
+                "subjectUserId": subject_user_id,
+            },
+        )
+    except HTTPException as exc:
+        raise _safe_error_log_export_error(exc) from exc
+
+    try:
+        filename, content = _validated_error_log_export(payload)
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=ERROR_LOG_EXPORT_ERROR_DETAILS[503],
+        ) from exc
+    return Response(
+        content=content,
+        headers={
+            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get(
+    "/admin/run-observer/monitor/users/{subject_user_id}"
+    "/evidence-requests/{request_id}/log-file"
+)
+async def download_monitor_log_file(
+    request: Request,
+    subject_user_id: str = ApiPath(min_length=1, max_length=128),
+    request_id: str = ApiPath(
+        pattern=(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+            r"[0-9a-f]{4}-[0-9a-f]{12}$"
+        )
+    ),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
+) -> Response:
+    if request.query_params:
+        raise HTTPException(
+            status_code=400,
+            detail=LOG_FILE_EXPORT_ERROR_DETAILS[400],
+        )
+    tenant_id, requester_user_id, requester_name = _trusted_monitor_identity(scope)
+    try:
+        payload = await bridge.authorize_monitor_log_file_export(
+            request_id,
+            {
+                "tenantId": tenant_id,
+                "requesterUserId": requester_user_id,
+                "requesterName": requester_name,
+                "subjectUserId": subject_user_id,
+            },
+        )
+    except HTTPException as exc:
+        raise _safe_log_file_export_error(exc) from exc
+
+    try:
+        filename, content, truncated = _validated_log_file_export(
+            payload, expected_request_id=request_id
+        )
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=LOG_FILE_EXPORT_ERROR_DETAILS[503],
+        ) from exc
+    return Response(
+        content=content,
+        headers={
+            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Disposition": _hardened_attachment_content_disposition(filename),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-TOS-Log-Truncated": "true" if truncated else "false",
+        },
+    )
+
+
 @router.get("/admin/run-observer/runs/{source_system}/{environment}/{run_id}")
 async def read_admin_run_detail(
     source_system: str,
     environment: str,
     run_id: str,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     return await _read_scoped_run(source_system, environment, run_id, scope)
 
@@ -1479,7 +2195,7 @@ async def read_admin_run_detail(
 @router.get("/admin/run-observer/runs/by-key/{canonical_run_key}")
 async def read_admin_run_detail_by_key(
     canonical_run_key: str = ApiPath(pattern=r"^[a-f0-9]{64}$"),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     return await _read_scoped_run_by_key(canonical_run_key, scope)
 
@@ -1532,7 +2248,7 @@ async def ask_admin_run_assistant(
     environment: str,
     run_id: str,
     payload: AssistantQuestion,
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
 ) -> dict[str, Any]:
     question = payload.question.strip()
     if not question:
@@ -1545,7 +2261,7 @@ async def ask_admin_run_assistant(
 async def ask_admin_run_assistant_by_key(
     payload: AssistantQuestion,
     canonical_run_key: str = ApiPath(pattern=r"^[a-f0-9]{64}$"),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_evidence_data_scope),
 ) -> dict[str, Any]:
     question = payload.question.strip()
     if not question:
@@ -1559,7 +2275,7 @@ async def read_admin_daily(
     summary_date: date,
     sourceSystem: str = Query(""),
     force: bool = Query(False),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> dict[str, Any]:
     query: dict[str, Any] = {"sourceSystem": sourceSystem, "force": str(force).lower()}
     if not (scope.is_global or scope.is_legacy_all):
@@ -1570,7 +2286,7 @@ async def read_admin_daily(
 @router.get("/admin/run-observer/stream")
 async def stream_admin_runs(
     sourceSystem: str = Query(""),
-    scope: DataScope = Depends(require_admin_data_scope),
+    scope: DataScope = Depends(require_run_monitor_data_scope),
 ) -> StreamingResponse:
     query: dict[str, Any] = {"sourceSystem": sourceSystem}
     if not (scope.is_global or scope.is_legacy_all):

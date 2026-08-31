@@ -97,7 +97,9 @@ function Set-TosInsightDatasourceChildEnvironment {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
-        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$TargetEnvironment
+        # Windows PowerShell 5.1 exposes ProcessStartInfo.Environment through a
+        # GenericAdapter. It supports indexed writes but cannot bind to IDictionary.
+        [Parameter(Mandatory = $true)]$TargetEnvironment
     )
 
     $values = Get-TosInsightDatasourceEnvironment -RepoRoot $RepoRoot

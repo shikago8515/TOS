@@ -311,7 +311,19 @@ class AgentRuntimeTest(unittest.TestCase):
         runtime = self._runtime(lambda context, tools, deadline: ProviderResult({"ok": True}))
         runtime.start()
         handle = runtime.submit(
-            AgentTask(payload={"apiKey": "do-not-store", "header": "Bearer abc.def"}, provider="test")
+            AgentTask(
+                payload={
+                    "apiKey": "do-not-store",
+                    "header": "Bearer abc.def",
+                    "accessToken": "still-secret",
+                    "usage": {
+                        "promptTokens": 12,
+                        "completionTokens": 3,
+                        "totalTokens": 15,
+                    },
+                },
+                provider="test",
+            )
         )
         handle.wait(1)
         runtime.close()
@@ -321,7 +333,12 @@ class AgentRuntimeTest(unittest.TestCase):
         record = store.get_task(handle.task_id)
         store.close()
         self.assertEqual("[redacted]", record["payload"]["payload"]["apiKey"])
+        self.assertEqual("[redacted]", record["payload"]["payload"]["accessToken"])
         self.assertEqual("Bearer [redacted]", record["payload"]["payload"]["header"])
+        self.assertEqual(
+            {"promptTokens": 12, "completionTokens": 3, "totalTokens": 15},
+            record["payload"]["payload"]["usage"],
+        )
 
     def test_tool_audit_summary_keeps_status_and_counts_without_raw_evidence(self) -> None:
         summary = _safe_result_summary(

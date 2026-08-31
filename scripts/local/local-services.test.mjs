@@ -4,6 +4,7 @@ import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { createHmac } from 'node:crypto'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -223,6 +224,15 @@ test('dedicated identity MinIO stays loopback-only and receives credentials from
   assert.match(helper, /function Invoke-TosNativeCommandSilently/)
   assert.match(helper, /Start-Process[\s\S]*-WindowStyle Hidden[\s\S]*-RedirectStandardError/)
   assert.match(helper, /\$imageInspectExitCode = Invoke-TosNativeCommandSilently/)
+  assert.ok(
+    helper.indexOf('$composeUpExitCode = Invoke-TosNativeCommandSilently')
+      < helper.indexOf('$imageInspectExitCode = Invoke-TosNativeCommandSilently'),
+    'compose up must be attempted before the fallback image probe',
+  )
+  assert.match(
+    helper,
+    /if \(\$composeUpExitCode -ne 0\) \{[\s\S]*\$imageInspectExitCode = Invoke-TosNativeCommandSilently[\s\S]*throw "Unable to start the dedicated local identity MinIO container\."\s*\}/,
+  )
   assert.doesNotMatch(helper, /\$ErrorActionPreference = "Continue"/)
   assert.doesNotMatch(helper, /[^\x00-\x7F]/, 'Windows PowerShell 5.1 requires this BOM-less helper to stay ASCII')
   assert.doesNotMatch(helper, /MINIO_ROOT_(?:USER|PASSWORD)\s*=/)
@@ -232,6 +242,70 @@ test('dedicated identity MinIO stays loopback-only and receives credentials from
   assert.match(compose, /MINIO_ROOT_PASSWORD: \$\{TOS_IDENTITY_MINIO_SECRET_KEY:/)
   assert.match(exampleEnvironment, /TOS_IDENTITY_MINIO_ENDPOINT=http:\/\/127\.0\.0\.1:19010/)
   assert.match(exampleEnvironment, /TOS_IDENTITY_MINIO_MANAGED_LOCAL=true/)
+})
+
+test('local Run Monitor proxy secret is domain-separated and injected only into the backend', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const launcher = await readFile(launcherPath, 'utf8')
+  const testGatewaySecret = 'test-local-gateway-secret-with-at-least-32-characters'
+  const expected = createHmac('sha256', testGatewaySecret)
+    .update('tos-local-run-monitor-proxy-v1', 'utf8')
+    .digest('hex')
+  const escapePowerShell = (value) => value.replaceAll("'", "''")
+  const command = [
+    `. '${escapePowerShell(identityEnvironmentPath)}'`,
+    `Get-TosLocalRunMonitorProxySecret -GatewaySecret '${testGatewaySecret}'`,
+  ].join('; ')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { encoding: 'utf8' })
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), expected)
+  assert.notEqual(expected, testGatewaySecret)
+  assert.match(
+    launcher,
+    /TOS_FASTAPI_LOCAL_RUN_MONITOR_PROXY_SECRET[\s\S]*Get-TosLocalRunMonitorProxySecret/,
+  )
+  assert.match(launcher, /TOS_FASTAPI_IDENTITY_MODE"\] = "local"/)
+  assert.doesNotMatch(launcher, /TOS_FASTAPI_IDENTITY_MODE"\] = "server"/)
+})
+
+test('identity MinIO reuses an existing container before probing a removed image', {
+  skip: process.platform !== 'win32',
+}, async (context) => {
+  const controlledRoot = await mkdtemp(join(tmpdir(), 'tos-identity-minio-order-'))
+  context.after(() => rm(controlledRoot, { recursive: true, force: true }))
+  const environmentPath = join(controlledRoot, '.env')
+  await writeFile(environmentPath, [
+    'TOS_IDENTITY_MINIO_ENDPOINT=http://127.0.0.1:19010',
+    'TOS_IDENTITY_MINIO_ACCESS_KEY=test-user',
+    'TOS_IDENTITY_MINIO_SECRET_KEY=test-secret-value',
+    'TOS_IDENTITY_MINIO_AVATAR_BUCKET=tos-profile-assets',
+    'TOS_IDENTITY_MINIO_CREATE_BUCKET=true',
+    'TOS_IDENTITY_MINIO_MANAGED_LOCAL=true',
+    '',
+  ].join('\n'))
+
+  const escapePowerShell = (value) => value.replaceAll("'", "''")
+  const command = [
+    `. '${escapePowerShell(identityMinioPath)}'`,
+    'function Get-Command { [CmdletBinding()] param([string]$Name) if ($Name -ne "docker.exe") { throw "unexpected command lookup" }; return [PSCustomObject]@{ Source = "mock-docker.exe" } }',
+    'function Invoke-WebRequest { [CmdletBinding()] param([switch]$UseBasicParsing, [string]$Uri, [int]$TimeoutSec) return [PSCustomObject]@{ StatusCode = 200 } }',
+    'function Invoke-TosNativeCommandSilently { [CmdletBinding()] param([string]$FilePath, [string[]]$ArgumentList) if ($ArgumentList[0] -eq "compose" -and $ArgumentList[1] -eq "version") { [void]$script:NativeCalls.Add("compose-version"); return 0 }; if ($ArgumentList[0] -eq "compose" -and $ArgumentList -contains "up") { [void]$script:NativeCalls.Add("compose-up"); return $script:ComposeUpExitCode }; if ($ArgumentList[0] -eq "image" -and $ArgumentList[1] -eq "inspect") { [void]$script:NativeCalls.Add("image-inspect"); return $script:ImageInspectExitCode }; throw "unexpected native command" }',
+    'function Invoke-MinIoScenario { param([string]$Name, [int]$ComposeUpExitCode, [int]$ImageInspectExitCode) $script:NativeCalls = [System.Collections.Generic.List[string]]::new(); $script:ComposeUpExitCode = $ComposeUpExitCode; $script:ImageInspectExitCode = $ImageInspectExitCode; $errorMessage = ""; try { Ensure-TosLocalIdentityMinio -EnvironmentPath $script:TestEnvironmentPath -TimeoutSeconds 5 | Out-Null } catch { $errorMessage = $_.Exception.Message }; Write-Output "$Name.calls=$($script:NativeCalls -join ",")"; Write-Output "$Name.error=$errorMessage" }',
+    `$script:TestEnvironmentPath = '${escapePowerShell(environmentPath)}'`,
+    'Invoke-MinIoScenario -Name "existing" -ComposeUpExitCode 0 -ImageInspectExitCode 1',
+    'Invoke-MinIoScenario -Name "missing" -ComposeUpExitCode 1 -ImageInspectExitCode 1',
+    'Invoke-MinIoScenario -Name "other" -ComposeUpExitCode 1 -ImageInspectExitCode 0',
+  ].join('; ')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { encoding: 'utf8' })
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /existing\.calls=compose-version,compose-up\r?\nexisting\.error=\r?\n/)
+  assert.match(result.stdout, /missing\.calls=compose-version,compose-up,image-inspect/)
+  assert.match(result.stdout, /missing\.error=The local MinIO image is not installed\./)
+  assert.match(result.stdout, /other\.calls=compose-version,compose-up,image-inspect/)
+  assert.match(result.stdout, /other\.error=Unable to start the dedicated local identity MinIO container\./)
 })
 
 test('native command probe returns an exit code without leaking stderr as a PowerShell error', {
@@ -422,6 +496,25 @@ test('both identity launch paths inject the Java homepage datasource from privat
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /TOS_INSIGHT_DATASOURCE_PASSWORD/)
   assert.doesNotMatch(`${result.stdout}${result.stderr}`, /test-only-insight-password/)
+
+  const childEnvironmentCommand = [
+    `. '${escapePowerShell(localSettingsPath)}'`,
+    '$startInfo = New-Object System.Diagnostics.ProcessStartInfo',
+    '$startInfo.UseShellExecute = $false',
+    `Set-TosInsightDatasourceChildEnvironment -RepoRoot '${escapePowerShell(controlledRoot)}' -TargetEnvironment $startInfo.Environment`,
+    'Write-Output (($startInfo.Environment.Keys | Where-Object { $_ -like "TOS_INSIGHT_DATASOURCE_*" } | Sort-Object) -join ",")',
+  ].join('; ')
+  const childEnvironmentResult = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', childEnvironmentCommand],
+    { encoding: 'utf8' },
+  )
+  assert.equal(childEnvironmentResult.status, 0, childEnvironmentResult.stderr)
+  assert.match(childEnvironmentResult.stdout, /TOS_INSIGHT_DATASOURCE_PASSWORD/)
+  assert.doesNotMatch(
+    `${childEnvironmentResult.stdout}${childEnvironmentResult.stderr}`,
+    /test-only-insight-password/,
+  )
 })
 
 test('identity launchers validate private QQ SMTP without duplicating its credentials into process overrides', async () => {
@@ -699,6 +792,7 @@ async function createFakeLocalConfiguration(root) {
       'TOS_IDENTITY_DB_URL=jdbc:mysql://127.0.0.1:3307/tos_identity?useSSL=false',
       'TOS_IDENTITY_DB_USERNAME=tos_identity_app',
       'TOS_IDENTITY_DB_PASSWORD=test-only-local-password',
+      'TOS_IDENTITY_GATEWAY_SECRET=test-only-local-gateway-secret-at-least-thirty-two-characters',
       'TOS_IDENTITY_REDIS_URL=redis://127.0.0.1:6380/5',
       'TOS_IDENTITY_MINIO_ENDPOINT=http://127.0.0.1:19010',
       'TOS_IDENTITY_MINIO_ACCESS_KEY=test-avatar-user',

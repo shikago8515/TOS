@@ -37,8 +37,8 @@ export function createTcInvAutomation(deps) {
 
   async function handleRequest(body) {
     const requestMode = body?.executionMode === "request";
-    const workbook = parseTcInvWorkbookPayload(body, deps);
     if (body?.preflightOnly === true) {
+      const workbook = parseTcInvWorkbookPayload(body, deps);
       return {
         statusCode: 200,
         body: {
@@ -50,6 +50,7 @@ export function createTcInvAutomation(deps) {
       };
     }
     const credentials = resolveCredentials(body);
+    const workbook = parseTcInvWorkbookPayload(body, deps);
     const inputFileName = normalizeUploadFileName(body);
     const headless = resolveRunHeadless(body, config);
     const downloadPreviewPdf = resolveDownloadPreviewPdf(body);

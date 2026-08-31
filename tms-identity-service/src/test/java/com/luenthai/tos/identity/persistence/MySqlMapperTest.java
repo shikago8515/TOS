@@ -3,6 +3,8 @@ package com.luenthai.tos.identity.persistence;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -21,6 +23,19 @@ import com.luenthai.tos.identity.common.error.BusinessException;
 import com.luenthai.tos.identity.common.error.ErrorCode;
 import com.luenthai.tos.identity.common.model.RoleCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
+import com.luenthai.tos.identity.device.dto.DeviceChallengeCompleteRequest;
+import com.luenthai.tos.identity.device.dto.DeviceChallengeResponse;
+import com.luenthai.tos.identity.device.dto.DevicePairingAuthorizationRequest;
+import com.luenthai.tos.identity.device.dto.DevicePairingStartRequest;
+import com.luenthai.tos.identity.device.dto.DevicePairingStartResponse;
+import com.luenthai.tos.identity.device.dto.DevicePairingTokenRequest;
+import com.luenthai.tos.identity.device.dto.DevicePairingTokenResponse;
+import com.luenthai.tos.identity.device.dto.HelperChallengeRequest;
+import com.luenthai.tos.identity.device.dto.HelperBindingRecoveryChallengeRequest;
+import com.luenthai.tos.identity.device.dto.HelperBindingRecoveryResponse;
+import com.luenthai.tos.identity.device.service.DeviceManagementService;
+import com.luenthai.tos.identity.device.service.DevicePairingService;
+import com.luenthai.tos.identity.device.service.HelperTokenService;
 import com.luenthai.tos.identity.notification.mapper.PersonalNotificationMapper;
 import com.luenthai.tos.identity.notification.model.PersonalNotificationRecord;
 import com.luenthai.tos.identity.navigation.mapper.CloudDriveGroupMapper;
@@ -41,7 +56,12 @@ import com.luenthai.tos.identity.user.service.UserCommandService;
 import com.luenthai.tos.identity.user.service.UserQueryService;
 import jakarta.servlet.http.Cookie;
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -57,6 +77,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -82,6 +104,7 @@ import org.testcontainers.mysql.MySQLContainer;
                 "identity.bootstrap.password=StrongPassw0rd!",
                 "identity.bootstrap.display-name=Integration Admin",
                 "identity.gateway.secret=01234567890123456789012345678901",
+                "identity.device.introspection-secret=12345678901234567890123456789012",
                 "identity.verification.hmac-secret=01234567890123456789012345678901",
                 "identity.navigation.portal-url=https://tos.integration.test/",
                 "identity.navigation.cloud-drive-url=https://cloud.integration.test/"
@@ -114,6 +137,9 @@ class MySqlMapperTest {
     private final PersonalNotificationMapper personalNotificationMapper;
     private final CloudDriveGroupMapper cloudDriveGroupMapper;
     private final SessionService sessionService;
+    private final DevicePairingService devicePairingService;
+    private final HelperTokenService helperTokenService;
+    private final DeviceManagementService deviceManagementService;
     private final JdbcTemplate jdbcTemplate;
     private final WebApplicationContext webApplicationContext;
     private MockMvc mockMvc;
@@ -132,6 +158,9 @@ class MySqlMapperTest {
             PersonalNotificationMapper personalNotificationMapper,
             CloudDriveGroupMapper cloudDriveGroupMapper,
             SessionService sessionService,
+            DevicePairingService devicePairingService,
+            HelperTokenService helperTokenService,
+            DeviceManagementService deviceManagementService,
             JdbcTemplate jdbcTemplate,
             WebApplicationContext webApplicationContext
     ) {
@@ -147,6 +176,9 @@ class MySqlMapperTest {
         this.personalNotificationMapper = personalNotificationMapper;
         this.cloudDriveGroupMapper = cloudDriveGroupMapper;
         this.sessionService = sessionService;
+        this.devicePairingService = devicePairingService;
+        this.helperTokenService = helperTokenService;
+        this.deviceManagementService = deviceManagementService;
         this.jdbcTemplate = jdbcTemplate;
         this.webApplicationContext = webApplicationContext;
     }
@@ -164,7 +196,9 @@ class MySqlMapperTest {
     void flywaySeedsTenantRolesAndPermissions() {
         assertNotNull(tenantMapper.selectById("00000000-0000-0000-0000-000000000001"));
         assertEquals(3, roleMapper.selectAllRoles().size());
-        assertEquals(3, roleMapper.selectPermissionsByRoleCode("PLATFORM_ADMIN").size());
+        assertEquals(6, roleMapper.selectPermissionsByRoleCode("PLATFORM_ADMIN").size());
+        assertEquals(3, roleMapper.selectPermissionsByRoleCode("TOS_BUSINESS").size());
+        assertEquals(2, roleMapper.selectPermissionsByRoleCode("FACTORY_CLOUD").size());
         assertEquals(6, workspaceMapper.selectEnabledWorkspaces().size());
         org.junit.jupiter.api.Assertions.assertTrue(
                 userMapper.selectByUsernameForUpdate("integration-admin").isMustChangePassword()
@@ -542,6 +576,264 @@ class MySqlMapperTest {
         org.junit.jupiter.api.Assertions.assertNull(tenantMapper.selectById(tenant.getTenantId()));
     }
 
+    @Test
+    @Order(10)
+    void trustedDevicePairingStoresOnlyHashesAndRevocationInvalidatesIntrospection() throws Exception {
+        IdentityPrincipal principal = userQueryService.loadPrincipal(
+                userMapper.selectByUsernameForUpdate("integration-admin").getUserId()
+        );
+        KeyPair keyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        String publicKeySpki = Base64.getEncoder().encodeToString(keyPair.getPublic().getEncoded());
+        String proofNonce = Base64.getEncoder().encodeToString(new byte[32]);
+        DevicePairingStartResponse pairing = devicePairingService.start(
+                new DevicePairingStartRequest(
+                        publicKeySpki,
+                        proofNonce,
+                        sign(keyPair, "tos-device-pairing-start-v1\n" + proofNonce),
+                        "Integration helper",
+                        "win32",
+                        "1.0.0-test",
+                        "integration-installation"
+                ),
+                audit("device-pairing-start")
+        );
+        devicePairingService.approve(
+                principal,
+                new DevicePairingAuthorizationRequest(pairing.userCode()),
+                audit("device-pairing-approve")
+        );
+        byte[] tokenNonceBytes = new byte[32];
+        tokenNonceBytes[0] = 1;
+        String tokenNonce = Base64.getEncoder().encodeToString(tokenNonceBytes);
+        String tokenPayload = "tos-device-pairing-token-v1\n" + pairing.deviceCode() + "\n" + tokenNonce;
+        DevicePairingTokenResponse token = devicePairingService.pollToken(
+                new DevicePairingTokenRequest(
+                        pairing.deviceCode(), tokenNonce, sign(keyPair, tokenPayload)
+                ),
+                audit("device-pairing-token")
+        );
+
+        assertEquals("AUTHORIZED", token.status());
+        assertTrue(helperTokenService.introspect(
+                "12345678901234567890123456789012", token.accessToken()
+        ).active());
+        String storedTokenHash = jdbcTemplate.queryForObject(
+                "SELECT token_hash FROM iam_helper_token WHERE binding_id = ? ORDER BY created_at DESC LIMIT 1",
+                String.class,
+                token.bindingId()
+        );
+        String storedDeviceCodeHash = jdbcTemplate.queryForObject(
+                "SELECT device_code_hash FROM iam_device_pairing WHERE pairing_id = ?",
+                String.class,
+                pairing.pairingId()
+        );
+        String storedUserCodeHash = jdbcTemplate.queryForObject(
+                "SELECT user_code_hash FROM iam_device_pairing WHERE pairing_id = ?",
+                String.class,
+                pairing.pairingId()
+        );
+        assertNotEquals(token.accessToken(), storedTokenHash);
+        assertNotEquals(pairing.deviceCode(), storedDeviceCodeHash);
+        assertNotEquals(pairing.userCode().replace("-", ""), storedUserCodeHash);
+
+        String deviceId = jdbcTemplate.queryForObject(
+                "SELECT device_id FROM iam_user_device_binding WHERE binding_id = ?",
+                String.class,
+                token.bindingId()
+        );
+        DeviceChallengeResponse versionChallenge = helperTokenService.createChallenge(
+                new HelperChallengeRequest(token.bindingId(), "1.0.0-beta.4.21"),
+                audit("helper-version-challenge")
+        );
+        helperTokenService.completeChallenge(
+                new DeviceChallengeCompleteRequest(
+                        versionChallenge.challengeId(),
+                        versionChallenge.nonce(),
+                        sign(keyPair, versionChallenge.signingPayload())
+                ),
+                audit("helper-version-complete")
+        );
+        assertEquals("1.0.0-beta.4.21", jdbcTemplate.queryForObject(
+                "SELECT app_version FROM iam_device WHERE device_id = ?",
+                String.class,
+                deviceId
+        ));
+
+        DeviceChallengeResponse legacyChallenge = helperTokenService.createChallenge(
+                new HelperChallengeRequest(token.bindingId(), null),
+                audit("legacy-helper-challenge")
+        );
+        assertTrue(legacyChallenge.signingPayload().startsWith("tos-helper-token-v1\n"));
+        helperTokenService.completeChallenge(
+                new DeviceChallengeCompleteRequest(
+                        legacyChallenge.challengeId(),
+                        legacyChallenge.nonce(),
+                        sign(keyPair, legacyChallenge.signingPayload())
+                ),
+                audit("legacy-helper-complete")
+        );
+        assertEquals("1.0.0-beta.4.21", jdbcTemplate.queryForObject(
+                "SELECT app_version FROM iam_device WHERE device_id = ?",
+                String.class,
+                deviceId
+        ));
+
+        DeviceChallengeResponse recoveryChallenge = helperTokenService.createRecoveryChallenge(
+                new HelperBindingRecoveryChallengeRequest(
+                        publicKeySpki,
+                        "integration-installation",
+                        "1.0.0-beta.4.22"
+                ),
+                audit("helper-binding-recovery-challenge")
+        );
+        HelperBindingRecoveryResponse recoveredBinding = helperTokenService.completeRecoveryChallenge(
+                new DeviceChallengeCompleteRequest(
+                        recoveryChallenge.challengeId(),
+                        recoveryChallenge.nonce(),
+                        sign(keyPair, recoveryChallenge.signingPayload())
+                ),
+                audit("helper-binding-recovery-complete")
+        );
+        assertEquals(token.bindingId(), recoveredBinding.bindingId());
+        assertEquals(deviceId, recoveredBinding.deviceId());
+        assertEquals(principal.userId(), recoveredBinding.userId());
+        assertTrue(helperTokenService.introspect(
+                "12345678901234567890123456789012", recoveredBinding.accessToken()
+        ).active());
+        assertEquals("1.0.0-beta.4.22", jdbcTemplate.queryForObject(
+                "SELECT app_version FROM iam_device WHERE device_id = ?",
+                String.class,
+                deviceId
+        ));
+
+        KeyPair secondKeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        byte[] secondProofNonceBytes = new byte[32];
+        secondProofNonceBytes[0] = 2;
+        String secondProofNonce = Base64.getEncoder().encodeToString(secondProofNonceBytes);
+        DevicePairingStartResponse secondPairing = devicePairingService.start(
+                new DevicePairingStartRequest(
+                        Base64.getEncoder().encodeToString(secondKeyPair.getPublic().getEncoded()),
+                        secondProofNonce,
+                        sign(secondKeyPair, "tos-device-pairing-start-v1\n" + secondProofNonce),
+                        "Second integration helper",
+                        "win32",
+                        "1.0.0-test",
+                        "second-integration-installation"
+                ),
+                audit("second-device-pairing-start")
+        );
+        BusinessException bindingConflict = assertThrows(BusinessException.class, () ->
+                devicePairingService.approve(
+                        principal,
+                        new DevicePairingAuthorizationRequest(secondPairing.userCode()),
+                        audit("second-device-pairing-approve")
+                )
+        );
+        assertEquals(HttpStatus.CONFLICT, bindingConflict.getStatus());
+        assertEquals(ErrorCode.DEVICE_BINDING_LIMIT_REACHED, bindingConflict.getErrorCode());
+
+        deviceManagementService.revokeOwnDevice(
+                principal, token.bindingId(), audit("device-binding-revoke")
+        );
+        assertFalse(helperTokenService.introspect(
+                "12345678901234567890123456789012", token.accessToken()
+        ).active());
+        assertEquals("EXPIRED", devicePairingService.pollToken(
+                new DevicePairingTokenRequest(
+                        pairing.deviceCode(), tokenNonce, sign(keyPair, tokenPayload)
+                ),
+                audit("device-pairing-replay")
+        ).status());
+    }
+
+    @Test
+    @Order(11)
+    void trustedDeviceMigrationLimitsOneActiveHelperAndAllowsReplacementAfterRevocation() {
+        UserResponse user = userCommandService.createUser(
+                new UserCreateRequest(
+                        "single-helper-user", "single-helper@example.test", "Single Helper User",
+                        "00000000-0000-0000-0000-000000000001",
+                        Set.of(RoleCode.TOS_BUSINESS.name()), Set.of("jessica"),
+                        "SingleHelperStr0ngPass!"
+                ),
+                actor(), audit("create-single-helper-user")
+        );
+        String firstDeviceId = "d0000000-0000-4000-8000-000000000001";
+        String secondDeviceId = "d0000000-0000-4000-8000-000000000002";
+        String firstBindingId = "b0000000-0000-4000-8000-000000000001";
+        String secondBindingId = "b0000000-0000-4000-8000-000000000002";
+
+        Integer uniqueIndexCount = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM information_schema.statistics
+                WHERE table_schema = DATABASE()
+                  AND table_name = 'iam_user_device_binding'
+                  AND index_name = 'uq_iam_user_device_binding_active_user'
+                  AND non_unique = 0
+                """, Integer.class);
+        assertEquals(1, uniqueIndexCount);
+        String generatedColumnExtra = jdbcTemplate.queryForObject("""
+                SELECT extra
+                FROM information_schema.columns
+                WHERE table_schema = DATABASE()
+                  AND table_name = 'iam_user_device_binding'
+                  AND column_name = 'active_user_id'
+                """, String.class);
+        assertTrue(generatedColumnExtra != null && generatedColumnExtra.contains("STORED GENERATED"));
+
+        jdbcTemplate.update("""
+                INSERT INTO iam_device
+                    (device_id, public_key_fingerprint, public_key_spki, key_algorithm, device_label, platform)
+                VALUES (?, ?, ?, 'Ed25519', ?, 'win32')
+                """, firstDeviceId, "c".repeat(64), "integration-spki-1", "First helper");
+        jdbcTemplate.update("""
+                INSERT INTO iam_device
+                    (device_id, public_key_fingerprint, public_key_spki, key_algorithm, device_label, platform)
+                VALUES (?, ?, ?, 'Ed25519', ?, 'win32')
+                """, secondDeviceId, "d".repeat(64), "integration-spki-2", "Second helper");
+        jdbcTemplate.update("""
+                INSERT INTO iam_user_device_binding
+                    (binding_id, tenant_id, user_id, device_id, binding_status, bound_at)
+                VALUES (?, ?, ?, ?, 'ACTIVE', CURRENT_TIMESTAMP(6))
+                """, firstBindingId, user.tenantId(), user.id(), firstDeviceId);
+
+        assertThrows(DuplicateKeyException.class, () -> jdbcTemplate.update("""
+                INSERT INTO iam_user_device_binding
+                    (binding_id, tenant_id, user_id, device_id, binding_status, bound_at)
+                VALUES (?, ?, ?, ?, 'ACTIVE', CURRENT_TIMESTAMP(6))
+                """, secondBindingId, user.tenantId(), user.id(), secondDeviceId));
+
+        assertEquals(1, jdbcTemplate.update("""
+                UPDATE iam_user_device_binding
+                SET binding_status = 'REVOKED', revoked_at = CURRENT_TIMESTAMP(6)
+                WHERE binding_id = ? AND binding_status = 'ACTIVE'
+                """, firstBindingId));
+        assertEquals(1, jdbcTemplate.update("""
+                INSERT INTO iam_user_device_binding
+                    (binding_id, tenant_id, user_id, device_id, binding_status, bound_at)
+                VALUES (?, ?, ?, ?, 'ACTIVE', CURRENT_TIMESTAMP(6))
+                """, secondBindingId, user.tenantId(), user.id(), secondDeviceId));
+        assertEquals(user.id(), jdbcTemplate.queryForObject(
+                "SELECT active_user_id FROM iam_user_device_binding WHERE binding_id = ?",
+                String.class,
+                secondBindingId
+        ));
+        var activeBindingPlan = jdbcTemplate.queryForList("""
+                EXPLAIN SELECT binding_id
+                FROM iam_user_device_binding
+                WHERE active_user_id = ?
+                FOR UPDATE
+                """, user.id());
+        assertTrue(activeBindingPlan.stream().anyMatch(row ->
+                "uq_iam_user_device_binding_active_user".equals(String.valueOf(row.get("key")))
+        ));
+        org.junit.jupiter.api.Assertions.assertNull(jdbcTemplate.queryForObject(
+                "SELECT active_user_id FROM iam_user_device_binding WHERE binding_id = ?",
+                String.class,
+                firstBindingId
+        ));
+    }
+
     private void restoreEnabled(String userId) {
         UserResponse user = userQueryService.requireUser(userId);
         if (!user.enabled()) {
@@ -549,6 +841,13 @@ class MySqlMapperTest {
                     userId, new UserStatusRequest(true, user.version()), actor(), audit("restore-admin")
             );
         }
+    }
+
+    private String sign(KeyPair keyPair, String payload) throws Exception {
+        Signature signer = Signature.getInstance("Ed25519");
+        signer.initSign(keyPair.getPrivate());
+        signer.update(payload.getBytes(StandardCharsets.UTF_8));
+        return Base64.getEncoder().encodeToString(signer.sign());
     }
 
     private UserUpdateRequest downgradeRequest(UserResponse user) {

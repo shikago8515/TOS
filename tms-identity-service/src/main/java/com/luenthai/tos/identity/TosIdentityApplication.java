@@ -5,6 +5,7 @@ import com.luenthai.tos.identity.common.config.IdentityProperties;
 import com.luenthai.tos.identity.auth.oidc.EnterpriseOidcProperties;
 import com.luenthai.tos.identity.notification.config.NotificationIngressProperties;
 import com.luenthai.tos.identity.profile.config.ProfileAvatarStorageProperties;
+import com.luenthai.tos.identity.device.config.DeviceIdentityProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
@@ -21,7 +22,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         EnterpriseOidcProperties.class,
         CloudDriveSsoProperties.class,
         NotificationIngressProperties.class,
-        ProfileAvatarStorageProperties.class
+        ProfileAvatarStorageProperties.class,
+        DeviceIdentityProperties.class
 })
 public class TosIdentityApplication {
 

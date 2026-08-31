@@ -29,6 +29,37 @@ export function buildEvidenceHelperStartOptions({ repoRoot = defaultRepoRoot } =
   }
 }
 
+export function buildTrustedHelperStartOptions({ repoRoot = defaultRepoRoot } = {}) {
+  return {
+    command: 'powershell.exe',
+    args: [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      join(repoRoot, 'scripts', 'local', 'start-local-trusted-helper.ps1'),
+      '-RepoRoot',
+      repoRoot,
+      '-SkipIfMissing',
+    ],
+    cwd: repoRoot,
+  }
+}
+
+export function runLocalTrustedHelper({ command, args, cwd }) {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(command, args, { cwd, stdio: 'inherit', windowsHide: true })
+    child.on('error', rejectRun)
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolveRun()
+        return
+      }
+      rejectRun(new Error(`Local trusted helper launcher exited with code ${code ?? '<unknown>'}.`))
+    })
+  })
+}
+
 export function runFrontend({ command, args, cwd, signal }) {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(command, args, { cwd, stdio: 'inherit', windowsHide: true, signal })
@@ -48,6 +79,7 @@ export async function startLocalDevelopment({ repoRoot = defaultRepoRoot } = {})
   process.stdout.write(
     `Local Java/Python/Run Observer services are ready; backend ${backend.backendUrl} version ${backend.version}.\n`,
   )
+  await runLocalTrustedHelper(buildTrustedHelperStartOptions({ repoRoot }))
   const helperOptions = buildEvidenceHelperStartOptions({ repoRoot })
   const helper = spawn(helperOptions.command, helperOptions.args, {
     cwd: helperOptions.cwd,

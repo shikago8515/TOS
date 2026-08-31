@@ -2282,7 +2282,7 @@ def get_process_history_record(
             scope_sql, scope_params = _activity_data_scope_condition(scope, "ar")
             cursor.execute(
                 f"""
-                SELECT ar.id, ar.activity_id AS record_id, ar.module_id,
+                SELECT ar.id, ar.activity_id AS record_id, ar.module_id, ar.person_id,
                        ar.activity_name AS module_name, ar.status, ar.duration_ms,
                        ar.message,
                        JSON_EXTRACT(ar.metadata_json, '$.inputFiles') AS input_files_json,
@@ -2338,7 +2338,7 @@ def list_process_history_records(
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
-                SELECT ar.id, ar.activity_id AS record_id, ar.module_id,
+                SELECT ar.id, ar.activity_id AS record_id, ar.module_id, ar.person_id,
                        ar.activity_name AS module_name, ar.status, ar.duration_ms,
                        ar.message,
                        JSON_EXTRACT(ar.metadata_json, '$.inputFiles') AS input_files_json,

@@ -33,9 +33,38 @@ append-only while the group tracks `occurrenceCount`, `firstSeenAt` and
   deterministic fallback.
 
 Evidence budgets are configurable. The default maximum evidence fragment is
-2 MiB and the default cumulative investigation budget is 64 MiB. Adaptive
+2 MiB and the default cumulative investigation budget is 128 MiB. Adaptive
 cursor retrieval can continue for multiple pages; the model receives compacted
 evidence under an 8 MiB per-call budget while complete source logs stay local.
+
+## Global monitor and durable Helper evidence
+
+The global monitor is not tied to a selected run. Internal callers must always
+provide a non-empty trusted tenant and requester. It exposes the read tools
+`resolve_user`, `list_user_runs`, `aggregate_user_failures`, and
+`get_run_detail`; `request_run_evidence` is a separate capability. The HTTP
+contract mirrors those tools:
+
+- `POST /internal/v1/monitor/assistant:answer`
+- `GET /internal/v1/monitor/users:resolve`
+- `GET /internal/v1/monitor/runs`
+- `GET /internal/v1/monitor/failures`
+- `GET /internal/v1/monitor/runs/{canonicalRunKey}`
+- `POST /internal/v1/monitor/evidence-requests`
+
+The assistant body contains `tenantId`, `requesterUserId`, `question`, and
+optional `userId`, `deviceId`, `workspaceId`, `dateFrom`, and `dateTo`. Its
+answer includes a user resolution or disambiguation result, bounded structured
+run evidence, and a tool trace. Tenant and user mismatches fail closed.
+
+Helper registration, offline requests, leases, bounded responses, investigation
+budgets, and response idempotency use MySQL as their fact source. A service
+restart therefore does not drop queued work. Evidence requests contain only a
+registered logical component, time range, cursor, query, and strict line/byte
+limits; local paths are impossible in the contract. The append-only access
+audit records requester, subject, device, workspace, run, purpose, scope,
+outcome, and reason. Scheduled retention removes expired operational rows and
+diagnostic payloads, but not access-audit rows.
 
 ## Read-only source investigation channel
 

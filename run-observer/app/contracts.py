@@ -210,6 +210,8 @@ class ScopeRef(StrictModel):
     organization_id: Annotated[str, Field(max_length=64)] = Field(default="", alias="organizationId")
     owner_user_id: Annotated[str, Field(max_length=64)] = Field(default="", alias="ownerUserId")
     owner_name: Annotated[str, Field(max_length=128)] = Field(default="", alias="ownerName")
+    device_id: Annotated[str, Field(max_length=128)] = Field(default="", alias="deviceId")
+    workspace_id: Annotated[str, Field(max_length=128)] = Field(default="", alias="workspaceId")
 
 
 class RunEvent(StrictModel):
@@ -342,11 +344,17 @@ class RunQuery(StrictModel):
     page_size: int = Field(default=20, ge=1, le=100, alias="pageSize")
     status: str = ""
     source_system: str = Field(default="", alias="sourceSystem")
+    environment: str = ""
     module_id: str = Field(default="", alias="moduleId")
     outcome_category: str = Field(default="", alias="outcomeCategory")
     business_status: str = Field(default="", alias="businessStatus")
     keyword: str = ""
     tenant_id: str = Field(default="", alias="tenantId")
+    owner_user_id: str = Field(default="", alias="ownerUserId")
+    owner_name: str = Field(default="", alias="ownerName")
+    instance_id: str = Field(default="", alias="instanceId")
+    device_id: str = Field(default="", alias="deviceId")
+    workspace_id: str = Field(default="", alias="workspaceId")
     canonical_run_key: Annotated[str, Field(pattern=r"^$|^[a-f0-9]{64}$")] = Field(
         default="", alias="canonicalRunKey"
     )

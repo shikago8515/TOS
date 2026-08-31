@@ -14,6 +14,7 @@ const generatedPrivateKeys = [
   'TOS_INSIGHT_DATASOURCE_PASSWORD',
   'TOS_IDENTITY_BOOTSTRAP_PASSWORD',
   'TOS_IDENTITY_GATEWAY_SECRET',
+  'TOS_IDENTITY_HELPER_INTROSPECTION_SECRET',
   'TOS_IDENTITY_CLOUD_SSO_SECRET',
   'TOS_IDENTITY_NOTIFICATION_INGRESS_SECRET',
   'TOS_IDENTITY_MINIO_ACCESS_KEY',
@@ -45,6 +46,7 @@ export function createLocalIdentityPrivateValues() {
     TOS_INSIGHT_DATASOURCE_PASSWORD: localPassword(),
     TOS_IDENTITY_BOOTSTRAP_PASSWORD: localPassword(),
     TOS_IDENTITY_GATEWAY_SECRET: serviceSecret('gateway'),
+    TOS_IDENTITY_HELPER_INTROSPECTION_SECRET: serviceSecret('helper-introspection'),
     TOS_IDENTITY_CLOUD_SSO_SECRET: serviceSecret('cloud'),
     TOS_IDENTITY_NOTIFICATION_INGRESS_SECRET: serviceSecret('notification'),
     TOS_IDENTITY_MINIO_ACCESS_KEY: `toslocal${randomBytes(10).toString('hex')}`,
@@ -53,10 +55,33 @@ export function createLocalIdentityPrivateValues() {
   }
 }
 
+export function backfillLocalIdentityPrivateValues(source, privateValues) {
+  let rendered = source.endsWith('\n') ? source : `${source}\n`
+  const added = []
+  for (const key of generatedPrivateKeys) {
+    if (new RegExp(`^${key}=`, 'm').test(rendered)) continue
+    const value = String(privateValues[key] || '').trim()
+    if (!value) throw new Error(`Missing generated private value: ${key}`)
+    rendered += `${key}=${value}\n`
+    added.push(key)
+  }
+  return { rendered, added }
+}
+
 async function main() {
   assertIdentityEnvironmentIsIgnored()
   if (await fileExists(identityEnvironmentPath)) {
-    console.log('Local identity environment already exists; no changes were made.')
+    const existing = await readFile(identityEnvironmentPath, 'utf8')
+    const backfill = backfillLocalIdentityPrivateValues(
+      existing,
+      createLocalIdentityPrivateValues(),
+    )
+    if (!backfill.added.length) {
+      console.log('Local identity environment already exists; no changes were made.')
+      return
+    }
+    await writePrivateEnvironmentAtomically(backfill.rendered)
+    console.log(`Added ${backfill.added.length} missing private identity setting(s) without printing values.`)
     return
   }
 
@@ -65,17 +90,30 @@ async function main() {
     exampleSource,
     createLocalIdentityPrivateValues(),
   )
-  const temporaryPath = `${identityEnvironmentPath}.${process.pid}.tmp`
-  try {
-    await writeFile(temporaryPath, rendered, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-    await rename(temporaryPath, identityEnvironmentPath)
-    await chmod(identityEnvironmentPath, 0o600)
-  } finally {
-    await unlink(temporaryPath).catch(() => {})
-  }
+  await writePrivateEnvironmentAtomically(rendered)
 
   console.log('Created Git-ignored tms-identity-service/.env with distinct local-only secrets.')
   console.log('The bootstrap password is stored only in that file and was not printed.')
+}
+
+async function writePrivateEnvironmentAtomically(rendered) {
+  const temporaryPath = `${identityEnvironmentPath}.${process.pid}.tmp`
+  const backupPath = `${identityEnvironmentPath}.${process.pid}.bak`
+  const replacingExisting = await fileExists(identityEnvironmentPath)
+  try {
+    await writeFile(temporaryPath, rendered, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    if (replacingExisting) await rename(identityEnvironmentPath, backupPath)
+    await rename(temporaryPath, identityEnvironmentPath)
+    await chmod(identityEnvironmentPath, 0o600)
+    if (replacingExisting) await unlink(backupPath)
+  } catch (error) {
+    if (replacingExisting && await fileExists(backupPath) && !(await fileExists(identityEnvironmentPath))) {
+      await rename(backupPath, identityEnvironmentPath)
+    }
+    throw error
+  } finally {
+    await unlink(temporaryPath).catch(() => {})
+  }
 }
 
 function assertIdentityEnvironmentIsIgnored() {

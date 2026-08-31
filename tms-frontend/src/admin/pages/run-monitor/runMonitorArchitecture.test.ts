@@ -33,6 +33,7 @@ const workbenchComposableSource = readFileSync(new URL('./composables/useRunMoni
 const workbenchModelSource = readFileSync(new URL('./runMonitorWorkbenchModel.ts', import.meta.url), 'utf8')
 const issueQueueSource = readFileSync(new URL('./components/RunMonitorIssueQueue.vue', import.meta.url), 'utf8')
 const analysisCanvasSource = readFileSync(new URL('./components/RunMonitorAnalysisCanvas.vue', import.meta.url), 'utf8')
+const globalAssistantSource = readFileSync(new URL('./components/GlobalRunAssistantPanel.vue', import.meta.url), 'utf8')
 const decisionRailSource = readFileSync(new URL('./components/RunMonitorDecisionRail.vue', import.meta.url), 'utf8')
 
 describe('run monitor module boundary', () => {
@@ -207,6 +208,16 @@ describe('run monitor module boundary', () => {
     expect(analysisCanvasSource).not.toContain('verdictSummary')
     expect(issueQueueSource).not.toContain('ElSelect')
     expect(issueQueueSource).not.toContain('item.summary')
+  })
+
+  it('keeps global user questions independent from selected-run chat and permission-gates evidence', () => {
+    expect(analysisCanvasSource).toContain('GlobalRunAssistantPanel')
+    expect(globalAssistantSource).toContain('askGlobalRunObserverAssistant')
+    expect(globalAssistantSource).toContain("requestGlobalRunObserverEvidence")
+    expect(globalAssistantSource).toContain('v-if="canRequestEvidence && canRequestRunEvidence(run)"')
+    expect(pageSource).toContain('tosPermissions.runMonitorEvidenceRead')
+    expect(pageSource).toContain(':can-request-evidence="canRequestEvidence"')
+    expect(globalAssistantSource).not.toContain('askRunObserverAssistant')
   })
 
   it('keeps technical analysis and business issues distinct and visually consistent', () => {

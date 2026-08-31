@@ -119,7 +119,7 @@ describe('router', () => {
     expect(route?.meta.appArea).toBe('admin')
     expect(route?.meta.layout).toBe('monitor')
     expect(route?.meta.hideTabs).toBe(true)
-    expect(route?.meta.requiredPermission).toBe(tosPermissions.userManage)
+    expect(route?.meta.requiredPermission).toBe(tosPermissions.runMonitorView)
   }, 30_000)
 
   it('shows release history inside the administrator frontend only', async () => {

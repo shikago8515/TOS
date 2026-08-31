@@ -10228,11 +10228,14 @@ function extractPoRowsFromWorkbookPayload(body, options = {}) {
 
   const worksheet = workbook.Sheets[sheetName];
   const isXinlongtaiWorkbook = Boolean(options?.isXinlongtaiWorkbook);
-  const rows = xlsx.utils.sheet_to_json(worksheet, {
-    blankrows: true,
+  const sheetToJsonOptions = {
     defval: "",
     raw: false,
-  });
+  };
+  if (options?.includeIncompleteRows) {
+    sheetToJsonOptions.blankrows = true;
+  }
+  const rows = xlsx.utils.sheet_to_json(worksheet, sheetToJsonOptions);
 
   const mappedRows = rows.map((row, index) => ({
       rowIndex: index + 2,

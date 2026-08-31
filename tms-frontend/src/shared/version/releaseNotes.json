@@ -3,7 +3,9 @@
   "date": "2026-08-28",
   "noticeId": "2026-08-28-v1.0.0-beta.3.193",
   "showPopup": false,
-  "added": [],
+  "added": [
+    "下载中心执行记录与可下载文件新增执行账号显示"
+  ],
   "improved": [
     "InforNexus 自动化上传 Excel 后先校验必填内容，校验通过才开始执行",
     "YUEN TAI+XO 按 change equipment ID 分组校验 inv number，同组任一行填写即可",

@@ -34,6 +34,13 @@ public final class ErrorCode {
     public static final String NOTIFICATION_INGRESS_AUTH_FAILED = "NOTIFICATION_INGRESS_AUTH_FAILED";
     public static final String NOTIFICATION_INGRESS_UNAVAILABLE = "NOTIFICATION_INGRESS_UNAVAILABLE";
     public static final String INSIGHT_UNAVAILABLE = "INSIGHT_UNAVAILABLE";
+    public static final String DEVICE_KEY_INVALID = "DEVICE_KEY_INVALID";
+    public static final String DEVICE_CHALLENGE_INVALID = "DEVICE_CHALLENGE_INVALID";
+    public static final String DEVICE_REVOKED = "DEVICE_REVOKED";
+    public static final String DEVICE_BINDING_REVOKED = "DEVICE_BINDING_REVOKED";
+    public static final String DEVICE_BINDING_LIMIT_REACHED = "DEVICE_BINDING_LIMIT_REACHED";
+    public static final String DEVICE_PAIRING_INVALID = "DEVICE_PAIRING_INVALID";
+    public static final String HELPER_TOKEN_INVALID = "HELPER_TOKEN_INVALID";
     public static final String AVATAR_FORMAT_INVALID = "AVATAR_FORMAT_INVALID";
     public static final String AVATAR_TOO_LARGE = "AVATAR_TOO_LARGE";
     public static final String AVATAR_NOT_FOUND = "AVATAR_NOT_FOUND";

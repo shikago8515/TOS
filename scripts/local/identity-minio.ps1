@@ -110,14 +110,8 @@ function Ensure-TosLocalIdentityMinio {
     $composeExitCode = Invoke-TosNativeCommandSilently `
         -FilePath $docker.Source `
         -ArgumentList @("compose", "version")
-    $imageInspectExitCode = Invoke-TosNativeCommandSilently `
-        -FilePath $docker.Source `
-        -ArgumentList @("image", "inspect", $script:IdentityMinioImage)
     if ($composeExitCode -ne 0) {
         throw "Docker Compose is required to start the local identity MinIO."
-    }
-    if ($imageInspectExitCode -ne 0) {
-        throw "The local MinIO image is not installed. Pull minio/minio:latest once, then retry."
     }
 
     $composePath = Join-Path $PSScriptRoot "identity-minio.compose.yml"
@@ -131,6 +125,12 @@ function Ensure-TosLocalIdentityMinio {
             "up", "--detach", "--pull", "never"
         )
     if ($composeUpExitCode -ne 0) {
+        $imageInspectExitCode = Invoke-TosNativeCommandSilently `
+            -FilePath $docker.Source `
+            -ArgumentList @("image", "inspect", $script:IdentityMinioImage)
+        if ($imageInspectExitCode -ne 0) {
+            throw "The local MinIO image is not installed. Pull minio/minio:latest once, then retry."
+        }
         throw "Unable to start the dedicated local identity MinIO container."
     }
 

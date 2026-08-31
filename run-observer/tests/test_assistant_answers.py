@@ -21,6 +21,133 @@ def model_response(answer: str, evidence: list[str]) -> Mock:
 
 
 class AssistantAnswerTests(unittest.TestCase):
+    def test_monitor_free_chat_uses_configured_model_and_reports_usage(self) -> None:
+        analyzer = HttpAgentAnalyzer(
+            "https://api.deepseek.com/chat/completions",
+            "secret-key",
+            "deepseek-v4-flash",
+            RuleAnalyzer(),
+        )
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "route": "conversation",
+            "answer": "2",
+            "usage": {
+                "prompt_tokens": 23,
+                "completion_tokens": 2,
+                "total_tokens": 25,
+            },
+        }
+        with patch("app.analyzer.post_model_json", return_value=response) as call:
+            result = analyzer.plan_monitor_turn(
+                "给我计算 1+1",
+                [{"role": "assistant", "content": "我们继续。"}],
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("conversation", result["route"])
+        self.assertEqual("2", result["answer"])
+        self.assertEqual("deepseek", result["provider"])
+        self.assertEqual("deepseek-v4-flash", result["model"])
+        self.assertEqual(25, result["usage"]["totalTokens"])
+        request = call.call_args.kwargs["payload"]
+        self.assertEqual("deepseek-v4-flash", request["model"])
+        self.assertNotIn("secret-key", str(request))
+
+    def test_monitor_model_failure_is_not_replaced_by_rule_answer(self) -> None:
+        analyzer = HttpAgentAnalyzer(
+            "https://api.deepseek.com/chat/completions",
+            "secret-key",
+            "deepseek-v4-flash",
+            RuleAnalyzer(),
+        )
+        with patch(
+            "app.analyzer.post_model_json", side_effect=RuntimeError("provider down")
+        ):
+            result = analyzer.plan_monitor_turn("给我计算 1+1", [])
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("failed", result["status"])
+        self.assertEqual("model_failed", result["reason"])
+        self.assertNotIn("answer", result)
+
+    def test_monitor_agent_step_uses_real_model_with_bounded_read_only_catalog(self) -> None:
+        analyzer = HttpAgentAnalyzer(
+            "https://api.deepseek.com/chat/completions",
+            "secret-key",
+            "deepseek-v4-flash",
+            RuleAnalyzer(),
+        )
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            '{"action":"tool","tool":"list_user_runs",'
+                            '"arguments":{}}'
+                        )
+                    }
+                }
+            ],
+            "usage": {"total_tokens": 31},
+        }
+        schemas = [
+            {
+                "name": "list_user_runs",
+                "description": "服务端锁定范围内的最近运行",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            }
+        ]
+        with patch("app.analyzer.post_model_json", return_value=response) as call:
+            result = analyzer.monitor_agent_step(
+                "列出最近运行",
+                [{"role": "assistant", "content": "上一轮已完成。"}],
+                schemas,
+                {"scope": {"subjectSelected": True}, "toolResults": []},
+                1,
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("tool", result["action"])
+        self.assertEqual("list_user_runs", result["tool"])
+        self.assertEqual(31, result["usage"]["totalTokens"])
+        request_text = str(call.call_args.kwargs["payload"])
+        self.assertIn("list_user_runs", request_text)
+        self.assertIn("上一轮已完成", request_text)
+        self.assertNotIn("secret-key", request_text)
+
+    def test_helper_evidence_model_requires_an_exact_grounded_citation(self) -> None:
+        analyzer = HttpAgentAnalyzer(
+            "https://api.deepseek.com/chat/completions",
+            "secret-key",
+            "deepseek-v4-flash",
+            RuleAnalyzer(),
+        )
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "answer": "页面超时。",
+            "evidence": ["fabricated citation"],
+        }
+        with patch("app.analyzer.post_model_json", return_value=response):
+            result = analyzer.answer_helper_evidence(
+                "为什么失败？",
+                {"runId": "run-1"},
+                [],
+                [{"logs": [{"message": "browser timed out after 30s"}]}],
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("model_ungrounded", result["reason"])
+        self.assertEqual([], result["evidence"])
+
     def test_incident_model_answer_survives_paraphrased_citations(self) -> None:
         analyzer = HttpIncidentAnalyzer(
             "https://model.example/chat/completions", "secret-key", "model-a", RuleIncidentAnalyzer()

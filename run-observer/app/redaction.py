@@ -57,6 +57,15 @@ def redact_value(value: Any, *, depth: int = 0) -> Any:
     return redact_value(str(value), depth=depth + 1)
 
 
+def redact_text(value: str) -> str:
+    """Redact a complete text attachment without the 4 KiB UI projection cap."""
+
+    result = value.replace("\0", "\\0")
+    for pattern in SECRET_VALUE_PATTERNS:
+        result = pattern.sub("[redacted]", result)
+    return INTERNAL_STORAGE_TEXT.sub("[internal storage reference omitted]", result)
+
+
 def redact_literal_secrets(
     value: Any,
     secrets: tuple[str, ...] | list[str],
