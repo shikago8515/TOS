@@ -20,7 +20,7 @@ describe('DatabaseAllStylesPage source', () => {
   it('keeps the complete master-data workflow visible', () => {
     expect(pageSource).toContain('v-loading="loading"')
     expect(pageSource).toContain('<OcWorkbookShell')
-    expect(pageSource).toContain('<OcWorkbookTabs')
+    expect(pageSource).toContain('<OcWorkbookStatusBar')
     expect(pageSource).toContain('class="spreadsheet-table"')
     expect(pageSource).toContain('<ElDrawer')
     expect(pageSource).toContain('accept=".xlsx"')

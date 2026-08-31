@@ -281,8 +281,7 @@
         <ElEmpty v-else description="请先选择需要汇总的工厂" />
       </div>
 
-      <OcWorkbookTabs
-        active="oc-available"
+      <OcWorkbookStatusBar
         :show-selection="false"
         :total-text="activeView === 'detail' ? `共 ${filteredDetails.length} 行` : `共 ${filteredSummaryRows.length} 行`"
       />
@@ -318,7 +317,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import OcWorkbookAppearancePopover from '../../features/oc/components/OcWorkbookAppearancePopover.vue'
 import OcWorkbookShell from '../../features/oc/components/OcWorkbookShell.vue'
-import OcWorkbookTabs from '../../features/oc/components/OcWorkbookTabs.vue'
+import OcWorkbookStatusBar from '../../features/oc/components/OcWorkbookStatusBar.vue'
 import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
 import { formatQuantityInK } from '../../features/oc/ocFormatters'
 import type { OcDetailRow, OcSortBy, OcSortOrder } from '../../features/oc/ocTypes'

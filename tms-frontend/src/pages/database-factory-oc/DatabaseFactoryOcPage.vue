@@ -201,8 +201,7 @@
         </table>
       </div>
 
-      <OcWorkbookTabs
-        active="factory-oc"
+      <OcWorkbookStatusBar
         :total-rows="total"
         :selected-rows="selectedKeys.length"
         :unsaved-count="unsavedCount"
@@ -587,7 +586,7 @@ import { readErrorMessage } from '../../shared/api/backendClient'
 import OcFactoryDirectoryDrawer from '../../features/oc/components/OcFactoryDirectoryDrawer.vue'
 import OcWorkbookAppearancePopover from '../../features/oc/components/OcWorkbookAppearancePopover.vue'
 import OcWorkbookShell from '../../features/oc/components/OcWorkbookShell.vue'
-import OcWorkbookTabs from '../../features/oc/components/OcWorkbookTabs.vue'
+import OcWorkbookStatusBar from '../../features/oc/components/OcWorkbookStatusBar.vue'
 import { formatPcsInput, parsePcsInput } from '../../features/oc/components/pcsInputFormatting'
 import {
   parseTabularClipboard,

@@ -11,7 +11,7 @@ const pageSource = readFileSync(
 describe('SophiaOcAvailablePage source', () => {
   it('provides filters, release import, both views, warnings, and exports', () => {
     expect(pageSource).toContain('<OcWorkbookShell')
-    expect(pageSource).toContain('<OcWorkbookTabs')
+    expect(pageSource).toContain('<OcWorkbookStatusBar')
     expect(pageSource).toContain('v-model="year"')
     expect(pageSource).toContain('v-model="selectedFactoryCodes"')
     expect(pageSource).toContain('v-model="selectedSeasons"')

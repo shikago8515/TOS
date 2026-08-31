@@ -162,8 +162,7 @@
           暂无 Delay Report 记录，可以新增行或导入 Excel。
         </div>
       </div>
-      <OcWorkbookTabs
-        active="delay-report"
+      <OcWorkbookStatusBar
         :total-rows="total"
         :selected-rows="selectedKeys.length"
         :unsaved-count="unsavedCount"
@@ -213,7 +212,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import OcWorkbookActionToolbar from '../../features/oc/components/OcWorkbookActionToolbar.vue'
 import OcWorkbookShell from '../../features/oc/components/OcWorkbookShell.vue'
-import OcWorkbookTabs from '../../features/oc/components/OcWorkbookTabs.vue'
+import OcWorkbookStatusBar from '../../features/oc/components/OcWorkbookStatusBar.vue'
 import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
 import DelayReportImportDrawer from './DelayReportImportDrawer.vue'
 import {
