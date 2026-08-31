@@ -72,6 +72,13 @@ public interface DeviceMapper {
     /** 用户重新授权同一设备时，把仍有效绑定迁移到当前可信组织。 */
     int updateActiveBindingTenant(@Param("bindingId") String bindingId, @Param("tenantId") String tenantId);
 
+    /**
+     * 用户重新登录并批准同一设备配对后，原子恢复已撤销绑定；非 REVOKED 状态返回 0。
+     */
+    int reactivateRevokedBinding(@Param("bindingId") String bindingId,
+                                 @Param("tenantId") String tenantId,
+                                 @Param("boundAt") Instant boundAt);
+
     /** 当前用户按归属撤销自己的绑定；跨租户或重复撤销返回 0。 */
     int revokeOwnedBinding(@Param("bindingId") String bindingId, @Param("tenantId") String tenantId,
                            @Param("userId") String userId, @Param("revokedAt") Instant revokedAt);

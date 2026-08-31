@@ -35,6 +35,45 @@ public class DeviceBindingProvisioner {
             String installationId,
             Instant now
     ) {
+        return provision(
+                tenantId, userId, publicKeySpki, fingerprint, deviceLabel, platform,
+                appVersion, installationId, now, false
+        );
+    }
+
+    /**
+     * 仅供已经由登录用户在 Web 页面批准的配对恢复同一设备绑定。
+     * Helper 的令牌恢复链路不会进入这里，因此撤销状态不能仅凭设备私钥自行绕过。
+     */
+    public DeviceBindingRecord provisionApprovedPairing(
+            String tenantId,
+            String userId,
+            String publicKeySpki,
+            String fingerprint,
+            String deviceLabel,
+            String platform,
+            String appVersion,
+            String installationId,
+            Instant now
+    ) {
+        return provision(
+                tenantId, userId, publicKeySpki, fingerprint, deviceLabel, platform,
+                appVersion, installationId, now, true
+        );
+    }
+
+    private DeviceBindingRecord provision(
+            String tenantId,
+            String userId,
+            String publicKeySpki,
+            String fingerprint,
+            String deviceLabel,
+            String platform,
+            String appVersion,
+            String installationId,
+            Instant now,
+            boolean allowApprovedReactivation
+    ) {
         DeviceRecord candidate = newDevice(
                 publicKeySpki, fingerprint, deviceLabel, platform, appVersion, installationId
         );
@@ -61,6 +100,18 @@ public class DeviceBindingProvisioner {
                 device.getDeviceId(), userId
         );
         if (binding != null) {
+            if (allowApprovedReactivation && "REVOKED".equals(binding.getBindingStatus())) {
+                if (activeBinding != null && !binding.getBindingId().equals(activeBinding.getBindingId())) {
+                    throw bindingLimitReached();
+                }
+                if (deviceMapper.reactivateRevokedBinding(binding.getBindingId(), tenantId, now) != 1) {
+                    throw new BusinessException(
+                            HttpStatus.CONFLICT, ErrorCode.DEVICE_BINDING_REVOKED,
+                            "设备绑定状态已变化，请重新发起配对"
+                    );
+                }
+                return deviceMapper.selectBindingByIdForUpdate(binding.getBindingId());
+            }
             return reuseBinding(binding, tenantId, now);
         }
 

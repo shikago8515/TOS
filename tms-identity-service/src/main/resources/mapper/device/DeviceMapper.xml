@@ -236,6 +236,14 @@
         WHERE binding_id = #{bindingId} AND binding_status = 'ACTIVE'
     </update>
 
+    <update id="reactivateRevokedBinding">
+        UPDATE iam_user_device_binding
+        SET tenant_id = #{tenantId}, binding_status = 'ACTIVE', bound_at = #{boundAt},
+            last_used_at = NULL, revoked_at = NULL, revoked_by_user_id = NULL,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE binding_id = #{bindingId} AND binding_status = 'REVOKED'
+    </update>
+
     <update id="revokeOwnedBinding">
         UPDATE iam_user_device_binding
         SET binding_status = 'REVOKED', revoked_at = #{revokedAt}, revoked_by_user_id = #{userId},

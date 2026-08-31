@@ -204,7 +204,7 @@ public class DevicePairingService {
             throw invalidPairing();
         }
 
-        DeviceBindingRecord binding = provisioner.provision(
+        DeviceBindingRecord binding = provisioner.provisionApprovedPairing(
                 pairing.getTenantId(), pairing.getUserId(), key.spkiBase64(), key.fingerprint(),
                 pairing.getDeviceLabel(), pairing.getPlatform(), pairing.getAppVersion(),
                 pairing.getInstallationId(), now

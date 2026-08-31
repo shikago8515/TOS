@@ -102,6 +102,54 @@ class DeviceBindingProvisionerTest {
         assertDoesNotThrow(() -> provisioner.requirePairingAllowed("user-1", "fingerprint-1"));
     }
 
+    @Test
+    void approvedPairingReactivatesTheSameRevokedBinding() {
+        DeviceMapper mapper = mock(DeviceMapper.class);
+        DeviceBindingProvisioner provisioner = new DeviceBindingProvisioner(mapper);
+        DeviceRecord device = activeDevice();
+        DeviceBindingRecord revoked = activeBinding();
+        revoked.setBindingStatus("REVOKED");
+        DeviceBindingRecord reactivated = activeBinding();
+        Instant approvedAt = Instant.parse("2026-08-31T06:03:51Z");
+        when(mapper.selectDeviceByFingerprintForUpdate("fingerprint")).thenReturn(device);
+        when(mapper.lockUserForDeviceBinding("user-1")).thenReturn("user-1");
+        when(mapper.selectActiveBindingByUserForUpdate("user-1")).thenReturn(null);
+        when(mapper.selectBindingByDeviceAndUserForUpdate("device-1", "user-1"))
+                .thenReturn(revoked);
+        when(mapper.reactivateRevokedBinding("binding-1", "tenant-1", approvedAt)).thenReturn(1);
+        when(mapper.selectBindingByIdForUpdate("binding-1")).thenReturn(reactivated);
+
+        DeviceBindingRecord result = provisioner.provisionApprovedPairing(
+                "tenant-1", "user-1", "spki", "fingerprint", "Jane laptop", "win32",
+                "1.2.3", "installation-1", approvedAt
+        );
+
+        assertSame(reactivated, result);
+        verify(mapper).reactivateRevokedBinding("binding-1", "tenant-1", approvedAt);
+        verify(mapper, never()).insertBinding(any(DeviceBindingRecord.class));
+    }
+
+    @Test
+    void ordinaryEnrollmentCannotReactivateARevokedBinding() {
+        DeviceMapper mapper = mock(DeviceMapper.class);
+        DeviceBindingProvisioner provisioner = new DeviceBindingProvisioner(mapper);
+        DeviceBindingRecord revoked = activeBinding();
+        revoked.setBindingStatus("REVOKED");
+        when(mapper.selectDeviceByFingerprintForUpdate("fingerprint")).thenReturn(activeDevice());
+        when(mapper.lockUserForDeviceBinding("user-1")).thenReturn("user-1");
+        when(mapper.selectActiveBindingByUserForUpdate("user-1")).thenReturn(null);
+        when(mapper.selectBindingByDeviceAndUserForUpdate("device-1", "user-1"))
+                .thenReturn(revoked);
+
+        BusinessException exception = assertThrows(BusinessException.class, () -> provisioner.provision(
+                "tenant-1", "user-1", "spki", "fingerprint", "Jane laptop", "win32",
+                "1.2.3", "installation-1", Instant.parse("2026-08-31T06:03:51Z")
+        ));
+
+        assertEquals(ErrorCode.DEVICE_BINDING_REVOKED, exception.getErrorCode());
+        verify(mapper, never()).reactivateRevokedBinding(any(), any(), any());
+    }
+
     private DeviceRecord activeDevice() {
         return activeDevice("device-1");
     }

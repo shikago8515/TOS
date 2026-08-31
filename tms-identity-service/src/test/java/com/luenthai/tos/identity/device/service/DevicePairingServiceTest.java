@@ -112,7 +112,7 @@ class DevicePairingServiceTest {
         binding.setBindingId("binding-1");
         binding.setDeviceId("device-1");
         when(mapper.selectPairingByDeviceCodeForUpdate(any())).thenReturn(pairing);
-        when(provisioner.provision(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        when(provisioner.provisionApprovedPairing(any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(binding);
         when(mapper.consumePairing(eq("pairing-1"), any())).thenReturn(1);
         when(tokenService.issueForBinding(any(), any(), any())).thenReturn(new HelperTokenResponse(

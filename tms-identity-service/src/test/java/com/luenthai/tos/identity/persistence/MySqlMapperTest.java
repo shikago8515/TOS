@@ -744,6 +744,52 @@ class MySqlMapperTest {
                 ),
                 audit("device-pairing-replay")
         ).status());
+
+        byte[] reconnectProofNonceBytes = new byte[32];
+        reconnectProofNonceBytes[0] = 3;
+        String reconnectProofNonce = Base64.getEncoder().encodeToString(reconnectProofNonceBytes);
+        DevicePairingStartResponse reconnectPairing = devicePairingService.start(
+                new DevicePairingStartRequest(
+                        publicKeySpki,
+                        reconnectProofNonce,
+                        sign(keyPair, "tos-device-pairing-start-v1\n" + reconnectProofNonce),
+                        "Integration helper",
+                        "win32",
+                        "1.0.0-test",
+                        "integration-installation"
+                ),
+                audit("device-pairing-reconnect-start")
+        );
+        devicePairingService.approve(
+                principal,
+                new DevicePairingAuthorizationRequest(reconnectPairing.userCode()),
+                audit("device-pairing-reconnect-approve")
+        );
+        byte[] reconnectTokenNonceBytes = new byte[32];
+        reconnectTokenNonceBytes[0] = 4;
+        String reconnectTokenNonce = Base64.getEncoder().encodeToString(reconnectTokenNonceBytes);
+        DevicePairingTokenResponse reconnectToken = devicePairingService.pollToken(
+                new DevicePairingTokenRequest(
+                        reconnectPairing.deviceCode(),
+                        reconnectTokenNonce,
+                        sign(
+                                keyPair,
+                                "tos-device-pairing-token-v1\n"
+                                        + reconnectPairing.deviceCode() + "\n" + reconnectTokenNonce
+                        )
+                ),
+                audit("device-pairing-reconnect-token")
+        );
+        assertEquals("AUTHORIZED", reconnectToken.status());
+        assertEquals(token.bindingId(), reconnectToken.bindingId());
+        assertEquals("ACTIVE", jdbcTemplate.queryForObject(
+                "SELECT binding_status FROM iam_user_device_binding WHERE binding_id = ?",
+                String.class,
+                token.bindingId()
+        ));
+        assertTrue(helperTokenService.introspect(
+                "12345678901234567890123456789012", reconnectToken.accessToken()
+        ).active());
     }
 
     @Test
