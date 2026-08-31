@@ -298,6 +298,9 @@ afterEach(() => {
 describe('SophiaOcAvailablePage mounted behavior', () => {
   it('shows a selection prompt before rendering the Factory-first summary', async () => {
     await mountPage()
+    expect(document.querySelector('.workbook-footer .workbook-status')).not.toBeNull()
+    expect(document.querySelector('.workbook-footer .sheet-tabs')).toBeNull()
+    expect(document.querySelector('.workbook-footer [aria-label="工作表缩放"]')).not.toBeNull()
     click(findTextControl('汇总'))
     await flushUi()
 
