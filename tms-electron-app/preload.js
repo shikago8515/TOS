@@ -1,4 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
+const { createBackendBinaryPreload } = require('./backend-binary-preload');
+
+const backendBinaryPreload = createBackendBinaryPreload({ ipcRenderer });
 
 contextBridge.exposeInMainWorld('electronAPI', {
   identityRequest: (request) => ipcRenderer.invoke('identity:request', request),
@@ -19,6 +22,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('app:navigate', listener);
   },
   backendJsonRequest: (request) => ipcRenderer.invoke('backend:json-request', request),
+  backendMultipartRequest: backendBinaryPreload.backendMultipartRequest,
+  backendBlobRequest: backendBinaryPreload.backendBlobRequest,
+  backendFileDownload: backendBinaryPreload.backendFileDownload,
   getRemoteBackendUrl: () => ipcRenderer.invoke('get-remote-backend-url'),
   getBackendUrl: () => ipcRenderer.invoke('get-backend-url'),
   startBackendServer: () => ipcRenderer.invoke('start-backend-server'),

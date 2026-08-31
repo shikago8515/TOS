@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -15,7 +14,12 @@ from modules.draft_packing_compare_module import (
     ExtractedRecord,
     PackingExtractedPage,
 )
-from utils.file_utils import create_thin_border, ensure_dir
+from utils.file_utils import (
+    build_generated_output_filename,
+    create_thin_border,
+    ensure_dir,
+    write_generated_output_atomically,
+)
 
 
 STATUS_OK = "正常"
@@ -64,7 +68,12 @@ class JesscaPackingGoodsDescriptionModule:
     def __init__(self, packing_parser: DraftPackingCompareModule | None = None) -> None:
         self.packing_parser = packing_parser or DraftPackingCompareModule()
 
-    def process_pdfs(self, packing_paths: list[str], output_dir: str | os.PathLike[str]) -> dict[str, Any]:
+    def process_pdfs(
+        self,
+        packing_paths: list[str],
+        output_dir: str | os.PathLike[str],
+        request_id: str = "",
+    ) -> dict[str, Any]:
         output_root = Path(output_dir)
         ensure_dir(str(output_root))
 
@@ -77,8 +86,14 @@ class JesscaPackingGoodsDescriptionModule:
             rows.extend(file_rows)
             logs.append(f"完成检测：{source_pdf}，记录 {len(file_rows)} 条")
 
-        output_path = output_root / f"packing_goods_description_check_{uuid4().hex}.xlsx"
-        self._write_result_workbook(rows, output_path)
+        output_path = output_root / build_generated_output_filename(
+            "packing_goods_description_check",
+            request_id,
+        )
+        write_generated_output_atomically(
+            str(output_path),
+            lambda temporary_path: self._write_result_workbook(rows, Path(temporary_path)),
+        )
 
         ok_count = sum(1 for row in rows if row.status == STATUS_OK)
         missing_count = sum(1 for row in rows if row.status == STATUS_MISSING)
@@ -172,37 +187,39 @@ class JesscaPackingGoodsDescriptionModule:
         output_path: Path,
     ) -> None:
         workbook = openpyxl.Workbook()
-        issue_worksheet = workbook.active
-        issue_worksheet.title = self.ISSUE_SHEET
-        detail_worksheet = workbook.create_sheet(self.DETAIL_SHEET)
+        try:
+            issue_worksheet = workbook.active
+            issue_worksheet.title = self.ISSUE_SHEET
+            detail_worksheet = workbook.create_sheet(self.DETAIL_SHEET)
 
-        sorted_rows = sorted(rows, key=self._row_sort_key)
-        issue_rows = [row for row in sorted_rows if row.status != STATUS_OK]
-        thin_border = create_thin_border()
-        fills = {
-            "header": PatternFill(start_color="FF4472C4", end_color="FF4472C4", fill_type="solid"),
-            STATUS_OK: PatternFill(start_color="FFDDFFDD", end_color="FFDDFFDD", fill_type="solid"),
-            STATUS_MISSING: PatternFill(start_color="FFFFDDDD", end_color="FFFFDDDD", fill_type="solid"),
-            STATUS_UNRECOGNIZED: PatternFill(start_color="FFFFFFCC", end_color="FFFFFFCC", fill_type="solid"),
-        }
+            sorted_rows = sorted(rows, key=self._row_sort_key)
+            issue_rows = [row for row in sorted_rows if row.status != STATUS_OK]
+            thin_border = create_thin_border()
+            fills = {
+                "header": PatternFill(start_color="FF4472C4", end_color="FF4472C4", fill_type="solid"),
+                STATUS_OK: PatternFill(start_color="FFDDFFDD", end_color="FFDDFFDD", fill_type="solid"),
+                STATUS_MISSING: PatternFill(start_color="FFFFDDDD", end_color="FFFFDDDD", fill_type="solid"),
+                STATUS_UNRECOGNIZED: PatternFill(start_color="FFFFFFCC", end_color="FFFFFFCC", fill_type="solid"),
+            }
 
-        self._write_rows_sheet(
-            issue_worksheet,
-            issue_rows,
-            "Packing List Goods Description 缺失货描 PO",
-            thin_border,
-            fills,
-            empty_message="未发现 Goods Description 缺失",
-        )
-        self._write_rows_sheet(
-            detail_worksheet,
-            sorted_rows,
-            "Packing List Goods Description 全部 PO 明细",
-            thin_border,
-            fills,
-        )
-        workbook.save(output_path)
-        workbook.close()
+            self._write_rows_sheet(
+                issue_worksheet,
+                issue_rows,
+                "Packing List Goods Description 缺失货描 PO",
+                thin_border,
+                fills,
+                empty_message="未发现 Goods Description 缺失",
+            )
+            self._write_rows_sheet(
+                detail_worksheet,
+                sorted_rows,
+                "Packing List Goods Description 全部 PO 明细",
+                thin_border,
+                fills,
+            )
+            workbook.save(output_path)
+        finally:
+            workbook.close()
 
     def _write_rows_sheet(
         self,

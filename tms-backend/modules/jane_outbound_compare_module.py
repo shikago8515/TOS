@@ -7,6 +7,7 @@ Jane OUTBOUND 核对模块。
 """
 
 import copy
+import logging
 import os
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -15,9 +16,13 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import openpyxl
 from openpyxl.styles import PatternFill
 
-from utils.excel_header_detection import locate_openpyxl_header, scan_openpyxl_sheet_for_header
+from utils.excel_header_detection import HeaderDetectionError, locate_openpyxl_header, scan_openpyxl_sheet_for_header
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
-from utils.file_utils import ensure_dir
+from utils.file_utils import build_generated_output_filename, ensure_dir, write_generated_output_atomically
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -392,6 +397,7 @@ class JaneOutboundCompareModule:
         outbound_path: str,
         tms_path: str,
         output_dir: str,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         logs: List[str] = []
         try:
@@ -640,9 +646,11 @@ class JaneOutboundCompareModule:
 
             if "OUTBOUND_Check" in wb.sheetnames:
                 del wb["OUTBOUND_Check"]
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = os.path.join(output_dir, f"jane_outbound_compare_{timestamp}.xlsx")
-            wb.save(output_path)
+            output_path = os.path.join(
+                output_dir,
+                build_generated_output_filename("jane_outbound_compare", request_id),
+            )
+            write_generated_output_atomically(output_path, wb.save)
 
             logs.append(f"TMS Result Set 读取完成：{len(tms_rows)} 行")
             logs.append(f"T1 OUTBOUND 核对完成：{checked_row_count} 行，差异 {len(issues)} 条")
@@ -658,10 +666,18 @@ class JaneOutboundCompareModule:
                 "issue_count": len(issues),
                 "output_path": output_path,
             }
-        except Exception as exc:
-            logs.append(f"ERROR: {exc}")
+        except HeaderDetectionError as exc:
+            public_error = str(exc)
             return {
                 "success": False,
-                "message": str(exc),
-                "logs": logs,
+                "message": public_error,
+                "logs": [public_error],
+                "public_error": public_error,
+            }
+        except Exception:
+            logger.exception("Jane OUTBOUND compare failed")
+            return {
+                "success": False,
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             }

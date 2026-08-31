@@ -45,6 +45,23 @@ Total Cartons 27
         self.assertEqual(record.ex_factory_date, "2026-07-07")
         self.assertEqual(record.issues, ())
 
+    def test_parse_shipping_pdf_text_identifies_non_packing_list_document(self) -> None:
+        record = parse_shipping_pdf_text(
+            """Commercial Invoice
+Invoice Number INV-2026-001
+Total Amount 1250.00
+Payment Terms NET 30
+""",
+            file_name="commercial-invoice.pdf",
+        )
+
+        self.assertFalse(record.is_packing_list)
+        self.assertEqual(record.invoice_number, "")
+        diagnostic = "；".join(record.issues)
+        self.assertIn("不是可识别的 Packing List PDF", diagnostic)
+        self.assertIn("Shipment Number", diagnostic)
+        self.assertNotIn("INV-2026-001", diagnostic)
+
     def test_process_groups_fill_down_rows_and_marks_missing_shipment_with_invoice(self) -> None:
         workbook_path = self.runtime_dir / "source.xlsx"
         self._write_source_workbook(workbook_path)
@@ -65,7 +82,7 @@ Total Cartons 27
         self.assertEqual(result.failed_count, 1)
         self.assertRegex(
             result.output_filename,
-            r"^YUEN TAI\+XO-\d{8}_\d{6}_\d{6}-最终结果\.xlsx$",
+            r"^YUEN_TAI_XO_final_result_\d{8}_\d{6}_\d{6}_[a-f0-9]{32}\.xlsx$",
         )
         row = result.rows[0]
         self.assertEqual(row.excel_quantity, Decimal("380"))
@@ -107,7 +124,7 @@ Total Cartons 27
         self.assertTrue(result.rows[0].overall_passed)
         self.assertRegex(
             result.output_filename,
-            r"^VENT-\d{8}_\d{6}_\d{6}-最终结果\.xlsx$",
+            r"^VENT_final_result_\d{8}_\d{6}_\d{6}_[a-f0-9]{32}\.xlsx$",
         )
 
         output = openpyxl.load_workbook(result.output_path, data_only=False)

@@ -7,6 +7,7 @@ import shutil
 import uuid
 from decimal import Decimal
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -28,10 +29,18 @@ from modules.it_invoice_pdf_reorder_module import (
 )
 from utils.excel_result_history import (
     archive_excel_result_history,
+    build_process_history_success_record,
+    process_history_response_fields,
     record_process_history_failure,
 )
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import backup_saved_upload_path
+from utils.public_error_utils import (
+    PROCESSING_ERROR_MESSAGE,
+    PublicProcessingError,
+    public_error_message,
+    sanitize_public_logs,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 
 
@@ -40,7 +49,6 @@ compat_router = APIRouter(prefix="/it-invoice-pdf-reorder", tags=["Jason PDF Reo
 legacy_router = APIRouter(tags=["Jason PDF Reorder Legacy"])
 logger = logging.getLogger(__name__)
 MODULE_ID = "jason-pdf-reorder"
-PROCESSING_ERROR_MESSAGE = "PDF 重排失败，请稍后重试。"
 
 DATA_ROOT = Path(
     os.environ.get("TMS_BACKEND_DATA_DIR", Path(__file__).resolve().parents[1])
@@ -51,10 +59,29 @@ PREVIEWS_DIR = RUNTIME_DIR / "previews"
 EXTRACTS_DIR = RUNTIME_DIR / "extracts"
 
 
+def _raise_public_processing_error(
+    exc: PublicProcessingError,
+    logs: list[str],
+    *path_aliases: tuple[Path, str],
+) -> None:
+    message = public_error_message(exc, path_aliases=path_aliases)
+    public_logs = sanitize_public_logs([*logs, message], path_aliases=path_aliases)
+    raise HTTPException(status_code=400, detail={"message": message, "logs": public_logs}) from exc
+
+
+def _raise_internal_processing_error(exc: Exception, log_message: str) -> None:
+    logger.exception(log_message)
+    raise HTTPException(
+        status_code=500,
+        detail={"message": PROCESSING_ERROR_MESSAGE, "logs": [PROCESSING_ERROR_MESSAGE]},
+    ) from exc
+
+
 def _record_failed_process(
     *,
     request_id: str,
     message: str,
+    started_at: float,
     scope: DataScope,
 ) -> None:
     try:
@@ -62,6 +89,7 @@ def _record_failed_process(
             module_id=MODULE_ID,
             request_id=request_id,
             message=message,
+            duration_ms=max(0, int((monotonic() - started_at) * 1000)),
             data_scope=scope,
         )
     except Exception:
@@ -111,16 +139,16 @@ async def preview_invoice(invoice_pdf: UploadFile = File(...)) -> dict[str, Any]
             + str(sum((entry.net_amount or Decimal("0") for entry in entries), Decimal("0")))
         )
         if not entries:
-            raise RuntimeError("没有从发票PDF中识别到PO明细")
+            raise PublicProcessingError("没有从发票 PDF 中识别到 PO 明细")
         return {
             "entries": [entry_to_payload(idx, entry) for idx, entry in enumerate(entries, 1)],
             "summary": build_invoice_preview_summary(entries, totals),
             "logs": logs,
         }
+    except PublicProcessingError as exc:
+        _raise_public_processing_error(exc, logs, (invoice_path, invoice_pdf.filename or invoice_path.name))
     except Exception as exc:
-        logs.append("处理失败：" + str(exc))
-        logger.exception("Invoice PDF preview failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
+        _raise_internal_processing_error(exc, "Invoice PDF preview failed")
     finally:
         shutil.rmtree(preview_dir, ignore_errors=True)
 
@@ -151,17 +179,17 @@ async def preview_po(po_pdf: UploadFile = File(...)) -> dict[str, Any]:
         po_pages = parse_po_pdf_pages(po_path)
         logs.append(f"PO页码识别完成，识别到 {len(po_pages)} 个PO")
         if not po_pages:
-            raise RuntimeError("没有从PO PDF中识别到PO页码")
+            raise PublicProcessingError("没有从 PO PDF 中识别到 PO 页码")
         return {
             "poPages": [{"po": po, "pages": pages} for po, pages in po_pages.items()],
             "poCount": len(po_pages),
             "pageCount": sum(len(pages) for pages in po_pages.values()),
             "logs": logs,
         }
+    except PublicProcessingError as exc:
+        _raise_public_processing_error(exc, logs, (po_path, po_pdf.filename or po_path.name))
     except Exception as exc:
-        logs.append("处理失败：" + str(exc))
-        logger.exception("PO PDF preview failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
+        _raise_internal_processing_error(exc, "PO PDF preview failed")
     finally:
         shutil.rmtree(preview_dir, ignore_errors=True)
 
@@ -229,9 +257,7 @@ async def extract_numbers(
     except HTTPException:
         raise
     except Exception as exc:
-        logs.append("处理失败：" + str(exc))
-        logger.exception("Number extraction failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
+        _raise_internal_processing_error(exc, "Number extraction failed")
     finally:
         shutil.rmtree(extract_dir, ignore_errors=True)
 
@@ -249,30 +275,44 @@ async def process_pdfs(
     include_not_found: str = Form("false"),
     scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, Any]:
-    ensure_pdf(po_pdf, "PO PDF")
-    if invoice_pdf is not None:
-        ensure_pdf(invoice_pdf, "发票PDF")
-
-    po_order = normalize_po_order([po_order_text]) if po_order_text else None
-    if invoice_pdf is None and not po_order:
-        raise HTTPException(status_code=400, detail="请先在排序与核对中心输入 PO 顺序，或上传发票 PDF 自动提取")
-
-    logs = [
-        f"开始生成重排PDF：发票={(invoice_pdf.filename or 'invoice.pdf') if invoice_pdf else '手动PO顺序'}，PO={po_pdf.filename or 'po.pdf'}",
-        f"选项：当前页={parse_bool(print_current_only, True)}，下一页={parse_bool(print_next_page, True)}",
-    ]
-
     job_id = uuid.uuid4().hex
+    started_at = monotonic()
     job_dir = JOBS_DIR / job_id
-    upload_dir = job_dir / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-
-    invoice_path = upload_dir / safe_filename(invoice_pdf.filename or "invoice.pdf") if invoice_pdf else None
-    po_path = upload_dir / safe_filename(po_pdf.filename or "po.pdf")
-    output_filename = "PO按发票顺序重排_含汇总页.pdf" if invoice_pdf else "PO按手动顺序重排_含汇总页.pdf"
-    output_path = job_dir / output_filename
+    logs: list[str] = []
+    invoice_path: Path | None = None
+    po_path: Path | None = None
 
     try:
+        ensure_pdf(po_pdf, "PO PDF")
+        if invoice_pdf is not None:
+            ensure_pdf(invoice_pdf, "发票PDF")
+
+        po_order = normalize_po_order([po_order_text]) if po_order_text else None
+        if invoice_pdf is None and not po_order:
+            raise HTTPException(
+                status_code=400,
+                detail="请先在排序与核对中心输入 PO 顺序，或上传发票 PDF 自动提取",
+            )
+
+        logs.extend([
+            f"开始生成重排PDF：发票={(invoice_pdf.filename or 'invoice.pdf') if invoice_pdf else '手动PO顺序'}，PO={po_pdf.filename or 'po.pdf'}",
+            f"选项：当前页={parse_bool(print_current_only, True)}，下一页={parse_bool(print_next_page, True)}",
+        ])
+        upload_dir = job_dir / "uploads"
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        invoice_path = (
+            upload_dir / safe_filename(invoice_pdf.filename or "invoice.pdf")
+            if invoice_pdf
+            else None
+        )
+        po_path = upload_dir / safe_filename(po_pdf.filename or "po.pdf")
+        output_filename = (
+            "PO按发票顺序重排_含汇总页.pdf"
+            if invoice_pdf
+            else "PO按手动顺序重排_含汇总页.pdf"
+        )
+        output_path = job_dir / output_filename
+
         if invoice_pdf and invoice_path:
             await save_upload(
                 invoice_pdf,
@@ -307,33 +347,79 @@ async def process_pdfs(
             logs.append("发票中有但PO PDF未找到：" + ", ".join(result.missing_po_numbers))
         if result.extra_po_numbers:
             logs.append("PO PDF中有但发票未包含，已跳过：" + ", ".join(result.extra_po_numbers))
-        archive_excel_result_history(
-            file_path=output_path,
-            module_id=MODULE_ID,
-            request_id=job_id,
-            original_filename=output_path.name,
-            content_type="application/pdf",
-            data_scope=scope,
+        result_summary = build_summary(result)
+        history_fields = process_history_response_fields(
+            job_id,
+            archive_excel_result_history(
+                file_path=output_path,
+                module_id=MODULE_ID,
+                request_id=job_id,
+                original_filename=output_path.name,
+                content_type="application/pdf",
+                data_scope=scope,
+                history_record=build_process_history_success_record(
+                    module_name=MODULE_ID,
+                    duration_ms=int((monotonic() - started_at) * 1000),
+                    message="PDF 重排完成，结果文件已生成。",
+                    input_files=[
+                        *([invoice_pdf.filename or "invoice.pdf"] if invoice_pdf else []),
+                        po_pdf.filename or "po.pdf",
+                    ],
+                    output_file=output_path.name,
+                    summary=[
+                        {"label": "发票 PO 数", "value": result_summary["invoicePoCount"]},
+                        {"label": "输出 PO 数", "value": result_summary["outputPoCount"]},
+                        {"label": "缺失 PO 数", "value": len(result.missing_po_numbers)},
+                        {"label": "额外 PO 数", "value": len(result.extra_po_numbers)},
+                    ],
+                ),
+            ),
         )
+        return {
+            "jobId": job_id,
+            "fileName": output_path.name,
+            "output_file": output_path.name,
+            "downloadUrl": f"{download_prefix_for_request(request)}/download/{job_id}",
+            "summary": result_summary,
+            "entries": [
+                entry_to_payload(idx, entry, result.po_pages)
+                for idx, entry in enumerate(result.invoice_entries, 1)
+            ],
+            "logs": logs,
+            **history_fields,
+        }
+    except HTTPException as exc:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        _record_failed_process(
+            request_id=job_id,
+            message=str(exc.detail),
+            started_at=started_at,
+            scope=scope,
+        )
+        raise
+    except PublicProcessingError as exc:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        path_aliases: list[tuple[Path, str]] = []
+        if po_path is not None:
+            path_aliases.append((po_path, po_pdf.filename or po_path.name))
+        if invoice_path is not None and invoice_pdf is not None:
+            path_aliases.append((invoice_path, invoice_pdf.filename or invoice_path.name))
+        _record_failed_process(
+            request_id=job_id,
+            message=public_error_message(exc, path_aliases=path_aliases),
+            started_at=started_at,
+            scope=scope,
+        )
+        _raise_public_processing_error(exc, logs, *path_aliases)
     except Exception as exc:
         shutil.rmtree(job_dir, ignore_errors=True)
         _record_failed_process(
             request_id=job_id,
             message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
             scope=scope,
         )
-        logs.append("处理失败：" + str(exc))
-        logger.exception("PDF reorder failed")
-        raise HTTPException(status_code=400, detail={"message": str(exc), "logs": logs}) from exc
-
-    return {
-        "jobId": job_id,
-        "fileName": output_path.name,
-        "downloadUrl": f"{download_prefix_for_request(request)}/download/{job_id}",
-        "summary": build_summary(result),
-        "entries": [entry_to_payload(idx, entry, result.po_pages) for idx, entry in enumerate(result.invoice_entries, 1)],
-        "logs": logs,
-    }
+        _raise_internal_processing_error(exc, "PDF reorder failed")
 
 
 @router.get("/download/{job_id}")

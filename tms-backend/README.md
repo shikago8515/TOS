@@ -21,7 +21,7 @@ python -m unittest discover -s tests -t . -v
 python -m compileall .
 ```
 
-上述 unittest 入口会加载 `tests/__init__.py` 并设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`，普通本地测试不需要本机 MinIO；真实历史归档请在服务器或受控集成环境中配置归档接口、MinIO 和 MySQL 后单独验证。
+上述 unittest 入口会加载 `tests/__init__.py` 并通过兼容开关禁用处理历史主归档，普通本地测试不需要本机 MinIO。新环境统一使用 `TOS_PROCESS_HISTORY_ARCHIVE_MODE=disabled|local|remote`：桌面和普通本地默认 `disabled`，服务器显式 `local`，Hybrid 只有 writer 三元组完整时使用 `remote`。
 
 普通本地、桌面和 unittest 环境默认不启用业务上传备份，不会连接本机 MinIO/MySQL。服务器必须在私有环境中显式设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；该兼容变量同时控制共享处理链路中的 Excel/PDF 源文件本地备份。备份失败不阻断当前业务处理，服务器部署门禁会拒绝缺少该配置的 Compose。
 
@@ -57,7 +57,7 @@ npm run check:backend
 | TMS Finance Internal Reconciliation | `api/tms_finance_internal_reconciliation_api.py` | `modules/tms_finance_internal_reconciliation_module.py` |
 | TMS Finance Work Sales | `api/tms_finance_work_sales_api.py` | `modules/tms_finance_work_sales_module.py` |
 | Automation Storage | `api/automation_storage_api.py` | `utils/mysql_store.py`, `utils/minio_storage.py` |
-| Process History | `api/process_history_api.py` | `utils/mysql_store.py`, `utils/minio_storage.py` |
+| Process History | `api/process_history_api.py` | `utils/process_history_outbox.py`, `utils/excel_result_history.py`, `utils/mysql_store.py`, `utils/minio_storage.py` |
 | Download Center | `modules/download_center_service/api.py` | `modules/download_center_service/service.py`, `modules/download_center_service/repository.py`, `modules/download_center_service/cleanup_worker.py`, `modules/download_center_service/retention_worker.py` |
 | Inspection Report Storage | `api/inspection_report_storage_api.py` | `modules/inspection_report_storage_module.py` |
 | Packing List Dispatch Storage | `api/packing_list_dispatch_storage_api.py` | `modules/packing_list_dispatch_storage_module.py` |
@@ -141,7 +141,7 @@ python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos
 - 模板映射源文件支持 `.xls/.xlsx/.xlsm`；模板文件只支持 `.xlsx/.xlsm`。`.xlsm` 结果保留 VBA 项目，但带 VBA 数字签名或 ActiveX 的模板会在写入前拒绝。
 - 模板映射默认替换所映射目标列的数据区；未映射列和其他 Sheet 不改写。`/inspect` 可选 `workbook_role=source|template`，`/process` 响应可增量返回 `template_warnings`，现有请求字段和下载路径保持兼容。
 - 系统配置下载接口包含自动化助手、TOS 轻量在线安装器、完整安装包、payload 和 PO 自动下载模板下载路径，例如 `/api/system/config/tos-desktop/download`、`/api/system/config/tos-desktop-full/download` 与 `/api/system/config/po-auto-download/template/download`。
-- `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；通用 Excel 智能归档的远程模式调用 `/api/process-history/source-files` 和 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。其他 Excel 模块继续使用原有归档链路。
+- `/api/process-history/*` 提供 Excel/PDF 处理历史、持久 Outbox 状态/readiness、幂等结果归档、失败记录和历史下载。共享模块只同步写 Outbox 后立即返回；Worker 的 local 模式写本站 MinIO/MySQL，remote 模式调用 `/result-files` / `/failures`，配置或存储故障不改变当前业务结果。旧模块 `/download/{filename}` 继续兼容。
 - `/api/download-center/*` 统一读取 `tos_activity_records` 和 `tos_activity_files`，同时展示 Excel 处理与浏览器自动化的全部执行记录，并只在文件视图展示已写入 MinIO/对象存储的可下载文件。自动化创建、完成和断点续跑仍使用原写入接口，不复制历史数据。
 - `/api/download-center/retention/*` 提供管理员保留策略、到期预览和立即执行接口。保留期扫描只清理终态记录，先事务写入墓碑与 `tos_object_cleanup_jobs`，再由对象清理 Worker 删除 MinIO；详细上线和运维规则见 `docs/download-center-retention.md`。
 - 验货报告下载、Packing List Dispatch 和样品自动化的文件归档分别由 `inspection_report_storage_api.py`、`packing_list_dispatch_storage_api.py` 和 `sample_automation_pdf_api.py` 支撑；这些接口只承接对应自动化模块的运行产物，不替代通用 Excel 处理历史。

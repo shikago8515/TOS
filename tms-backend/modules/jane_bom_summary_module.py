@@ -6,8 +6,8 @@ Jane BOM 汇总模块。
 物料按 Article/Color 展开成汇总表。
 """
 
+import logging
 import os
-from datetime import datetime
 from typing import Any, Dict, List, Sequence, Tuple
 
 import openpyxl
@@ -16,8 +16,12 @@ from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
-from utils.excel_header_detection import locate_openpyxl_header, normalize_whitespace_header
-from utils.file_utils import ensure_dir
+from utils.excel_header_detection import HeaderDetectionError, locate_openpyxl_header, normalize_whitespace_header
+from utils.file_utils import build_generated_output_filename, ensure_dir, write_generated_output_atomically
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
+
+
+logger = logging.getLogger(__name__)
 
 
 class JaneBomSummaryModule:
@@ -132,7 +136,7 @@ class JaneBomSummaryModule:
                 key = (working, season)
                 existing = lookup.get(key)
                 if existing and existing != pack:
-                    raise ValueError(f"Pack 表存在重复映射：{working} + {season} -> {existing} / {pack}")
+                    raise PublicProcessingError(f"Pack 表存在重复映射：{working} + {season} -> {existing} / {pack}")
                 lookup[key] = pack
         finally:
             wb.close()
@@ -190,7 +194,7 @@ class JaneBomSummaryModule:
 
             working, season, factory = self._read_bom_metadata(ws)
             if not working or not season or not factory:
-                raise ValueError(f"{bom_filename} / {ws.title} 缺少 Working #、Season 或 Factory")
+                raise PublicProcessingError(f"{bom_filename} / {ws.title} 缺少 Working #、Season 或 Factory")
 
             article_columns: List[Tuple[int, str]] = []
             for column_index in range(1, ws.max_column + 1):
@@ -203,7 +207,7 @@ class JaneBomSummaryModule:
                     article_columns.append((column_index, article))
 
             if not article_columns:
-                raise ValueError(f"{bom_filename} / {ws.title} 未识别到 Article/Color 列")
+                raise PublicProcessingError(f"{bom_filename} / {ws.title} 未识别到 Article/Color 列")
 
             pack = pack_lookup.get((self._normalize_key(working), self._normalize_key(season)), "")
             if not pack:
@@ -297,15 +301,12 @@ class JaneBomSummaryModule:
         bom_paths: Sequence[str],
         pack_path: str,
         output_dir: str,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         logs: List[str] = []
         try:
             if not bom_paths:
-                return {
-                    "success": False,
-                    "message": "请至少上传 1 个 BOM 文件",
-                    "logs": logs,
-                }
+                raise PublicProcessingError("请至少上传 1 个 BOM 文件")
 
             ensure_dir(output_dir)
             logs.append("开始生成 Jane-BOM 汇总")
@@ -316,9 +317,11 @@ class JaneBomSummaryModule:
                 rows.extend(self._parse_bom_rows(bom_path, pack_lookup, logs))
 
             wb = self._create_output_workbook(rows)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = os.path.join(output_dir, f"jane_bom_summary_{timestamp}.xlsx")
-            wb.save(output_path)
+            output_path = os.path.join(
+                output_dir,
+                build_generated_output_filename("jane_bom_summary", request_id),
+            )
+            write_generated_output_atomically(output_path, wb.save)
 
             return {
                 "success": True,
@@ -328,10 +331,18 @@ class JaneBomSummaryModule:
                 "bom_count": len(bom_paths),
                 "output_path": output_path,
             }
-        except Exception as exc:
-            logs.append(f"ERROR: {exc}")
+        except (PublicProcessingError, HeaderDetectionError) as exc:
+            public_error = str(exc)
             return {
                 "success": False,
-                "message": str(exc),
-                "logs": logs,
+                "message": public_error,
+                "logs": [public_error],
+                "public_error": public_error,
+            }
+        except Exception:
+            logger.exception("Jane BOM summary failed")
+            return {
+                "success": False,
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             }

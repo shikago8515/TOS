@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from fastapi import HTTPException
 
@@ -30,6 +31,18 @@ from utils.file_utils import (
 
 
 class FileSecurityUtilsTests(unittest.TestCase):
+    def test_process_apis_do_not_forward_client_output_directories(self):
+        forbidden_fragments = (
+            "output_dir=output_dir if output_dir else UPLOAD_DIR",
+            "target_output_dir = output_dir if output_dir else UPLOAD_DIR",
+            "output_dir if output_dir else UPLOAD_DIR",
+        )
+        for api_path in (Path(BACKEND_ROOT) / "api").glob("*_api.py"):
+            source = api_path.read_text(encoding="utf-8")
+            for fragment in forbidden_fragments:
+                with self.subTest(api=api_path.name, fragment=fragment):
+                    self.assertNotIn(fragment, source)
+
     def test_validate_upload_filename_rejects_path_segments(self):
         with self.assertRaises(ValueError) as context:
             validate_upload_filename("../invoice.xlsx", {".xlsx"}, "发票文件")
@@ -130,6 +143,7 @@ class LegacyApiSecurityTests(unittest.TestCase):
                 packing_paths=None,
                 tc_invoice_path=None,
                 tc_invoice_paths=None,
+                request_id=None,
             ):
                 self.tc_invoice_path = tc_invoice_path
                 self.tc_invoice_paths = tc_invoice_paths
@@ -196,6 +210,7 @@ class LegacyApiSecurityTests(unittest.TestCase):
                 packing_paths=None,
                 tc_invoice_path=None,
                 tc_invoice_paths=None,
+                request_id=None,
             ):
                 self.tc_invoice_path = tc_invoice_path
                 self.tc_invoice_paths = tc_invoice_paths
@@ -266,6 +281,7 @@ class LegacyApiSecurityTests(unittest.TestCase):
                 packing_paths=None,
                 tc_invoice_path=None,
                 tc_invoice_paths=None,
+                request_id=None,
             ):
                 self.tc_invoice_path = tc_invoice_path
                 output_path = os.path.join(output_dir, "jessca-result.xlsx")
@@ -332,7 +348,7 @@ class LegacyApiSecurityTests(unittest.TestCase):
                 jessca_api.UPLOAD_DIR = original_upload_dir
 
         self.assertEqual(context.exception.status_code, 400)
-        self.assertIn("TC INV PDF 仅支持 .pdf", context.exception.detail)
+        self.assertIn("TC INV / Packing List PDF 仅支持 .pdf", context.exception.detail)
 
     def test_draft_packing_compare_process_accepts_multiple_origin_and_packing_pdfs(self):
         original_upload_dir = draft_packing_compare_api.UPLOAD_DIR
@@ -342,10 +358,20 @@ class LegacyApiSecurityTests(unittest.TestCase):
             def __init__(self):
                 self.draft_paths = None
                 self.packing_paths = None
+                self.output_dir = None
+                self.request_id = ""
 
-            def process_file_batches(self, draft_pdf_paths, packing_pdf_paths, output_dir):
+            def process_file_batches(
+                self,
+                draft_pdf_paths,
+                packing_pdf_paths,
+                output_dir,
+                request_id="",
+            ):
                 self.draft_paths = draft_pdf_paths
                 self.packing_paths = packing_pdf_paths
+                self.output_dir = output_dir
+                self.request_id = request_id
                 output_path = os.path.join(output_dir, "draft-packing-result.xlsx")
                 with open(output_path, "wb") as fp:
                     fp.write(b"result")
@@ -383,7 +409,7 @@ class LegacyApiSecurityTests(unittest.TestCase):
                             FakeUpload("packing-a.pdf"),
                             FakeUpload("packing-b.pdf"),
                         ],
-                        output_dir=None,
+                        output_dir=os.path.join(temp_dir, "..", "outside"),
                     )
                 )
             finally:
@@ -394,6 +420,10 @@ class LegacyApiSecurityTests(unittest.TestCase):
         self.assertEqual(len(module.packing_paths), 2)
         self.assertTrue(str(module.draft_paths[0]).endswith("draft_1_origin-a.pdf"))
         self.assertTrue(str(module.packing_paths[1]).endswith("packing_2_packing-b.pdf"))
+        self.assertEqual(Path(module.output_dir).parent, Path(temp_dir))
+        self.assertTrue(Path(module.output_dir).name.startswith("draft_packing_compare_"))
+        self.assertFalse(Path(module.output_dir).exists())
+        self.assertRegex(module.request_id, r"^[a-f0-9]{32}$")
         self.assertEqual(response["sheet_count"], 2)
         self.assertEqual(response["draft_file_count"], 2)
         self.assertEqual(response["packing_file_count"], 2)
@@ -540,6 +570,76 @@ class LegacyApiSecurityTests(unittest.TestCase):
         self.assertEqual(context.exception.detail, "处理失败，请查看诊断日志或稍后重试")
         self.assertNotIn("secret", context.exception.detail)
         self.assertIn("Eric processing failed", "\n".join(logs.output))
+
+    def test_success_responses_reject_missing_output_files_already_under_uploads(self):
+        class MissingEricOutputModule:
+            def __init__(self, output_path):
+                self.output_path = output_path
+
+            def process_file(self, *_args, **_kwargs):
+                return {"success": True, "output_path": self.output_path}
+
+        class MissingJaneOutputModule:
+            def __init__(self, output_path):
+                self.output_path = output_path
+
+            def process_reports(self, *_args, **_kwargs):
+                return {"success": True, "output_path": self.output_path}
+
+        async def run_eric():
+            return await eric_api.process_eric(
+                excel_file=FakeUpload("pack.xlsx"),
+                output_dir=None,
+            )
+
+        async def run_bom_compare():
+            return await jane_bom_compare_api.process_jane_bom_compare(
+                production_file=FakeUpload("production.xlsx"),
+                bom_summary_file=FakeUpload("bom.xlsx"),
+                bom_files=None,
+                output_dir=None,
+            )
+
+        async def run_bom_summary():
+            return await jane_bom_summary_api.process_jane_bom_summary(
+                bom_files=[FakeUpload("bom.xlsx")],
+                pack_file=FakeUpload("pack.xlsx"),
+                output_dir=None,
+            )
+
+        async def run_outbound():
+            return await jane_outbound_compare_api.process_jane_outbound_compare(
+                outbound_file=FakeUpload("outbound.xlsx"),
+                tms_file=FakeUpload("tms.xlsx"),
+                output_dir=None,
+            )
+
+        cases = (
+            (eric_api, "eric_module", MissingEricOutputModule, run_eric),
+            (jane_bom_compare_api, "jane_bom_compare_module", MissingJaneOutputModule, run_bom_compare),
+            (jane_bom_summary_api, "jane_bom_summary_module", MissingJaneOutputModule, run_bom_summary),
+            (jane_outbound_compare_api, "jane_outbound_compare_module", MissingJaneOutputModule, run_outbound),
+        )
+
+        for api_module, module_attribute, fake_type, invoke in cases:
+            with self.subTest(api=api_module.__name__), tempfile.TemporaryDirectory() as temp_dir:
+                original_upload_dir = api_module.UPLOAD_DIR
+                original_module = getattr(api_module, module_attribute)
+                api_module.UPLOAD_DIR = temp_dir
+                setattr(
+                    api_module,
+                    module_attribute,
+                    fake_type(os.path.join(temp_dir, "missing.xlsx")),
+                )
+                try:
+                    with self.assertRaises(HTTPException) as context:
+                        asyncio.run(invoke())
+                finally:
+                    api_module.UPLOAD_DIR = original_upload_dir
+                    setattr(api_module, module_attribute, original_module)
+
+                self.assertEqual(context.exception.status_code, 500)
+                self.assertEqual(context.exception.detail, "处理失败，请查看诊断日志或稍后重试")
 
 
 class FakeUpload:

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import Any, NoReturn, Optional
 from uuid import uuid4
 
@@ -22,7 +23,11 @@ from modules.iplex_dual_table_compare_module import (
     IplexDualTableCompareModule,
 )
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -73,6 +78,30 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 def _raise_processing_error(exc: Exception) -> NoReturn:
     logger.exception("iPlex dual-table compare processing failed")
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
+
+
+def _record_process_failure(
+    *,
+    request_id: str,
+    started_at: float,
+    message: object,
+    scope: DataScope,
+) -> None:
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=str(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Process history failure recording failed: module_id=%s request_id=%s",
+            MODULE_ID,
+            request_id,
+            exc_info=True,
+        )
 
 
 def _backup_context(
@@ -143,10 +172,11 @@ async def process_iplex_dual_table_compare(
     scope: DataScope = Depends(require_portal_data_scope),
 ):
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"iplex_dual_table_compare_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
 
     try:
+        os.makedirs(work_dir, exist_ok=True)
         main_name = _validate_excel_filename(main_file.filename, "主表")
         lookup_name = _validate_excel_filename(lookup_file.filename, "查找表")
         main_path = os.path.join(work_dir, f"main_{main_name}")
@@ -177,7 +207,8 @@ async def process_iplex_dual_table_compare(
             main_path=main_path,
             lookup_path=lookup_path,
             config=config,
-            output_dir=output_dir if output_dir else UPLOAD_DIR,
+            output_dir=work_dir,
+            request_id=request_id,
         )
         output_path = result["output_path"]
         output_filename = _copy_output_to_upload_dir(output_path)
@@ -205,13 +236,44 @@ async def process_iplex_dual_table_compare(
                 request_id=request_id,
                 output_filename=output_filename,
                 data_scope=scope,
+                history_record=build_process_history_success_record(
+                    module_name=MODULE_ID,
+                    duration_ms=int((perf_counter() - started_at) * 1000),
+                    message=public_message,
+                    input_files=[main_name, lookup_name],
+                    output_file=output_filename,
+                    summary=[
+                        {"label": "主表行数", "value": result["main_row_count"]},
+                        {"label": "查找表行数", "value": result["lookup_row_count"]},
+                        {"label": "匹配数", "value": result["matched_count"]},
+                        {"label": "未匹配数", "value": result["unmatched_count"]},
+                    ],
+                ),
             ),
         }
-    except HTTPException:
+    except HTTPException as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=exc.detail,
+            scope=scope,
+        )
         raise
     except ValueError as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=exc,
+            scope=scope,
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

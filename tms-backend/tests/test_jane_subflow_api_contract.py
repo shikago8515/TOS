@@ -17,6 +17,7 @@ if BACKEND_ROOT not in sys.path:
 
 import main  # noqa: E402
 from api import jane_bom_compare_api, jane_bom_summary_api, jane_outbound_compare_api  # noqa: E402
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE  # noqa: E402
 from utils.request_identity import DataScope, require_portal_data_scope  # noqa: E402
 
 
@@ -108,7 +109,7 @@ class JaneSubflowApiContractTests(unittest.TestCase):
                 for key in expected_properties:
                     self.assertIn(key, properties)
 
-    def test_bom_summary_failure_keeps_legacy_response_shape(self) -> None:
+    def test_bom_summary_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "BOM summary failed",
@@ -139,12 +140,12 @@ class JaneSubflowApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "BOM summary failed",
-                "logs": ["bad bom"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
 
-    def test_bom_compare_failure_keeps_legacy_response_shape(self) -> None:
+    def test_bom_compare_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "BOM compare failed",
@@ -177,8 +178,8 @@ class JaneSubflowApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "BOM compare failed",
-                "logs": ["bad production"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
 
@@ -238,7 +239,7 @@ class JaneSubflowApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIs(archive_history.call_args.kwargs["data_scope"], scope)
 
-    def test_outbound_compare_failure_keeps_legacy_response_shape(self) -> None:
+    def test_outbound_compare_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "Outbound compare failed",
@@ -271,8 +272,8 @@ class JaneSubflowApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "Outbound compare failed",
-                "logs": ["bad outbound"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
 

@@ -1266,6 +1266,20 @@ assert.deepEqual(
   ],
 );
 
+assert.throws(
+  () => validateInspectionReportWorkbookPayload({
+    fileBase64: Buffer.from("macro-enabled workbook").toString("base64"),
+    fileName: "po-list.xlsm",
+  }, {
+    normalizeUploadFileName: (body) => body.fileName,
+    xlsx: {
+      read: () => ({}),
+      utils: { sheet_to_json: () => [] },
+    },
+  }),
+  (error) => error?.statusCode === 400 && /\.xlsx.*\.xls/.test(error.message),
+);
+
 assert.deepEqual(
   normalizeManualPoNumbers("0902769037\n0902768928, 0902769037；0902599923"),
   ["0902769037", "0902768928", "0902599923"],

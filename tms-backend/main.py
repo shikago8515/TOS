@@ -91,6 +91,10 @@ from utils.process_artifact_mirror import (
     start_process_artifact_mirror_worker,
     stop_process_artifact_mirror_worker,
 )
+from utils.process_history_outbox import (
+    start_process_history_archive_worker,
+    stop_process_history_archive_worker,
+)
 from utils.request_identity import request_identity_middleware
 
 
@@ -118,9 +122,11 @@ async def validate_automation_credential_key_on_startup() -> None:
     start_cleanup_worker()
     start_retention_worker()
     start_process_artifact_mirror_worker()
+    start_process_history_archive_worker()
 
 
 async def stop_download_center_cleanup_worker_on_shutdown() -> None:
+    stop_process_history_archive_worker()
     stop_process_artifact_mirror_worker()
     stop_retention_worker()
     stop_cleanup_worker()

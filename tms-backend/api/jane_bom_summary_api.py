@@ -6,6 +6,7 @@ Jane-BOM 汇总 API Router
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import List, Optional, Set
 from uuid import uuid4
 
@@ -16,10 +17,15 @@ from starlette.concurrency import run_in_threadpool
 from api.jane_schemas import JaneBomSummaryProcessResponse
 from modules.jane_bom_summary_module import JaneBomSummaryModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.request_identity import DataScope, require_portal_data_scope
 from utils.excel_upload_backup import ExcelUploadBackupContext
-from utils.file_utils import copy_upload_to_path
+from utils.file_utils import copy_output_to_directory, copy_upload_to_path
+from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 
 
 router = APIRouter(prefix="/jane-bom-summary", tags=["Jane-BOM汇总"])
@@ -89,12 +95,32 @@ def _copy_upload(
 
 
 def _copy_output_to_upload_dir(output_path: str) -> str:
-    output_path = os.path.abspath(output_path)
-    output_filename = os.path.basename(output_path)
-    upload_output_path = os.path.join(UPLOAD_DIR, output_filename)
-    if os.path.abspath(os.path.dirname(output_path)) != os.path.abspath(UPLOAD_DIR):
-        shutil.copy2(output_path, upload_output_path)
-    return output_filename
+    return copy_output_to_directory(output_path, UPLOAD_DIR)
+
+
+def _record_failed_process(
+    *,
+    request_id: str,
+    message: object,
+    started_at: float,
+    scope: DataScope,
+) -> None:
+    """记录公开失败摘要；归档异常不得覆盖原始处理结果。"""
+
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=sanitize_public_text(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Jane BOM summary failure history could not be queued: request_id=%s",
+            request_id,
+            exc_info=True,
+        )
 
 
 @router.post(
@@ -110,15 +136,15 @@ async def process_jane_bom_summary(
 ):
     """处理 Jane-BOM 汇总。"""
 
-    if not bom_files:
-        raise HTTPException(status_code=400, detail="请至少上传 1 个 BOM 文件")
-
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jane_bom_summary_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
     bom_paths: List[str] = []
 
     try:
+        if not bom_files:
+            raise HTTPException(status_code=400, detail="请至少上传 1 个 BOM 文件")
+        os.makedirs(work_dir, exist_ok=True)
         for bom_file in bom_files:
             bom_name = _validate_excel_filename(
                 bom_file.filename,
@@ -155,19 +181,26 @@ async def process_jane_bom_summary(
             ),
         )
 
-        target_output_dir = output_dir if output_dir else UPLOAD_DIR
+        # 兼容接收旧 output_dir 字段，但结果只能写入受控下载目录。
+        target_output_dir = work_dir
         result = await run_in_threadpool(
             jane_bom_summary_module.process_reports,
             bom_paths,
             pack_path,
             target_output_dir,
+            request_id=request_id,
         )
         if result["success"] and result["output_path"]:
-            output_filename = _copy_output_to_upload_dir(result["output_path"])
+            output_path = str(result["output_path"])
+            output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                [(output_path, output_filename), (pack_path, pack_name)]
+                + [(path, os.path.basename(path)) for path in bom_paths]
+            )
             return {
                 "success": True,
-                "message": result["message"],
-                "logs": result["logs"],
+                "message": sanitize_public_text(result["message"], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result["logs"], path_aliases=path_aliases),
                 "bom_count": result["bom_count"],
                 "row_count": result["row_count"],
                 "output_file": output_filename,
@@ -177,17 +210,49 @@ async def process_jane_bom_summary(
                     request_id=request_id,
                     output_filename=output_filename,
                     data_scope=scope,
+                    history_record=build_process_history_success_record(
+                        module_name=MODULE_ID,
+                        duration_ms=int((perf_counter() - started_at) * 1000),
+                        message=result["message"],
+                        input_files=[
+                            *[os.path.basename(path) for path in bom_paths],
+                            pack_name,
+                        ],
+                        output_file=output_filename,
+                        summary=[
+                            {"label": "BOM 数量", "value": result["bom_count"]},
+                            {"label": "汇总行数", "value": result["row_count"]},
+                        ],
+                    ),
                 ),
             }
 
-        return {
-            "success": False,
-            "message": result["message"],
-            "logs": result["logs"],
-        }
-    except HTTPException:
+        failure_payload = public_failure_payload(
+            result,
+            path_aliases=[(pack_path, pack_name)] + [(path, os.path.basename(path)) for path in bom_paths],
+        )
+        _record_failed_process(
+            request_id=request_id,
+            message=failure_payload.get("message", PROCESSING_ERROR_MESSAGE),
+            started_at=started_at,
+            scope=scope,
+        )
+        return failure_payload
+    except HTTPException as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=exc.detail,
+            started_at=started_at,
+            scope=scope,
+        )
         raise
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
+            scope=scope,
+        )
         logger.exception("Jane BOM summary processing failed")
         raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
     finally:

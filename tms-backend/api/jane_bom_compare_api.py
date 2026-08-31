@@ -6,6 +6,7 @@ Jane PRODUCTION 核对 API Router
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import List, Optional, Set
 from uuid import uuid4
 
@@ -16,9 +17,14 @@ from starlette.concurrency import run_in_threadpool
 from api.jane_schemas import JaneBomCompareProcessResponse
 from modules.jane_bom_compare_module import JaneBomCompareModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.excel_upload_backup import ExcelUploadBackupContext
-from utils.file_utils import copy_upload_to_path
+from utils.file_utils import copy_output_to_directory, copy_upload_to_path
+from utils.public_error_utils import public_failure_payload, sanitize_public_logs, sanitize_public_text
 from utils.request_identity import DataScope, require_portal_data_scope
 
 
@@ -89,12 +95,32 @@ def _copy_upload(
 
 
 def _copy_output_to_upload_dir(output_path: str) -> str:
-    output_path = os.path.abspath(output_path)
-    output_filename = os.path.basename(output_path)
-    upload_output_path = os.path.join(UPLOAD_DIR, output_filename)
-    if os.path.abspath(os.path.dirname(output_path)) != os.path.abspath(UPLOAD_DIR):
-        shutil.copy2(output_path, upload_output_path)
-    return output_filename
+    return copy_output_to_directory(output_path, UPLOAD_DIR)
+
+
+def _record_failed_process(
+    *,
+    request_id: str,
+    message: object,
+    started_at: float,
+    scope: DataScope,
+) -> None:
+    """记录公开失败摘要；归档异常不得覆盖原始处理结果。"""
+
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=sanitize_public_text(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Jane PRODUCTION compare failure history could not be queued: request_id=%s",
+            request_id,
+            exc_info=True,
+        )
 
 
 @router.post(
@@ -111,14 +137,14 @@ async def process_jane_bom_compare(
 ):
     """处理 Jane PRODUCTION 核对。"""
 
-    if bom_summary_file is None and not bom_files:
-        raise HTTPException(status_code=400, detail="请上传 BOM汇总 文件")
-
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jane_bom_compare_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
 
     try:
+        if bom_summary_file is None and not bom_files:
+            raise HTTPException(status_code=400, detail="请上传 BOM汇总 文件")
+        os.makedirs(work_dir, exist_ok=True)
         production_name = _validate_excel_filename(
             production_file.filename,
             ALLOWED_EXCEL_EXTENSIONS,
@@ -174,19 +200,27 @@ async def process_jane_bom_compare(
                 )
                 bom_source.append(bom_path)
 
-        target_output_dir = output_dir if output_dir else UPLOAD_DIR
+        # 兼容接收旧 output_dir 字段，但结果只能写入受控下载目录。
+        target_output_dir = work_dir
         result = await run_in_threadpool(
             jane_bom_compare_module.process_reports,
             production_path,
             bom_source,
             target_output_dir,
+            request_id=request_id,
         )
         if result["success"] and result["output_path"]:
-            output_filename = _copy_output_to_upload_dir(result["output_path"])
+            output_path = str(result["output_path"])
+            output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = [(output_path, output_filename), (production_path, production_name)]
+            if isinstance(bom_source, str):
+                path_aliases.append((bom_source, os.path.basename(bom_source)))
+            else:
+                path_aliases.extend((path, os.path.basename(path)) for path in bom_source)
             return {
                 "success": True,
-                "message": result["message"],
-                "logs": result["logs"],
+                "message": sanitize_public_text(result["message"], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result["logs"], path_aliases=path_aliases),
                 "bom_count": result["bom_count"],
                 "bom_material_row_count": result["bom_material_row_count"],
                 "checked_row_count": result["checked_row_count"],
@@ -203,17 +237,57 @@ async def process_jane_bom_compare(
                     request_id=request_id,
                     output_filename=output_filename,
                     data_scope=scope,
+                    history_record=build_process_history_success_record(
+                        module_name=MODULE_ID,
+                        duration_ms=int((perf_counter() - started_at) * 1000),
+                        message=result["message"],
+                        input_files=[
+                            production_name,
+                            *(
+                                [os.path.basename(bom_source)]
+                                if isinstance(bom_source, str)
+                                else [os.path.basename(path) for path in bom_source]
+                            ),
+                        ],
+                        output_file=output_filename,
+                        summary=[
+                            {"label": "BOM 数量", "value": result["bom_count"]},
+                            {"label": "核对行数", "value": result["checked_row_count"]},
+                            {"label": "不一致单元格数", "value": result["mismatch_cell_count"]},
+                            {"label": "缺失行数", "value": result["missing_row_count"]},
+                        ],
+                    ),
                 ),
             }
 
-        return {
-            "success": False,
-            "message": result["message"],
-            "logs": result["logs"],
-        }
-    except HTTPException:
+        failure_aliases = [(production_path, production_name)]
+        if isinstance(bom_source, str):
+            failure_aliases.append((bom_source, os.path.basename(bom_source)))
+        else:
+            failure_aliases.extend((path, os.path.basename(path)) for path in bom_source)
+        failure_payload = public_failure_payload(result, path_aliases=failure_aliases)
+        _record_failed_process(
+            request_id=request_id,
+            message=failure_payload.get("message", PROCESSING_ERROR_MESSAGE),
+            started_at=started_at,
+            scope=scope,
+        )
+        return failure_payload
+    except HTTPException as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=exc.detail,
+            started_at=started_at,
+            scope=scope,
+        )
         raise
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
+            scope=scope,
+        )
         logger.exception("Jane PRODUCTION compare processing failed")
         raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
     finally:

@@ -72,3 +72,6 @@ class IplexDualTableCompareProcessResponse(BaseModel):
     result_download_backend_target: str | None = None
     result_file: IplexDualTableResultFile | None = None
     history_warnings: list[str] | None = None
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None

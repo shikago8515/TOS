@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { JaneFinishedGoodsMergeProcessResponse } from './janeFinishedGoodsMergeApi'
 
 export const janeFinishedGoodsMergeModuleId = 'excel-jane-finished-goods-merge'
@@ -50,7 +50,7 @@ export function buildJaneFinishedGoodsMergeSummary(
     },
     {
       label: '结果文件',
-      value: response.output_file || response.result_file
+      value: readProcessOutputFilename(response)
         ? '已生成'
         : response.success
           ? '可下载'

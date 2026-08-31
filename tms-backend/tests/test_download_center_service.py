@@ -6,6 +6,8 @@ import zipfile
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
+from fastapi import HTTPException
+
 from modules.download_center_service import (
     api,
     archive,
@@ -60,6 +62,14 @@ class DownloadCenterServiceTests(unittest.TestCase):
         )
 
         self.assertLess(post_index, dynamic_index)
+        self.assertIn((
+            "/download-center/files/batch-download-readiness",
+            {"POST"},
+        ), route_entries)
+        self.assertIn((
+            "/download-center/files/{file_id}/download-readiness",
+            {"GET"},
+        ), route_entries)
 
     def test_admin_delete_routes_include_single_and_batch_operations(self) -> None:
         route_entries = {
@@ -116,6 +126,46 @@ class DownloadCenterServiceTests(unittest.TestCase):
         response = api.download_file(9, LEGACY_LOCAL_DATA_SCOPE)
 
         self.assertEqual(response.headers["content-length"], "7")
+
+    @patch("modules.download_center_service.api.object_exists", return_value=True)
+    @patch("modules.download_center_service.api.repository.get_file")
+    def test_single_file_download_readiness_checks_scoped_record_and_object(
+        self,
+        get_file,
+        object_exists_mock,
+    ) -> None:
+        get_file.return_value = {
+            "file_id": 9,
+            "bucket": "tos-results",
+            "object_key": "runs/result.xlsx",
+        }
+
+        payload = api.check_file_download_readiness(9, LEGACY_LOCAL_DATA_SCOPE)
+
+        self.assertEqual(payload, {"ok": True, "fileCount": 1})
+        get_file.assert_called_once_with(9, LEGACY_LOCAL_DATA_SCOPE)
+        object_exists_mock.assert_called_once_with("tos-results", "runs/result.xlsx")
+
+    @patch("modules.download_center_service.api.object_exists", return_value=False)
+    @patch("modules.download_center_service.api.service.get_batch_files")
+    def test_batch_download_readiness_reports_missing_object(
+        self,
+        get_batch_files,
+        _object_exists_mock,
+    ) -> None:
+        get_batch_files.return_value = [{
+            "file_id": 9,
+            "bucket": "tos-results",
+            "object_key": "runs/missing.xlsx",
+        }]
+
+        with self.assertRaises(HTTPException) as raised:
+            api.check_batch_download_readiness(
+                api.BatchDownloadRequest(fileIds=[9]),
+                LEGACY_LOCAL_DATA_SCOPE,
+            )
+
+        self.assertEqual(raised.exception.status_code, 404)
 
     def test_build_filters_normalizes_status_and_beijing_date_range(self) -> None:
         filters = service.build_filters(

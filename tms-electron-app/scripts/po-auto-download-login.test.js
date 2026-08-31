@@ -226,7 +226,7 @@ test('invoice request flow retries transient PageResolver 502 failures', async (
     }
     if (req.method === 'GET' && pathname === '/dyncon/') {
       res.writeHead(200, { 'Content-Type': 'application/pdf' })
-      res.end(Buffer.from('%PDF-1.4\n% test pdf\n'))
+      res.end(Buffer.from('%PDF-1.4\n% test pdf\n%%EOF\n'))
       return
     }
     res.writeHead(404)
@@ -279,7 +279,7 @@ test('invoice request flow follows PDF HTTP 302 redirects', async () => {
     }
     if (req.method === 'GET' && pathname === '/pdf/INV-REDIRECT-1.pdf') {
       res.writeHead(200, { 'Content-Type': 'application/pdf' })
-      res.end(Buffer.from('%PDF-1.4\n% redirected pdf\n'))
+      res.end(Buffer.from('%PDF-1.4\n% redirected pdf\n%%EOF\n'))
       return
     }
     res.writeHead(404)

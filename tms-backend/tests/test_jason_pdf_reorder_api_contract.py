@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import main
 from api import it_invoice_pdf_reorder_api as api
 from modules.it_invoice_pdf_reorder_module import InvoiceEntry, ParseResult
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
 from utils.request_identity import DataScope
 
 
@@ -137,6 +138,7 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
             legacy.json()["downloadUrl"],
             r"^/api/it-invoice-pdf-reorder/download/[0-9a-f]+$",
         )
+        self.assertEqual(canonical.json()["output_file"], canonical.json()["fileName"])
 
     def test_process_accepts_manual_po_order_without_invoice_pdf(self) -> None:
         response = self.client.post(
@@ -173,20 +175,46 @@ class JasonPdfReorderApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("PO", response.text)
+        self.record_failure.assert_called_once()
+        failure_kwargs = self.record_failure.call_args.kwargs
+        self.assertIn("PO", failure_kwargs["message"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
 
-    def test_processing_failure_is_persisted_with_request_scope(self) -> None:
+    def test_unrecognized_invoice_keeps_actionable_message_without_temporary_path(self) -> None:
+        def fail_with_public_error(invoice_path: Path | None, *_args: object, **_kwargs: object) -> ParseResult:
+            raise PublicProcessingError(f"没有从发票 PDF {invoice_path} 中识别到 PO 明细")
+
+        self._patch("build_reordered_pdf", fail_with_public_error)
+        response = self._post_process("/api/jason/pdf-reorder/process")
+
+        self.assertEqual(response.status_code, 400)
+        detail = response.json()["detail"]
+        self.assertIn("没有从发票 PDF invoice.pdf 中识别到 PO 明细", detail["message"])
+        self.assertNotIn(self.temp_dir.name, detail["message"])
+        self.assertNotIn(self.temp_dir.name, "\n".join(detail["logs"]))
+        failure_kwargs = self.record_failure.call_args.kwargs
+        self.assertEqual(failure_kwargs["module_id"], "jason-pdf-reorder")
+        self.assertNotIn(self.temp_dir.name, failure_kwargs["message"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
+        self.assertIsInstance(failure_kwargs["data_scope"], DataScope)
+
+    def test_unknown_processing_error_is_generic_and_does_not_leak_secret(self) -> None:
         def fail_with_internal_error(*_args: object, **_kwargs: object) -> ParseResult:
-            raise RuntimeError("expected processing failure")
+            raise RuntimeError(r"C:\private\job failed token=top-secret")
 
         self._patch("build_reordered_pdf", fail_with_internal_error)
         response = self._post_process("/api/jason/pdf-reorder/process")
 
-        self.assertEqual(response.status_code, 400)
-        self.record_failure.assert_called_once()
+        self.assertEqual(response.status_code, 500)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["message"], PROCESSING_ERROR_MESSAGE)
+        self.assertNotIn("top-secret", response.text)
+        self.assertNotIn("C:\\private", response.text)
         failure_kwargs = self.record_failure.call_args.kwargs
         self.assertEqual(failure_kwargs["module_id"], "jason-pdf-reorder")
-        self.assertEqual(failure_kwargs["message"], api.PROCESSING_ERROR_MESSAGE)
+        self.assertEqual(failure_kwargs["message"], PROCESSING_ERROR_MESSAGE)
         self.assertTrue(failure_kwargs["request_id"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
         self.assertIsInstance(failure_kwargs["data_scope"], DataScope)
 
     def test_openapi_exposes_canonical_and_compat_response_schemas(self) -> None:

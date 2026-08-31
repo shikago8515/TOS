@@ -388,12 +388,15 @@
 import { ElAlert, ElButton, ElInput } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { EXCEL_FILE_NAME_PATTERN } from '../../../../shared/files/excelFormats'
 import { useAppLanguage } from '../../../../shared/i18n/appLanguage'
 import AppIcon from '../../../../shared/ui/AppIcon.vue'
 import { showAppAlert } from '../../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../../web-automation/components/AutomationAccountProfileManager.vue'
+import {
+  INSPECTION_REPORT_EXCEL_INVALID_MESSAGE,
+  isInspectionReportExcelFileName,
+} from '../../inspectionReportFileFormats'
 import LocalAutomationScheduleButton from '../../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from '../PackingListBatchResumeCard.vue'
@@ -1517,9 +1520,9 @@ async function downloadTemplate(): Promise<void> {
 }
 
 function setSelectedFile(file: File): void {
-  if (!EXCEL_FILE_NAME_PATTERN.test(file.name)) {
+  if (!isInspectionReportExcelFileName(file.name)) {
     messageTone.value = 'warning'
-    message.value = text('请选择 .xls / .xlsx / .xlsm 文件。')
+    message.value = text(INSPECTION_REPORT_EXCEL_INVALID_MESSAGE)
     return
   }
   selectedFile.value = file
@@ -1536,7 +1539,7 @@ function clearFile(): void {
 
 function handleInvalidExcelFile(): void {
   messageTone.value = 'warning'
-  message.value = text('请选择 .xls / .xlsx / .xlsm 文件。')
+  message.value = text(INSPECTION_REPORT_EXCEL_INVALID_MESSAGE)
 }
 
 function normalizeManualPoInput(value: string): string[] {

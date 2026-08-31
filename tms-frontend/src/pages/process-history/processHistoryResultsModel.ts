@@ -51,6 +51,35 @@ export function mergeDownloadableProcessRecords(
   )
 }
 
+export function filterLocalPendingProcessRecords(
+  records: readonly ProcessHistoryRecord[],
+  filters: LocalProcessHistoryFilter,
+  persistedRecordIds: ReadonlySet<string> = new Set(),
+): ProcessHistoryRecord[] {
+  const personModuleIds = new Set(
+    getProcessHistoryModulesForPerson(filters.personId).flatMap((module) => module.historyModuleIds),
+  )
+  const selectedModuleIds = new Set(filters.moduleIds ?? (filters.moduleId ? [filters.moduleId] : []))
+  const createdFromMs = Date.parse(filters.createdFrom)
+  const createdToMs = Date.parse(filters.createdTo)
+
+  return records
+    .filter((record) => {
+      if (persistedRecordIds.has(record.id)) return false
+      if (!personModuleIds.has(record.moduleId)) return false
+      if (selectedModuleIds.size > 0 && !selectedModuleIds.has(record.moduleId)) return false
+      if (record.status !== 'success' || !record.outputFile) return false
+      const archivePending = Boolean(record.archiveStatus && record.archiveStatus !== 'completed')
+      if (record.resultDownloadPath && !archivePending) return false
+      const createdAtMs = Date.parse(record.createdAt)
+      if (Number.isNaN(createdAtMs)) return false
+      if (!Number.isNaN(createdFromMs) && createdAtMs < createdFromMs) return false
+      if (!Number.isNaN(createdToMs) && createdAtMs > createdToMs) return false
+      return true
+    })
+    .sort((left, right) => readRecordTimestamp(right) - readRecordTimestamp(left))
+}
+
 export function filterLocalDownloadableProcessRecords(
   records: readonly ProcessHistoryRecord[],
   filters: LocalProcessHistoryFilter,

@@ -45,9 +45,9 @@ npm run preview
 
 - Web 页面部署在 `/tos` 下时通过同源 `/tos/identity-api` 访问 Java 身份服务。显式配置时优先读取 `VITE_IDENTITY_API_URL`，非本机地址必须使用 HTTPS。
 - 本机联调未配置 `VITE_IDENTITY_API_URL` 时，身份服务默认地址为 `http://127.0.0.1:8080`。
-- Electron 生产 renderer 使用 `file://`；身份请求统一走受限 main-process IPC，远程 FastAPI JSON 请求在目标为 HTTPS `/tos/desktop-api` 时也走受限 IPC。renderer 不发送、不读取 Bearer，也不能选择远程 origin。
+- Electron 生产 renderer 使用 `file://`；身份请求统一走受限 main-process IPC，远程 FastAPI 的 JSON、multipart、Blob 和用户文件下载在目标为 HTTPS `/tos/desktop-api` 时也走受限 IPC。renderer 不发送、不读取 Bearer，也不能选择远程 origin、认证 header 或本机保存路径。
 - Web 身份请求使用 HttpOnly Cookie 与 CSRF；Electron opaque Bearer 只保存在主进程内存，401、注销和清会话会移除。两种运行形态都禁止把令牌写入 `localStorage` / `sessionStorage`。
-- Electron 的远程 FormData 上传和文件下载尚未纳入认证 IPC；需要身份保护的此类能力必须继续走本机后端或同源 Web，不能在 URL 中携带令牌。正式端点配置见 `../tms-electron-app/README.md`。
+- Electron 远程 FormData 使用 MessagePort 分块背压，程序化 Blob 有 128 MiB 上限，用户下载由主进程直接流式落到 Downloads；三者只允许共享 client 登记的 method/path。Web 请求统一携带同源 Cookie，任一上传、JSON 或下载 `401` 都进入统一重新登录流程。不能在 URL 中携带令牌；正式端点和落盘边界见 `../tms-electron-app/README.md`。
 
 ## 源码约定
 
@@ -57,6 +57,7 @@ npm run preview
 - 文件上传、进度、结果展示和处理历史优先复用 `src/shared/ui` 与 `src/shared/process`。
 - Excel 处理型页面优先复用 `src/shared/ui/excel-process`、`FilePrecheckPanel`、`ProcessHistoryPanel`、`ResultSummary` 和 `src/shared/styles/jane-page.scss`；已有侧边栏和路由表达子流程时，不在内容区重复实现大卡片式流程切换。
 - Excel 当前结果统一通过 `src/shared/process/processHistory.ts` 兼容文件名和归档对象；本地下载失败而归档地址存在时使用服务器归档兜底。浏览器自动化运行完成后使用 `src/pages/web-automation/persistedAutomationArtifacts.ts` 把后端持久化文件转为当前结果链接，避免执行器重启后继续展示失效的本机 URL。
+- 历史结果页以服务器记录作为权威分页；localStorage 只保存本机待归档/故障回退记录。缓存读写、损坏 JSON、配额和安全异常均只产生 warning，不得改变业务处理成功状态。“清空本机记录”不删除服务器历史。
 - 页面组件使用 Vue 3 Composition API 和 `<script setup>`。
 - 组件样式默认 scoped；全局 CSS 仅用于 reset、design tokens 和项目级基础样式。
 

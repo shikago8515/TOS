@@ -15,6 +15,7 @@ if BACKEND_ROOT not in sys.path:
 
 import main  # noqa: E402
 from api import eric_api  # noqa: E402
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE  # noqa: E402
 
 
 EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -56,14 +57,17 @@ class EricApiContractTests(unittest.TestCase):
         ]:
             self.assertIn(key, properties)
 
-    def test_process_failure_keeps_legacy_response_shape(self) -> None:
+    def test_process_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "Eric failed",
             "logs": ["bad pack"],
         }
 
-        with patch.object(eric_api.eric_module, "process_file", return_value=failure_result):
+        with patch.object(eric_api.eric_module, "process_file", return_value=failure_result), patch.object(
+            eric_api,
+            "record_process_history_failure",
+        ) as record_failure:
             response = self.client.post(
                 "/api/eric/process",
                 files={
@@ -80,19 +84,28 @@ class EricApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "Eric failed",
-                "logs": ["bad pack"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
+        failure_call = record_failure.call_args.kwargs
+        self.assertEqual(failure_call["module_id"], "eric")
+        self.assertEqual(failure_call["message"], PROCESSING_ERROR_MESSAGE)
+        self.assertRegex(failure_call["request_id"], r"^[a-f0-9]{32}$")
+        self.assertGreaterEqual(failure_call["duration_ms"], 0)
 
-    def test_reconcile_failure_keeps_legacy_response_shape(self) -> None:
+    def test_reconcile_unknown_failure_is_sanitized(self) -> None:
         failure_result = {
             "success": False,
             "message": "Eric reconcile failed",
             "logs": ["bad ytic"],
         }
 
-        with patch.object(eric_api.eric_module, "process_reconciliation", return_value=failure_result):
+        with patch.object(
+            eric_api.eric_module,
+            "process_reconciliation",
+            return_value=failure_result,
+        ), patch.object(eric_api, "record_process_history_failure") as record_failure:
             response = self.client.post(
                 "/api/eric/reconcile",
                 files={
@@ -114,10 +127,12 @@ class EricApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "Eric reconcile failed",
-                "logs": ["bad ytic"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
+        self.assertEqual(record_failure.call_count, 1)
+        self.assertEqual(record_failure.call_args.kwargs["message"], PROCESSING_ERROR_MESSAGE)
 
 
 if __name__ == "__main__":

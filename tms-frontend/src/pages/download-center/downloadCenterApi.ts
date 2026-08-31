@@ -1,5 +1,6 @@
 import {
   buildBackendDownloadUrl,
+  requestBackendFileDownload,
   requestBackendJson,
   type BackendTarget,
   type JsonRequestOptions,
@@ -151,7 +152,7 @@ export async function fetchDownloadCenterSummary(
   setQueryValue(query, 'storageProvider', params.storageProvider)
   const payload = await requestBackendJson<{ summary?: Partial<DownloadCenterSummary> }>({
     path: `/api/download-center/summary?${query.toString()}`,
-    backendTarget: params.backendTarget || 'local',
+    backendTarget: params.backendTarget || 'remote',
     baseUrl: params.backendBaseUrl,
   })
   return {
@@ -161,7 +162,7 @@ export async function fetchDownloadCenterSummary(
 }
 
 export async function fetchDownloadCenterFilters(
-  backendTarget: BackendTarget = 'local',
+  backendTarget: BackendTarget = 'remote',
   adminMode = false,
 ): Promise<DownloadCenterFilterOptions> {
   const payload = await requestBackendJson<{ filters?: Partial<DownloadCenterFilterOptions> }>({
@@ -187,7 +188,7 @@ export async function fetchDownloadCenterActivities(
     pagination?: Partial<DownloadCenterPagination>
   }>({
     path: `/api/download-center/activities?${query.toString()}`,
-    backendTarget: params.backendTarget || 'local',
+    backendTarget: params.backendTarget || 'remote',
     baseUrl: params.backendBaseUrl,
   })
   return {
@@ -208,7 +209,7 @@ export async function fetchDownloadCenterActivityDetail(
       `/api/download-center/activities/${encodeURIComponent(activityId)}`,
       options.adminMode,
     ),
-    backendTarget: options.backendTarget || 'local',
+    backendTarget: options.backendTarget || 'remote',
     baseUrl: options.backendBaseUrl,
   })
   if (!payload.record) {
@@ -228,7 +229,7 @@ export async function fetchDownloadCenterFiles(
   setQueryValue(query, 'storageProvider', params.storageProvider)
   const requestOptions = {
     path: `/api/download-center/files?${query.toString()}`,
-    backendTarget: params.backendTarget || 'local',
+    backendTarget: params.backendTarget || 'remote',
     baseUrl: params.backendBaseUrl,
   } as const
   const payload = await requestDownloadCenterFilePage<{
@@ -243,7 +244,7 @@ export async function fetchDownloadCenterFiles(
 
 export async function buildDownloadCenterFileUrl(
   file: Pick<DownloadCenterFile, 'downloadPath'>,
-  backendTarget: BackendTarget = 'default',
+  backendTarget: BackendTarget = 'remote',
   adminMode = false,
 ): Promise<string> {
   return buildBackendDownloadUrl(withAdminMode(file.downloadPath, adminMode), backendTarget)
@@ -274,19 +275,30 @@ function delay(milliseconds: number): Promise<void> {
 
 export async function downloadDownloadCenterFile(
   file: { downloadPath: string; fileName?: string; originalFilename?: string },
-  backendTarget: BackendTarget = 'local',
+  backendTarget: BackendTarget = 'remote',
   adminMode = false,
 ): Promise<void> {
   const downloadUrl = await buildBackendDownloadUrl(
     withAdminMode(file.downloadPath, adminMode),
     backendTarget,
   )
+  if (isRemoteElectronFileDownload(downloadUrl)) {
+    await requestBackendFileDownload(withAdminMode(file.downloadPath, adminMode), {
+      backendTarget,
+      fallbackFilename: file.fileName || file.originalFilename || 'download',
+    })
+    return
+  }
+  await requestDownloadReadiness({
+    path: withAdminMode(buildDownloadReadinessPath(file.downloadPath), adminMode),
+    backendTarget,
+  })
   triggerNativeDownload(downloadUrl, file.fileName || file.originalFilename || 'download')
 }
 
 export async function downloadDownloadCenterFiles(
   fileIds: number[],
-  backendTarget: BackendTarget = 'local',
+  backendTarget: BackendTarget = 'remote',
   adminMode = false,
 ): Promise<void> {
   const normalizedIds = [...new Set(
@@ -303,7 +315,59 @@ export async function downloadDownloadCenterFiles(
     withAdminMode('/api/download-center/files/batch-download', adminMode),
     backendTarget,
   )
+  if (isRemoteElectronFileDownload(downloadUrl)) {
+    await requestBackendFileDownload(withAdminMode('/api/download-center/files/batch-download', adminMode), {
+      backendTarget,
+      fallbackFilename: 'TOS-download-center.zip',
+      method: 'POST',
+      body: { fileIds: normalizedIds },
+    })
+    return
+  }
+  await requestDownloadReadiness({
+    method: 'POST',
+    path: withAdminMode('/api/download-center/files/batch-download-readiness', adminMode),
+    body: { fileIds: normalizedIds },
+    backendTarget,
+  })
   triggerNativePostDownload(downloadUrl, normalizedIds)
+}
+
+async function requestDownloadReadiness(options: JsonRequestOptions): Promise<void> {
+  try {
+    await requestBackendJson(options)
+  } catch (error) {
+    const status = Number((error as { status?: unknown })?.status || 0)
+    const message = error instanceof Error ? error.message : String(error || '')
+    if (status === 404 && message.includes('当前后端版本缺少此接口')) {
+      // 兼容尚未提供 readiness 的上一版服务器；真实文件 404 仍会阻断下载。
+      return
+    }
+    throw error
+  }
+}
+
+function buildDownloadReadinessPath(downloadPath: string): string {
+  const normalizedPath = String(downloadPath || '').trim().split('?', 1)[0] || ''
+  const match = normalizedPath.match(/^\/api\/download-center\/files\/([1-9]\d*)\/download$/)
+  if (!match) {
+    throw new Error('文件下载地址无效，请刷新列表后重试。')
+  }
+  return `/api/download-center/files/${match[1]}/download-readiness`
+}
+
+function isRemoteElectronFileDownload(url: string): boolean {
+  if (!window.electronAPI?.backendFileDownload) return false
+  const normalizedUrl = String(url || '').trim()
+  if (normalizedUrl.startsWith('/tos/desktop-api/api/')) return true
+  try {
+    const parsedUrl = new URL(normalizedUrl)
+    return parsedUrl.protocol === 'https:'
+      && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsedUrl.hostname.toLowerCase())
+      && parsedUrl.pathname.startsWith('/tos/desktop-api/api/')
+  } catch {
+    return false
+  }
 }
 
 export interface DownloadCenterDeleteResult {
@@ -324,7 +388,7 @@ export async function deleteDownloadCenterFile(
   return requestBackendJson<DownloadCenterDeleteResult>({
     method: 'DELETE',
     path: `/api/download-center/files/${encodeURIComponent(String(fileId))}`,
-    backendTarget: options.backendTarget || 'local',
+    backendTarget: options.backendTarget || 'remote',
     baseUrl: options.backendBaseUrl,
   })
 }
@@ -337,7 +401,7 @@ export async function deleteDownloadCenterFiles(
     method: 'POST',
     path: '/api/download-center/files/batch-delete',
     body: { fileIds },
-    backendTarget: options.backendTarget || 'local',
+    backendTarget: options.backendTarget || 'remote',
     baseUrl: options.backendBaseUrl,
   })
 }
@@ -349,7 +413,7 @@ export async function deleteDownloadCenterActivity(
   return requestBackendJson<DownloadCenterDeleteResult>({
     method: 'DELETE',
     path: `/api/download-center/activities/${encodeURIComponent(activityId)}`,
-    backendTarget: options.backendTarget || 'local',
+    backendTarget: options.backendTarget || 'remote',
     baseUrl: options.backendBaseUrl,
   })
 }
@@ -362,7 +426,7 @@ export async function deleteDownloadCenterActivities(
     method: 'POST',
     path: '/api/download-center/activities/batch-delete',
     body: { activityIds },
-    backendTarget: options.backendTarget || 'local',
+    backendTarget: options.backendTarget || 'remote',
     baseUrl: options.backendBaseUrl,
   })
 }

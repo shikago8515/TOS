@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """Eric Pack Size 源文件处理。"""
 
+import logging
 import os
+from contextlib import redirect_stdout
+from io import StringIO
 from typing import Any, Dict, List
 
 from openpyxl import Workbook, load_workbook
@@ -26,11 +29,17 @@ from modules.eric_workbook_utils import (
     normalize_text_key,
     prepare_openpyxl_input,
 )
+from utils.file_utils import build_generated_output_filename, write_generated_output_atomically
+from utils.public_error_utils import PublicProcessingError, module_failure_payload
+
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "add_and_fill_columns",
     "process_split",
     "process_unpivot",
+    "process_file",
     "read_final_data",
 ]
 
@@ -102,7 +111,7 @@ def process_split(input_file: str, output_file: str) -> str:
             print(f"    拆分 Sheet {sheet_counter}，PO: {first_po}")
             sheet_counter += 1
     if not new_wb.sheetnames:
-        raise ValueError("未找到包含 'PO Number' 的标题行，无法拆分数据块")
+        raise PublicProcessingError("未找到包含 'PO Number' 的标题行，无法拆分数据块")
     new_wb.save(output_file)
     print(f"  输出 split: {output_file}")
     return output_file
@@ -181,12 +190,12 @@ def read_final_data(final_file: str) -> dict[str, Any]:
     wb = load_workbook(final_file, read_only=True, data_only=True)
     try:
         if "Final_Data" not in wb.sheetnames:
-            raise ValueError("结果文件缺少 Final_Data 工作表")
+            raise PublicProcessingError("结果文件缺少 Final_Data 工作表")
         ws = wb["Final_Data"]
         row_iter = ws.iter_rows(values_only=True)
         header_row = next(row_iter, None)
         if not header_row:
-            raise ValueError("Final_Data 工作表为空")
+            raise PublicProcessingError("Final_Data 工作表为空")
         headers = [str(value).strip() if value is not None else "" for value in header_row]
         records = [
             dict(zip(headers, row))
@@ -221,3 +230,58 @@ def read_final_data(final_file: str) -> dict[str, Any]:
         "po_set": po_set,
         "po_order": po_order,
     }
+
+
+def process_file(self: Any, input_file: str, output_dir: str) -> Dict[str, Any]:
+    """执行 Eric 三步转换，并只在完整结果生成后原子发布最终文件。"""
+
+    result: Dict[str, Any] = {
+        "success": False,
+        "message": "",
+        "logs": [],
+        "output_path": None,
+        "row_count": 0,
+    }
+    os.makedirs(output_dir, exist_ok=True)
+    request_id = os.path.basename(os.path.normpath(output_dir)).rsplit("_", 1)[-1]
+    final_name = build_generated_output_filename("eric_result", request_id)
+    output_prefix = os.path.join(output_dir, os.path.splitext(final_name)[0])
+    step1 = f"{output_prefix}_step1.xlsx"
+    step2 = f"{output_prefix}_split.xlsx"
+    final = os.path.join(output_dir, final_name)
+
+    buffer = StringIO()
+    try:
+        with redirect_stdout(buffer):
+            self.add_and_fill_columns(input_file, step1)
+            self.process_split(step1, step2)
+            write_generated_output_atomically(
+                final,
+                lambda temporary_path: self.process_unpivot(step2, temporary_path),
+            )
+
+        workbook = load_workbook(final, read_only=True, data_only=True)
+        try:
+            row_count = (
+                max(workbook["Final_Data"].max_row - 1, 0)
+                if "Final_Data" in workbook.sheetnames
+                else 0
+            )
+        finally:
+            workbook.close()
+        result.update(
+            success=True,
+            message="Eric Excel 数据处理完成",
+            logs=[line for line in buffer.getvalue().splitlines() if line.strip()],
+            output_path=final,
+            row_count=row_count,
+        )
+    except Exception as exc:
+        result.update(
+            module_failure_payload(
+                exc,
+                logger=logger,
+                log_message="Eric Excel processing failed",
+            )
+        )
+    return result

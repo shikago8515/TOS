@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { DraftPackingCompareProcessResponse } from './draftPackingCompareApi'
 
 export const draftPackingCompareModuleId = 'pdf-draft-packing-compare'
@@ -52,7 +52,7 @@ export function buildDraftPackingCompareSummary(
     },
     {
       label: '结果文件',
-      value: response.output_file ? '已生成' : response.success ? '可下载' : '未生成',
+      value: readProcessOutputFilename(response) ? '已生成' : response.success ? '可下载' : '未生成',
     },
   ]
 }

@@ -66,6 +66,61 @@ export interface ElectronBackendJsonRequest {
 
 export type ElectronBackendJsonResponse = ElectronIdentityResponse
 
+export interface ElectronBackendMultipartFieldPart {
+  kind: 'field'
+  name: string
+  value: string
+}
+
+export interface ElectronBackendMultipartFilePart {
+  kind: 'file'
+  name: string
+  fileIndex: number
+  filename: string
+  contentType: string
+  size: number
+  readChunk(maximumBytes?: number): Promise<ArrayBuffer | null>
+}
+
+export type ElectronBackendMultipartPart =
+  | ElectronBackendMultipartFieldPart
+  | ElectronBackendMultipartFilePart
+
+export interface ElectronBackendMultipartRequest {
+  method: 'POST'
+  path: string
+  parts: ElectronBackendMultipartPart[]
+  uploadIdleTimeoutMs?: number
+  processingTimeoutMs?: number
+  abortPromise?: Promise<void>
+  onProgress?(percentage: number): void
+}
+
+export interface ElectronBackendBlobRequest {
+  method: 'GET'
+  path: string
+  body?: unknown
+  idleTimeoutMs?: number
+  abortPromise?: Promise<void>
+  onProgress?(percentage: number): void
+}
+
+export interface ElectronBackendFileDownloadRequest {
+  method?: 'GET' | 'POST'
+  path: string
+  body?: unknown
+  fallbackFilename?: string
+  idleTimeoutMs?: number
+  abortPromise?: Promise<void>
+  onProgress?(percentage: number): void
+}
+
+export interface ElectronBackendBinaryResponse extends ElectronIdentityResponse {
+  body?: ArrayBuffer
+  byteLength?: number
+  filename?: string
+}
+
 export interface LaunchAutomationAppOptions {
   forceUpdate?: boolean
   automationModuleManifestUrl?: string
@@ -229,6 +284,9 @@ export interface ElectronApi {
   showDesktopNotification?(request: ElectronDesktopNotificationRequest): Promise<ElectronIpcActionResult>
   onAppNavigate?(callback: (path: string) => void): () => void
   backendJsonRequest?(request: ElectronBackendJsonRequest): Promise<ElectronBackendJsonResponse>
+  backendMultipartRequest?(request: ElectronBackendMultipartRequest): Promise<ElectronBackendBinaryResponse>
+  backendBlobRequest?(request: ElectronBackendBlobRequest): Promise<ElectronBackendBinaryResponse>
+  backendFileDownload?(request: ElectronBackendFileDownloadRequest): Promise<ElectronBackendBinaryResponse>
   getRemoteBackendUrl?(): Promise<string>
   getBackendUrl(): Promise<string>
   startBackendServer(): Promise<ElectronActionResult>

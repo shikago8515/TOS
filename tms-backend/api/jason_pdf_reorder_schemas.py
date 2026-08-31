@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -81,7 +83,18 @@ class JasonPdfReorderExtractResponse(BaseModel):
 class JasonPdfReorderProcessResponse(BaseModel):
     jobId: str
     fileName: str
+    output_file: str
     downloadUrl: str
     summary: JasonPdfReorderSummaryPayload
     entries: list[JasonPdfReorderEntryPayload]
     logs: list[str] = Field(default_factory=list)
+    request_id: str | None = None
+    history_id: str | None = None
+    result_file_id: int | None = None
+    result_download_path: str | None = None
+    result_download_backend_target: str | None = None
+    result_file: dict[str, Any] | None = None
+    history_warnings: list[str] = Field(default_factory=list)
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None

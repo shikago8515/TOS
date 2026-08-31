@@ -8,8 +8,7 @@
       v-model:invoiceFile="invoiceFile"
       v-model:poFile="poFile"
       :isBusy="isBusy"
-      :downloadHref="downloadHref"
-      :latestResult="latestResult"
+      :downloadPath="downloadPath"
       @clearInvoice="clearInvoice"
       @clearPo="clearPo"
       @fastReorder="handleFastReorder"
@@ -85,8 +84,7 @@
         :poPagesSize="poPages.size"
         :resultStatusText="resultStatusText"
         :resultStatusTone="resultStatusTone"
-        :downloadHref="downloadHref"
-        :latestResult="latestResult"
+        :downloadPath="downloadPath"
         :canGenerate="canGenerate"
         :logs="logs"
         :isBusy="isBusy"
@@ -110,7 +108,7 @@ import {
 } from '../../shared/api/backendClient'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import {
-  buildJasonPdfReorderDownloadUrl,
+  downloadJasonPdfReorderResult,
   extractJasonPdfReorderNumbers,
   previewJasonPdfReorderInvoice,
   previewJasonPdfReorderPo,
@@ -163,6 +161,7 @@ type BusyAction =
   | 'po-preview'
   | 'extract-pdf'
   | 'generate'
+  | 'download'
   | `single-${string}`
 
 interface NoticeState {
@@ -197,7 +196,7 @@ const printCurrentOnly = ref(true)
 const printNextPage = ref(true)
 const includeNotFound = ref(false)
 const latestResult = ref<JasonPdfReorderProcessResponse | null>(null)
-const downloadHref = ref('')
+const downloadPath = ref('')
 const resultStatusText = ref('准备好后点击下方按钮生成重排 PDF')
 const resultStatusTone = ref<'idle' | 'success' | 'error'>('idle')
 const busyAction = ref<BusyAction | null>(null)
@@ -418,7 +417,7 @@ async function generatePdf(): Promise<void> {
   }
 
   busyAction.value = 'generate'
-  downloadHref.value = ''
+  downloadPath.value = ''
   resultStatusText.value = '正在生成重排 PDF，请稍候...'
   resultStatusTone.value = 'idle'
   setNotice(poMessage, '正在生成重排 PDF...', 'info')
@@ -461,7 +460,7 @@ async function generateSinglePo(po: string): Promise<void> {
   }
 
   busyAction.value = `single-${po}`
-  downloadHref.value = ''
+  downloadPath.value = ''
   resultStatusText.value = `正在单独生成 PO ${po} 的重排 PDF，请稍候...`
   resultStatusTone.value = 'idle'
   setNotice(poMessage, `正在生成单个 PO：${po}`, 'info')
@@ -497,16 +496,26 @@ async function applyProcessResult(response: JasonPdfReorderProcessResponse): Pro
   latestResult.value = response
   invoiceEntries.value = response.entries || invoiceEntries.value
   invoiceSummary.value = response.summary || invoiceSummary.value
-  downloadHref.value = await buildJasonPdfReorderDownloadUrl(response.downloadUrl)
+  downloadPath.value = response.downloadUrl
 }
 
-function openResultPdf(): void {
-  if (!downloadHref.value) {
+async function openResultPdf(): Promise<void> {
+  if (!downloadPath.value || !latestResult.value) {
     setNotice(poMessage, '请先生成结果 PDF', 'warning')
     return
   }
-
-  window.open(downloadHref.value, '_blank')
+  if (busyAction.value) return
+  busyAction.value = 'download'
+  try {
+    await downloadJasonPdfReorderResult(downloadPath.value, latestResult.value.fileName)
+    setNotice(poMessage, '结果 PDF 下载已开始', 'success')
+  } catch (error) {
+    const message = readErrorMessage(error, '结果 PDF 下载失败')
+    setNotice(poMessage, message, 'error')
+    addLog(`[前端] 结果 PDF 下载失败：${message}`)
+  } finally {
+    busyAction.value = null
+  }
 }
 
 function printSummary(): void {
@@ -649,7 +658,7 @@ function clearPo(): void {
   poFile.value = null
   poPages.value = new Map()
   latestResult.value = null
-  downloadHref.value = ''
+  downloadPath.value = ''
   poInputKey.value += 1
   resultStatusText.value = '准备好后点击下方按钮生成重排 PDF'
   resultStatusTone.value = 'idle'
@@ -682,7 +691,7 @@ async function handleFastReorder(): Promise<void> {
   }
 
   busyAction.value = 'generate'
-  downloadHref.value = ''
+  downloadPath.value = ''
   resultStatusText.value = '正在执行极速重排，请稍候...'
   resultStatusTone.value = 'idle'
   addLog('[极速重排] 启动闪电极速重排流程')

@@ -1,7 +1,12 @@
 ﻿import {
-  buildBackendDownloadUrl,
   postFormData,
+  requestBackendFileDownload,
 } from '../../shared/api/backendClient'
+import type { BackendTarget } from '../../shared/api/backendClient'
+import type {
+  ProcessHistoryArchiveStatus,
+  ProcessHistoryResultFile,
+} from '../../shared/process/processHistory'
 
 export const JASON_PDF_REORDER_API_PREFIX = '/api/jason/pdf-reorder'
 
@@ -100,10 +105,21 @@ export interface JasonPdfReorderProcessRequest {
 export interface JasonPdfReorderProcessResponse {
   jobId: string
   fileName: string
+  output_file: string
   downloadUrl: string
   summary: JasonPdfReorderSummary
   entries: JasonPdfReorderEntry[]
   logs?: string[]
+  request_id?: string
+  history_id?: string
+  result_file_id?: number
+  result_download_path?: string
+  result_download_backend_target?: BackendTarget
+  result_file?: ProcessHistoryResultFile
+  history_warnings?: string[]
+  archive_job_id?: string
+  archive_status?: ProcessHistoryArchiveStatus
+  archive_message?: string
 }
 
 export function previewJasonPdfReorderInvoice(
@@ -165,6 +181,9 @@ export function processJasonPdfReorder(
   })
 }
 
-export function buildJasonPdfReorderDownloadUrl(path: string): Promise<string> {
-  return buildBackendDownloadUrl(path)
+export function downloadJasonPdfReorderResult(
+  path: string,
+  fallbackFilename: string,
+): Promise<void> {
+  return requestBackendFileDownload(path, { fallbackFilename })
 }

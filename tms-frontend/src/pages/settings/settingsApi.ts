@@ -148,7 +148,7 @@ export async function resolveTosDesktopDownloadUrl(): Promise<string> {
 
 export async function openTosDesktopDownload(): Promise<void> {
   const downloadUrl = await resolveTosDesktopDownloadUrl()
-  openUrlAsBrowserDownload(downloadUrl, 'TOS-Desktop-Setup.exe')
+  await openUrlAsBrowserDownload(downloadUrl, 'TOS-Desktop-Setup.exe')
 }
 
 export function getTosDesktopFullDownloadUrl(): string {
@@ -167,7 +167,7 @@ export async function resolveTosDesktopFullDownloadUrl(): Promise<string> {
 
 export async function openTosDesktopFullDownload(): Promise<void> {
   const downloadUrl = await resolveTosDesktopFullDownloadUrl()
-  openUrlAsBrowserDownload(downloadUrl, 'TOS-Desktop-Full-Setup.exe')
+  await openUrlAsBrowserDownload(downloadUrl, 'TOS-Desktop-Full-Setup.exe')
 }
 
 async function buildUnsupportedResult(): Promise<UpdateActionResult> {

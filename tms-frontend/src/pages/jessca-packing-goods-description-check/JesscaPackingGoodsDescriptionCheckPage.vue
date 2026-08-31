@@ -46,7 +46,7 @@ import {
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
-import { type ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import {
   buildExcelFileGroups,
   ExcelProcessPageShell,
@@ -207,7 +207,7 @@ async function startProcess(): Promise<void> {
     )
 
     success.value = response.success
-    resultFile.value = response.output_file ?? ''
+    resultFile.value = readProcessOutputFilename(response)
     messageTone.value = response.success ? 'success' : 'error'
     message.value = response.error ? `${response.message} - ${response.error}` : response.message
     summaryItems.value = buildJesscaPackingGoodsDescriptionCheckSummary(response)

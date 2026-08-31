@@ -45,15 +45,51 @@
       </el-select>
       <span v-if="usingLocalFallback" class="history-note">
         <AppIcon name="alert-triangle" />
-        {{ text('远端读取失败，当前显示本机缓存') }}
+        {{ text('远端不可用，当前为本机缓存回退模式') }}：{{ text(loadErrorMessage) }}
       </span>
     </div>
 
-    <div v-if="errorMessage && !usingLocalFallback" class="history-alert">
+    <div v-if="loadErrorMessage && !usingLocalFallback" class="history-alert">
       <AppIcon name="alert-triangle" />
-      <span>{{ text(errorMessage) }}</span>
+      <span>{{ text(loadErrorMessage) }}</span>
       <el-button class="history-btn" @click="reloadFirstPage">{{ text('重试') }}</el-button>
     </div>
+
+    <div v-if="downloadErrorMessage" class="history-alert history-alert--download">
+      <AppIcon name="alert-triangle" />
+      <span>{{ text(downloadErrorMessage) }}</span>
+      <el-button class="history-btn" @click="downloadErrorMessage = ''">{{ text('关闭') }}</el-button>
+    </div>
+
+    <section v-if="pendingRecords.length > 0" class="history-pending-card">
+      <header>
+        <div>
+          <strong>{{ text('待归档结果（本机）') }}</strong>
+          <span>{{ text('这些结果尚未进入服务器历史分页，归档完成后会自动从此区域移除') }}</span>
+        </div>
+        <b>{{ pendingRecords.length }}</b>
+      </header>
+      <div class="history-pending-list">
+        <article v-for="record in pendingRecords" :key="record.id">
+          <div>
+            <strong>{{ readHistoryFileName(record) }}</strong>
+            <span>{{ moduleName(record.moduleId) }} · {{ formatDate(record.createdAt) }}</span>
+          </div>
+          <span class="history-status history-status--pending">
+            {{ archiveStatusLabel(record) }}
+          </span>
+          <el-button
+            v-if="record.resultDownloadPath"
+            class="history-row-btn"
+            :disabled="downloadingRecordId === record.id"
+            @click="downloadRecord(record)"
+          >
+            <AppIcon :name="downloadingRecordId === record.id ? 'loader' : 'download'" :class="{ 'history-spin': downloadingRecordId === record.id }" />
+            {{ text('下载') }}
+          </el-button>
+        </article>
+      </div>
+    </section>
 
     <section class="history-table-card">
       <div v-if="loading && records.length === 0" class="history-state">
@@ -61,7 +97,7 @@
         <span>{{ text('正在读取历史结果') }}</span>
       </div>
 
-      <div v-else-if="!records.length && (!errorMessage || usingLocalFallback)" class="history-state">
+      <div v-else-if="!records.length && (!loadErrorMessage || usingLocalFallback)" class="history-state">
         <AppIcon name="inbox" class="history-state__icon" />
         <strong>{{ text('近30天暂无已归档结果') }}</strong>
       </div>
@@ -135,15 +171,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { readErrorMessage } from '../../shared/api/backendClient'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import {
   downloadProcessHistoryResult,
+  fetchPersistedProcessHistoryRecord,
   fetchPersistedProcessHistoryRecordPage,
   loadModuleHistory,
+  updateModuleHistoryRecord,
   type ProcessHistoryRecord,
   type ProcessHistoryStatus,
 } from '../../shared/process/processHistory'
@@ -157,8 +195,8 @@ import {
   buildDefaultHistoryRange,
   filterDownloadableProcessRecords,
   filterLocalDownloadableProcessRecords,
+  filterLocalPendingProcessRecords,
   formatHistoryFileSize,
-  mergeDownloadableProcessRecords,
   readHistoryFileName,
   readHistoryMessage,
 } from './processHistoryResultsModel'
@@ -169,12 +207,22 @@ const { isEnglish, text } = useAppLanguage()
 
 const loading = ref(false)
 const usingLocalFallback = ref(false)
-const errorMessage = ref('')
+const loadErrorMessage = ref('')
+const downloadErrorMessage = ref('')
 const selectedModuleId = ref('')
 const records = ref<ProcessHistoryRecord[]>([])
+const pendingRecords = ref<ProcessHistoryRecord[]>([])
 const downloadingRecordId = ref('')
 const range = ref(buildDefaultHistoryRange())
 const pagination = reactive({ page: 1, pageSize: 30, total: 0 })
+const ACTIVE_ARCHIVE_STATUSES = new Set([
+  'queued',
+  'processing',
+  'retry_wait',
+  'waiting_config',
+])
+const PENDING_REFRESH_INTERVAL_MS = 10_000
+const MAX_PENDING_AUTO_REFRESHES = 60
 
 const personId = computed(() => readSingleRouteParam(route.params.personId))
 const person = computed(() => findProcessHistoryPersonById(personId.value))
@@ -207,20 +255,31 @@ onMounted(() => {
   void loadRecords()
 })
 
-let recordsRequestSequence = 0
+onBeforeUnmount(() => {
+  recordsRequestSequence += 1
+  clearPendingRefresh()
+})
 
-async function loadRecords(): Promise<void> {
+let recordsRequestSequence = 0
+let pendingRefreshTimer: ReturnType<typeof setTimeout> | undefined
+let pendingAutoRefreshCount = 0
+
+async function loadRecords(isAutoRefresh = false): Promise<void> {
+  clearPendingRefresh()
+  if (!isAutoRefresh) pendingAutoRefreshCount = 0
   const requestSequence = ++recordsRequestSequence
   if (!person.value) {
     records.value = []
+    pendingRecords.value = []
     pagination.total = 0
-    errorMessage.value = '未知人员历史页'
+    loadErrorMessage.value = '未知人员历史页'
     loading.value = false
     return
   }
 
-  loading.value = true
-  errorMessage.value = ''
+  if (!isAutoRefresh) loading.value = true
+  loadErrorMessage.value = ''
+  if (!isAutoRefresh) downloadErrorMessage.value = ''
   usingLocalFallback.value = false
   range.value = buildDefaultHistoryRange()
 
@@ -238,9 +297,31 @@ async function loadRecords(): Promise<void> {
     if (requestSequence !== recordsRequestSequence) return
 
     const downloadableRecords = filterDownloadableProcessRecords(payload.records)
-    const hiddenRecordCount = payload.records.length - downloadableRecords.length
-    const localDownloadableRecords = filterLocalDownloadableProcessRecords(
-      collectLocalPersonRecords(),
+    const localRecords = collectLocalPersonRecords()
+    const localPendingRecords = filterLocalPendingProcessRecords(
+      localRecords,
+      {
+        personId: personId.value,
+        moduleIds: selectedHistoryModuleIds.value.length > 0 ? selectedHistoryModuleIds.value : undefined,
+        createdFrom: range.value.createdFrom,
+        createdTo: range.value.createdTo,
+      },
+      new Set(payload.records.map((record) => record.id)),
+    )
+    const confirmedPendingRecords = await confirmPendingRecordsOutsideCurrentPage(
+      localPendingRecords,
+    )
+    if (requestSequence !== recordsRequestSequence) return
+    pendingRecords.value = confirmedPendingRecords
+    records.value = downloadableRecords
+    Object.assign(pagination, payload.pagination)
+    schedulePendingRefresh()
+  } catch (error) {
+    if (requestSequence !== recordsRequestSequence) return
+
+    const localRecords = collectLocalPersonRecords()
+    const fallbackRecords = filterLocalDownloadableProcessRecords(
+      localRecords,
       {
         personId: personId.value,
         moduleIds: selectedHistoryModuleIds.value.length > 0 ? selectedHistoryModuleIds.value : undefined,
@@ -248,19 +329,8 @@ async function loadRecords(): Promise<void> {
         createdTo: range.value.createdTo,
       },
     )
-    const mergedRecords = pagination.page === 1
-      ? mergeDownloadableProcessRecords(downloadableRecords, localDownloadableRecords)
-      : downloadableRecords
-    records.value = mergedRecords.slice(0, pagination.pageSize)
-    Object.assign(pagination, {
-      ...payload.pagination,
-      total: Math.max(records.value.length, payload.pagination.total - hiddenRecordCount),
-    })
-  } catch (error) {
-    if (requestSequence !== recordsRequestSequence) return
-
-    const fallbackRecords = filterLocalDownloadableProcessRecords(
-      collectLocalPersonRecords(),
+    pendingRecords.value = filterLocalPendingProcessRecords(
+      localRecords,
       {
         personId: personId.value,
         moduleIds: selectedHistoryModuleIds.value.length > 0 ? selectedHistoryModuleIds.value : undefined,
@@ -269,17 +339,75 @@ async function loadRecords(): Promise<void> {
       },
     )
     usingLocalFallback.value = true
-    errorMessage.value = readErrorMessage(error, '历史结果读取失败')
+    loadErrorMessage.value = readHistoryLoadError(error)
     pagination.total = fallbackRecords.length
+    const fallbackMaxPage = Math.max(1, Math.ceil(fallbackRecords.length / pagination.pageSize))
+    pagination.page = Math.min(Math.max(1, pagination.page), fallbackMaxPage)
     records.value = fallbackRecords.slice(
       (pagination.page - 1) * pagination.pageSize,
       pagination.page * pagination.pageSize,
     )
   } finally {
     if (requestSequence === recordsRequestSequence) {
-      loading.value = false
+      if (!isAutoRefresh) loading.value = false
     }
   }
+}
+
+async function confirmPendingRecordsOutsideCurrentPage(
+  localPendingRecords: ProcessHistoryRecord[],
+): Promise<ProcessHistoryRecord[]> {
+  const activePendingRecords = localPendingRecords
+    .filter((record) => record.archiveStatus && ACTIVE_ARCHIVE_STATUSES.has(record.archiveStatus))
+    .slice(0, 20)
+  if (activePendingRecords.length === 0) return localPendingRecords
+
+  const confirmations = await Promise.all(activePendingRecords.map(async (record) => {
+    try {
+      const serverRecord = await fetchPersistedProcessHistoryRecord(record.id, 'remote')
+      return { record, serverRecord }
+    } catch {
+      // 新客户端连接旧服务器时精确记录接口可能是 404；保留待归档项并继续兼容。
+      return { record, serverRecord: null }
+    }
+  }))
+  const completedRecordIds = new Set<string>()
+  for (const { record, serverRecord } of confirmations) {
+    if (!serverRecord?.resultDownloadPath) continue
+    completedRecordIds.add(record.id)
+    updateModuleHistoryRecord(record.moduleId, record.id, {
+      archiveStatus: 'completed',
+      archiveMessage: '历史归档已完成',
+      resultFile: serverRecord.resultFile,
+      resultDownloadPath: serverRecord.resultDownloadPath,
+      resultDownloadBackendTarget: serverRecord.resultDownloadBackendTarget,
+    })
+  }
+  return localPendingRecords.filter((record) => !completedRecordIds.has(record.id))
+}
+
+function schedulePendingRefresh(): void {
+  if (
+    usingLocalFallback.value
+    || pendingAutoRefreshCount >= MAX_PENDING_AUTO_REFRESHES
+    || pendingRecords.value.every(
+      (record) => !record.archiveStatus || !ACTIVE_ARCHIVE_STATUSES.has(record.archiveStatus),
+    )
+  ) {
+    return
+  }
+
+  pendingRefreshTimer = setTimeout(() => {
+    pendingRefreshTimer = undefined
+    pendingAutoRefreshCount += 1
+    void loadRecords(true)
+  }, PENDING_REFRESH_INTERVAL_MS)
+}
+
+function clearPendingRefresh(): void {
+  if (pendingRefreshTimer === undefined) return
+  clearTimeout(pendingRefreshTimer)
+  pendingRefreshTimer = undefined
 }
 
 function collectLocalPersonRecords(): ProcessHistoryRecord[] {
@@ -305,17 +433,19 @@ function reloadFirstPage(): void {
 }
 
 function goPage(page: number): void {
-  pagination.page = page
+  const maxPage = Math.max(1, Math.ceil(pagination.total / Math.max(1, pagination.pageSize)))
+  pagination.page = Math.min(maxPage, Math.max(1, Math.trunc(page) || 1))
   void loadRecords()
 }
 
 async function downloadRecord(record: ProcessHistoryRecord): Promise<void> {
   if (!record.resultDownloadPath || downloadingRecordId.value) return
   downloadingRecordId.value = record.id
+  downloadErrorMessage.value = ''
   try {
     await downloadProcessHistoryResult(record)
   } catch (error) {
-    errorMessage.value = readErrorMessage(error, '历史结果文件下载失败')
+    downloadErrorMessage.value = readErrorMessage(error, '历史结果文件下载失败')
   } finally {
     downloadingRecordId.value = ''
   }
@@ -332,6 +462,38 @@ function moduleName(moduleId: string): string {
 
 function statusLabel(status: ProcessHistoryStatus): string {
   return status === 'success' ? text('成功') : text('失败')
+}
+
+function archiveStatusLabel(record: ProcessHistoryRecord): string {
+  const labels = {
+    disabled: '归档未启用',
+    queued: '排队中',
+    processing: '归档中',
+    retry_wait: '等待重试',
+    waiting_config: '等待配置',
+    completed: '已归档',
+    partial_failed: '部分失败',
+    failed: '归档失败',
+  } as const
+  return text(record.archiveStatus ? labels[record.archiveStatus] : '等待归档')
+}
+
+function readHistoryLoadError(error: unknown): string {
+  const status = readErrorStatus(error)
+  if (status === 401) return '登录状态已失效，请重新登录后再刷新历史结果'
+  if (status === 403) return '当前账号无权查看这些历史结果'
+  if (status === 404) return '当前服务器版本尚未提供历史结果接口'
+  if (status === 503) return '历史存储服务暂时不可用'
+  return readErrorMessage(error, '历史结果读取失败')
+}
+
+function readErrorStatus(error: unknown): number {
+  if (error && typeof error === 'object' && 'status' in error) {
+    const status = Number((error as { status?: unknown }).status)
+    if (Number.isInteger(status)) return status
+  }
+  const match = error instanceof Error ? error.message.match(/\b(401|403|404|503)\b/) : null
+  return match ? Number(match[1]) : 0
 }
 
 function formatDate(value?: string): string {
@@ -494,6 +656,65 @@ function normalizeSelectedModuleId(moduleId: string): string {
   background: #fff7ed;
   border: 1px solid #fed7aa;
   border-radius: 8px;
+}
+
+.history-alert--download {
+  color: #991b1b;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.history-pending-card {
+  padding: 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+}
+
+.history-pending-card > header,
+.history-pending-list article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.history-pending-card > header span,
+.history-pending-list article div span {
+  display: block;
+  margin-top: 2px;
+  color: #78716c;
+  font-size: 11px;
+}
+
+.history-pending-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.history-pending-list article {
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #fef3c7;
+  border-radius: 6px;
+}
+
+.history-pending-list article > div {
+  min-width: 0;
+  margin-right: auto;
+}
+
+.history-pending-list article > div strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-status--pending {
+  color: #92400e;
+  background: #fef3c7;
 }
 
 .history-table-card {

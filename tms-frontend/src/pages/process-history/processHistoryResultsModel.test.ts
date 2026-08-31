@@ -4,6 +4,7 @@ import {
   buildDefaultHistoryRange,
   filterDownloadableProcessRecords,
   filterLocalDownloadableProcessRecords,
+  filterLocalPendingProcessRecords,
   formatHistoryFileSize,
   mergeDownloadableProcessRecords,
 } from './processHistoryResultsModel'
@@ -88,6 +89,28 @@ describe('processHistoryResultsModel', () => {
     )
 
     expect(records.map((record) => record.moduleId)).toEqual(['jane', 'excel-jane'])
+  })
+
+  it('keeps unarchived local results separate and removes records already persisted by request id', () => {
+    const queued = {
+      ...buildRecord('jane', '2026-06-30T00:00:00.000Z', false),
+      archiveStatus: 'queued' as const,
+    }
+    const persisted = {
+      ...buildRecord('jane', '2026-06-29T00:00:00.000Z', false),
+      archiveStatus: 'retry_wait' as const,
+    }
+    const records = filterLocalPendingProcessRecords(
+      [queued, persisted, buildRecord('jane', 'invalid-date', false)],
+      {
+        personId: 'jane',
+        createdFrom: '2026-06-01T00:00:00.000Z',
+        createdTo: '2026-07-01T00:00:00.000Z',
+      },
+      new Set([persisted.id]),
+    )
+
+    expect(records.map((record) => record.id)).toEqual([queued.id])
   })
 
   it('formats file sizes for table rows', () => {

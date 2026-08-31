@@ -6,6 +6,7 @@ Sophia & Tina 报表生成模块
 创建时间: 2026-05-18
 """
 
+import logging
 import os
 import openpyxl
 import pandas as pd
@@ -24,8 +25,17 @@ from xml.sax.saxutils import escape
 # 导入工具模块
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from utils.file_utils import ensure_dir, create_thin_border
+from utils.file_utils import (
+    build_generated_output_filename,
+    create_thin_border,
+    ensure_dir,
+    write_generated_output_atomically,
+)
 from utils.excel_header_detection import HeaderDetectionError, normalize_alnum_header, scan_rows_for_header
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
+
+
+logger = logging.getLogger(__name__)
 
 
 PIVOT_TEMPLATE_FILENAME = "sophia_tina_pivot_template.xlsx"
@@ -190,8 +200,9 @@ class SophiaTinaModule:
                 df = pd.read_excel(file_path)
                 dfs.append(df)
                 logs.append(f"  - 读取成功：{os.path.basename(file_path)}，共 {len(df)} 行")
-            except Exception as e:
-                logs.append(f"  ⚠️ 读取失败：{os.path.basename(file_path)}，错误：{str(e)}")
+            except Exception:
+                logger.exception("Sophia/Tina workbook read failed: file=%s", os.path.basename(file_path))
+                logs.append(f"  ⚠️ 读取失败：{os.path.basename(file_path)}，请确认文件可被 Excel 正常打开")
 
         if len(dfs) == 0:
             return None, logs
@@ -1005,8 +1016,9 @@ try {
             )
             os.close(handle)
             os.remove(normalized_path)
-        except OSError as exc:
-            return f"Excel normalize skipped: cannot create temporary workbook ({exc})"
+        except OSError:
+            logger.exception("Sophia/Tina Excel normalization temporary workbook creation failed")
+            return "Excel 自动刷新未完成：无法创建临时工作簿，结果文件仍已生成"
 
         script = self._excel_normalize_script()
         env = os.environ.copy()
@@ -1031,23 +1043,25 @@ try {
                 check=False,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired):
             if os.path.exists(normalized_path):
                 os.remove(normalized_path)
-            return f"Excel normalize skipped: {exc}"
+            logger.exception("Sophia/Tina Excel normalization process failed")
+            return "Excel 自动刷新未完成，结果文件仍已生成"
 
         if completed.returncode != 0 or not os.path.exists(normalized_path):
             if os.path.exists(normalized_path):
                 os.remove(normalized_path)
-            detail = (completed.stderr or completed.stdout or "").strip()
-            return f"Excel normalize skipped: {detail or 'Excel COM save failed'}"
+            logger.error("Sophia/Tina Excel normalization returned code %s", completed.returncode)
+            return "Excel 自动刷新未完成，结果文件仍已生成"
 
         try:
             os.replace(normalized_path, absolute_output_path)
-        except OSError as exc:
+        except OSError:
             if os.path.exists(normalized_path):
                 os.remove(normalized_path)
-            return f"Excel normalize skipped: cannot replace workbook ({exc})"
+            logger.exception("Sophia/Tina Excel normalization output replacement failed")
+            return "Excel 自动刷新未完成：无法替换结果工作簿，原结果文件仍可下载"
         return None
 
     def _result_sheet_xml(
@@ -5647,7 +5661,7 @@ try {
     def _require_column(cls, df: pd.DataFrame, aliases: List[str], source_name: str) -> str:
         column = cls._find_column(df, aliases)
         if column is None:
-            raise ValueError(f"{source_name} 缺少: {' / '.join(aliases)}")
+            raise PublicProcessingError(f"{source_name} 缺少: {' / '.join(aliases)}")
         return column
 
     def read_excel_files_with_detected_header(
@@ -5704,8 +5718,9 @@ try {
                 logs.append(
                     f"  - 读取成功：{file_name}，标题行 {header_row_index + 1}，共 {len(df)} 行"
                 )
-            except Exception as e:
-                logs.append(f"  ⚠️ 读取失败：{file_name}，错误：{str(e)}")
+            except Exception:
+                logger.exception("Sophia/Tina workbook read failed: file=%s", file_name)
+                logs.append(f"  ⚠️ 读取失败：{file_name}，请确认文件可被 Excel 正常打开")
 
         if not dfs:
             return None, logs
@@ -6819,6 +6834,7 @@ try {
         output_dir: Optional[str] = None,
         allocation_paths: Optional[List[str]] = None,
         shipment_method_paths: Optional[List[str]] = None,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         """主处理流程"""
 
@@ -6847,6 +6863,7 @@ try {
 
             if tms_df is None:
                 result['message'] = 'TMS 文件读取失败'
+                result['public_error'] = result['message']
                 return result
 
             log(f"✅ TMS 文件读取完成，共 {len(tms_df)} 行数据")
@@ -6857,6 +6874,7 @@ try {
 
             if tms_price_df is None:
                 result['message'] = 'TMS Price 文件读取失败'
+                result['public_error'] = result['message']
                 return result
 
             log(f"✅ TMS Price 文件读取完成，共 {len(tms_price_df)} 行数据")
@@ -6872,6 +6890,7 @@ try {
 
             if price_df is None:
                 result['message'] = 'Factory Price 文件读取失败'
+                result['public_error'] = result['message']
                 return result
 
             log(f"✅ Factory Price 文件读取完成，共 {len(price_df)} 行数据")
@@ -6915,10 +6934,11 @@ try {
                     tms_price_df,
                     price_df,
                 )
-            except ValueError as exc:
+            except PublicProcessingError as exc:
                 msg = "缺少必要的列：\n" + str(exc)
                 log(f"❌ {msg}")
                 result['message'] = msg
+                result['public_error'] = msg
                 return result
 
             log("✅ 所有必要列检查通过")
@@ -7026,15 +7046,19 @@ try {
 
             ensure_dir(output_dir)
 
-            default_name = (
-                "Sophia_Tina_Result_" +
-                datetime.now().strftime('%Y%m%d_%H%M%S') +
-                ".xlsx"
-            )
+            default_name = build_generated_output_filename("sophia_tina_result", request_id)
 
             output_path = os.path.join(output_dir, default_name)
 
-            self.save_st_result(results, output_path, diagnostics, development_style_rows)
+            write_generated_output_atomically(
+                output_path,
+                lambda temporary_path: self.save_st_result(
+                    results,
+                    temporary_path,
+                    diagnostics,
+                    development_style_rows,
+                ),
+            )
 
             result['output_path'] = output_path
 
@@ -7048,10 +7072,14 @@ try {
             result['success'] = True
             result['message'] = f"Sophia & Tina 报表生成完成，共生成 {len(results)} 条 Result 明细记录"
 
-        except Exception as e:
-            log(f"\n❌ 错误：{str(e)}")
-            import traceback
-            log(traceback.format_exc())
-            result['message'] = f'处理出错：{str(e)}'
+        except (PublicProcessingError, HeaderDetectionError) as exc:
+            public_error = str(exc)
+            log(f"\n❌ {public_error}")
+            result['message'] = public_error
+            result['public_error'] = public_error
+        except Exception:
+            logger.exception("Sophia/Tina report generation failed")
+            result['message'] = PROCESSING_ERROR_MESSAGE
+            result['logs'] = [PROCESSING_ERROR_MESSAGE]
 
         return result

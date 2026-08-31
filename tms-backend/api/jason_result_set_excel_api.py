@@ -6,6 +6,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from datetime import date
+from time import perf_counter
 from typing import NoReturn, Optional
 from uuid import uuid4
 
@@ -15,7 +16,11 @@ from fastapi.responses import FileResponse
 from api.jason_result_set_excel_schemas import JasonResultSetExcelProcessResponse
 from modules.jason_result_set_excel_module import JasonResultSetExcelModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+    record_process_history_failure,
+)
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
@@ -89,6 +94,11 @@ def _archive_result_history(
     output_filename: str,
     request_id: str,
     scope: DataScope,
+    *,
+    started_at: float,
+    message: object,
+    input_files: list[str],
+    summary: list[dict[str, object]],
 ) -> dict[str, object]:
     history_fields = archive_process_output_history(
         upload_dir=UPLOAD_DIR,
@@ -96,6 +106,14 @@ def _archive_result_history(
         request_id=request_id,
         output_filename=output_filename,
         data_scope=scope,
+        history_record=build_process_history_success_record(
+            module_name=MODULE_ID,
+            duration_ms=int((perf_counter() - started_at) * 1000),
+            message=message,
+            input_files=input_files,
+            output_file=output_filename,
+            summary=summary,
+        ),
     )
     result_download_path = history_fields.get("result_download_path") or (
         f"/api/jason/result-set-excel/download/{output_filename}"
@@ -202,6 +220,30 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
 
 
+def _record_process_failure(
+    *,
+    request_id: str,
+    started_at: float,
+    message: object,
+    scope: DataScope,
+) -> None:
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=str(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Process history failure recording failed: module_id=%s request_id=%s",
+            MODULE_ID,
+            request_id,
+            exc_info=True,
+        )
+
+
 @router.post("/process", response_model=JasonResultSetExcelProcessResponse)
 async def process_jason_result_set_excel(
     result_set_file: UploadFile = File(...),
@@ -215,13 +257,14 @@ async def process_jason_result_set_excel(
 ):
     """根据 adidas Result Set 导出表生成 Jason test 风格目标表。"""
 
-    safe_name = _validate_result_set_filename(result_set_file.filename)
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jason_result_set_excel_{request_id}")
-    os.makedirs(work_dir, exist_ok=True)
-    input_path = os.path.join(work_dir, safe_name)
 
     try:
+        os.makedirs(work_dir, exist_ok=True)
+        safe_name = _validate_result_set_filename(result_set_file.filename)
+        input_path = os.path.join(work_dir, safe_name)
         copy_upload_to_path(
             result_set_file,
             input_path,
@@ -234,7 +277,8 @@ async def process_jason_result_set_excel(
             date_to=date_to,
             filename=safe_name,
         )
-        target_output_dir = output_dir if output_dir else UPLOAD_DIR
+        # 兼容接收旧 output_dir 字段，但结果只能写入受控下载目录。
+        target_output_dir = work_dir
         result = jason_result_set_excel_module.process_result_set(
             result_set_path=input_path,
             output_dir=target_output_dir,
@@ -242,6 +286,7 @@ async def process_jason_result_set_excel(
             date_from=resolved_date_filter.date_from,
             date_to=resolved_date_filter.date_to,
             order_type_filter=order_type_filter or "bulk",
+            request_id=request_id,
         )
         output_path = str(result["output_path"])
         output_filename = _copy_output_to_upload_dir(output_path)
@@ -263,13 +308,44 @@ async def process_jason_result_set_excel(
             "partial_row_count": result.get("partial_row_count", 0),
             "unknown_lookup_count": result.get("unknown_lookup_count", 0),
             "warnings": result.get("warnings", []),
-            **_archive_result_history(output_filename, request_id, scope),
+            **_archive_result_history(
+                output_filename,
+                request_id,
+                scope,
+                started_at=started_at,
+                message=public_message,
+                input_files=[safe_name],
+                summary=[
+                    {"label": "写入行数", "value": result.get("written_row_count", 0)},
+                    {"label": "未发货行数", "value": result.get("not_shipped_row_count", 0)},
+                    {"label": "部分发货行数", "value": result.get("partial_row_count", 0)},
+                    {"label": "未知映射数", "value": result.get("unknown_lookup_count", 0)},
+                ],
+            ),
         }
-    except HTTPException:
+    except HTTPException as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=exc.detail,
+            scope=scope,
+        )
         raise
     except ValueError as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=exc,
+            scope=scope,
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        _record_process_failure(
+            request_id=request_id,
+            started_at=started_at,
+            message=PROCESSING_ERROR_MESSAGE,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

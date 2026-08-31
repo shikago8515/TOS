@@ -23,6 +23,7 @@ from main import app  # noqa: E402
 from modules.excel_smart_dispatch import (  # noqa: E402
     BusinessProcessingError,
     ExcelSmartDispatchService,
+    PublicBusinessProcessingError,
 )
 from modules.excel_smart_dispatch.archive_outbox import ExcelSmartArchiveOutbox  # noqa: E402
 
@@ -49,6 +50,14 @@ class ApiFakeJaneAdapter:
 class ApiFailingDispatchService:
     def dispatch(self, **kwargs: Any) -> dict[str, Any]:
         raise BusinessProcessingError(r"D:\private\customers\secret.xlsx")
+
+
+class ApiPublicFailingDispatchService:
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+    def dispatch(self, **kwargs: Any) -> dict[str, Any]:
+        raise PublicBusinessProcessingError(self.message)
 
 
 class ApiSuccessfulDispatchService:
@@ -172,6 +181,68 @@ class ExcelTemplateMapperApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json()["detail"], "处理失败，请查看诊断日志或稍后重试")
         self.assertNotIn("secret.xlsx", response.text)
+
+    def test_smart_dispatch_returns_safe_public_business_diagnostic(self) -> None:
+        message = (
+            r"BULK Sales 文件 D:\private\customers\bad bulk.xlsx 的 BULK DATA Sheet "
+            "缺少字段：SALES INVOICE NUMBER；token=top-secret"
+        )
+        original_service = excel_template_mapper_api.excel_smart_dispatch_service
+        excel_template_mapper_api.excel_smart_dispatch_service = (
+            ApiPublicFailingDispatchService(message)
+        )
+        try:
+            response = TestClient(app).post(
+                "/api/excel-template-mapper/dispatch",
+                json={
+                    "detection_id": "0" * 32,
+                    "module_id": "tms-finance-work-sales",
+                    "role_assignments": [],
+                    "parameters": {},
+                },
+            )
+        finally:
+            excel_template_mapper_api.excel_smart_dispatch_service = original_service
+
+        self.assertEqual(response.status_code, 422)
+        detail = response.json()["detail"]
+        self.assertIn("bad bulk.xlsx", detail)
+        self.assertIn("BULK DATA", detail)
+        self.assertIn("SALES INVOICE NUMBER", detail)
+        self.assertNotIn("D:\\private", response.text)
+        self.assertNotIn("customers", response.text)
+        self.assertNotIn("top-secret", response.text)
+
+    def test_smart_dispatch_hides_unsafe_public_business_diagnostic(self) -> None:
+        unsafe_message = (
+            "业务处理失败\n"
+            "Traceback (most recent call last):\n"
+            '  File "D:\\private\\customers\\secret.py", line 7\n'
+            "RuntimeError: token=top-secret"
+        )
+        original_service = excel_template_mapper_api.excel_smart_dispatch_service
+        excel_template_mapper_api.excel_smart_dispatch_service = (
+            ApiPublicFailingDispatchService(unsafe_message)
+        )
+        try:
+            response = TestClient(app).post(
+                "/api/excel-template-mapper/dispatch",
+                json={
+                    "detection_id": "0" * 32,
+                    "module_id": "jane-outbound-compare",
+                    "role_assignments": [],
+                    "parameters": {},
+                },
+            )
+        finally:
+            excel_template_mapper_api.excel_smart_dispatch_service = original_service
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"], "处理失败，请查看诊断日志或稍后重试")
+        self.assertNotIn("secret", response.text.lower())
+        self.assertNotIn("token", response.text.lower())
+        self.assertNotIn("traceback", response.text.lower())
+        self.assertNotIn("D:\\private", response.text)
 
     def test_smart_upload_backup_is_disabled_without_explicit_flag(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -358,7 +429,8 @@ class ExcelTemplateMapperApiTests(unittest.TestCase):
                 output_dir=Path(temp_dir),
             )
             try:
-                response = TestClient(app).post(
+                client = TestClient(app)
+                response = client.post(
                     "/api/excel-template-mapper/detect",
                     data={"preferred_module_id": "jane-outbound-compare"},
                     files={
@@ -383,11 +455,15 @@ class ExcelTemplateMapperApiTests(unittest.TestCase):
                         ),
                     },
                 )
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()
+                delete_response = client.delete(
+                    f"/api/excel-template-mapper/detections/{payload['detection_id']}"
+                )
+                self.assertEqual(delete_response.status_code, 204)
             finally:
                 excel_template_mapper_api.excel_smart_dispatch_service = original_service
 
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
         self.assertEqual(payload["selected_module_id"], "jane-outbound-compare")
         self.assertEqual(
             [candidate["module_id"] for candidate in payload["candidates"]],

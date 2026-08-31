@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0-beta.3.193",
-  "date": "2026-08-28",
-  "noticeId": "2026-08-28-v1.0.0-beta.3.193",
+  "version": "1.0.0-beta.3.196",
+  "date": "2026-08-29",
+  "noticeId": "2026-08-29-v1.0.0-beta.3.196",
   "showPopup": false,
   "added": [
     "下载中心执行记录与可下载文件新增执行账号显示"
@@ -13,6 +13,7 @@
     "验货报告归档改为单文件分批上传，避免多个 PDF 组成超大检查点请求"
   ],
   "fixed": [
+    "keep Beijing HTTP deploy passwordless",
     "修复验货报告多工厂授权轮换",
     "修复验货报告检查点因 Nginx 16 MB 限制返回 413 后队列持续堵塞"
   ],

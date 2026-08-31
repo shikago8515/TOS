@@ -9,14 +9,16 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Sequence
-from uuid import uuid4
-
 import openpyxl
 import xlrd
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from utils.excel_header_detection import format_available_sheets
+from utils.file_utils import (
+    build_generated_output_filename,
+    write_generated_output_atomically,
+)
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,7 @@ class IplexDualTableCompareModule:
         lookup_path: str | os.PathLike[str],
         config: IplexDualTableCompareConfig,
         output_dir: str | os.PathLike[str],
+        request_id: str = "",
     ) -> dict[str, Any]:
         main_label = Path(main_path).name
         lookup_label = Path(lookup_path).name
@@ -181,8 +184,17 @@ class IplexDualTableCompareModule:
             max_column=two_result_column,
         )
 
-        output_path = Path(output_dir) / f"iplex_dual_table_compare_{uuid4().hex}.xlsx"
-        output_workbook.save(output_path)
+        output_path = Path(output_dir) / build_generated_output_filename(
+            "iplex_dual_table_compare",
+            request_id,
+        )
+        try:
+            write_generated_output_atomically(
+                str(output_path),
+                output_workbook.save,
+            )
+        finally:
+            output_workbook.close()
 
         summary = self._build_summary(main_sheet, lookup_sheet, config)
         return {

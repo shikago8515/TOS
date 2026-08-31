@@ -50,4 +50,11 @@ describe('current result download source', () => {
     expect(source).toContain('currentResultDownload')
     expect(source).toContain('resultDownloadPath')
   })
+
+  it.each(currentResultPages)('%s parses string and structured result filenames through shared code', (path) => {
+    const source = readPageSource(path)
+    if (source.includes('useExcelProcessHistory')) return
+
+    expect(source).toContain('readProcessOutputFilename')
+  })
 })

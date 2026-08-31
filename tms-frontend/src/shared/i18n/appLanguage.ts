@@ -947,6 +947,14 @@ const staticTextTranslations: Record<string, string> = {
   '上传核对 Excel': 'Upload Reconciliation Excel',
   '上传 PDF': 'Upload PDFs',
   '可一次选择多份 PDF': 'Select multiple PDFs at once',
+  '上传 Packing List PDF（可多选）': 'Upload Packing List PDFs (multiple)',
+  '点击或拖入一份或多份 Packing List PDF': 'Click or drop one or more Packing List PDFs',
+  'Packing List PDF 需包含 Shipment Number、Invoice Number、Total Quantity、Total Cartons 与 Ex-Factory Date；请勿上传 TC INV 或 Commercial Invoice。':
+    'Packing List PDFs must include Shipment Number, Invoice Number, Total Quantity, Total Cartons, and Ex-Factory Date. Do not upload TC INV or Commercial Invoice files.',
+  '支持 .xls / .xlsx；请包含 PO、PO NUMBER、PO# 或 PO号列':
+    'Supports .xls / .xlsx. Include a PO, PO NUMBER, or PO# column.',
+  '请选择 .xls / .xlsx 文件；不支持 .xlsm。':
+    'Choose a .xls or .xlsx file. .xlsm is not supported.',
   当前核对材料: 'Current Reconciliation Files',
   '尚未选择 Excel': 'No Excel file selected',
   '正在核对...': 'Reconciling...',
@@ -990,6 +998,23 @@ const staticTextTranslations: Record<string, string> = {
   全部工作区: 'All Workspaces',
   模块: 'Modules',
   '远端读取失败，当前显示本机缓存': 'Remote loading failed. Showing local cache.',
+  '远端不可用，当前为本机缓存回退模式': 'Remote history is unavailable. Local cache fallback is active.',
+  '待归档结果（本机）': 'Pending Archive Results (Local)',
+  '这些结果尚未进入服务器历史分页，归档完成后会自动从此区域移除':
+    'These results are not in server history yet and will leave this section after archival completes.',
+  清空本机记录: 'Clear Local Records',
+  归档未启用: 'Archive Disabled',
+  排队中: 'Queued',
+  归档中: 'Archiving',
+  等待重试: 'Waiting to Retry',
+  等待配置: 'Waiting for Configuration',
+  已归档: 'Archived',
+  归档失败: 'Archive Failed',
+  等待归档: 'Waiting for Archive',
+  '登录状态已失效，请重新登录后再刷新历史结果': 'Your session expired. Sign in again, then refresh history results.',
+  当前账号无权查看这些历史结果: 'Your account cannot view these history results.',
+  当前服务器版本尚未提供历史结果接口: 'This server version does not provide the history results API.',
+  历史存储服务暂时不可用: 'History storage is temporarily unavailable.',
   正在读取历史结果: 'Loading history results',
   近30天暂无已归档结果: 'No archived results in the last 30 days',
   处理时间: 'Processed At',
@@ -1852,7 +1877,9 @@ const staticTextTranslations: Record<string, string> = {
   仅生成FinalData: 'Generate Final_Data Only',
   '仅生成 Final_Data': 'Generate Final_Data Only',
   下载结果: 'Download Result',
+  '正在下载...': 'Downloading...',
   '下载结果失败，请稍后重试': 'Failed to download the result. Please try again later.',
+  '核对结果下载失败，请稍后重试。': 'Failed to download the reconciliation result. Please try again later.',
   处理记录会显示在这里: 'Processing logs will appear here.',
   '处理记录会显示在这里。': 'Processing logs will appear here.',
   上传进度: 'Upload Progress',
@@ -2611,6 +2638,16 @@ export function translateStaticText(value: string, language = currentLanguage.va
   const fileCountMatch = value.match(/^(\d+) 个文件已选择$/)
   if (fileCountMatch) {
     return `${fileCountMatch[1]} files selected`
+  }
+
+  const selectedPackingListPdfMatch = value.match(/^已选择 (\d+) 份 Packing List PDF$/)
+  if (selectedPackingListPdfMatch) {
+    return `${selectedPackingListPdfMatch[1]} Packing List PDFs selected`
+  }
+
+  const packingListPdfCountMatch = value.match(/^(\d+) 份 Packing List PDF$/)
+  if (packingListPdfCountMatch) {
+    return `${packingListPdfCountMatch[1]} Packing List PDFs`
   }
 
   const fileReadyMatch = value.match(/^(\d+) 个文件已就绪$/)

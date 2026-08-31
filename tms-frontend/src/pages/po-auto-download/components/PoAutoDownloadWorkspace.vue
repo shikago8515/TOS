@@ -368,7 +368,10 @@ import AutomationStartupProgress from '../../web-automation/components/Automatio
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
 import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
-import { buildBackendDownloadUrl } from '../../../shared/api/backendClient'
+import {
+  requestBackendFileDownload,
+  requestBackendJson,
+} from '../../../shared/api/backendClient'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
@@ -927,13 +930,13 @@ async function downloadTemplate(): Promise<void> {
   if (templateDownloading.value) return
   templateDownloading.value = true
   try {
-    const statusUrl = await buildBackendDownloadUrl(TEMPLATE_STATUS_PATH)
-    const statusResponse = await fetch(statusUrl)
-    const statusPayload = safeParseExecutorJson(await statusResponse.text())
-    if (!statusResponse.ok || statusPayload?.available !== true) {
+    const statusPayload = await requestBackendJson<ExecutorResponsePayload>({
+      path: TEMPLATE_STATUS_PATH,
+    })
+    if (statusPayload?.available !== true) {
       const errorMessage = readDownloadStatusMessage(
         statusPayload,
-        statusResponse.status,
+        200,
         text('PO 自动下载模板未上传，请先上传到 MinIO。'),
       )
       messageTone.value = 'warning'
@@ -942,28 +945,9 @@ async function downloadTemplate(): Promise<void> {
       return
     }
 
-    const downloadUrl = await buildBackendDownloadUrl(TEMPLATE_DOWNLOAD_PATH)
-    const response = await fetch(downloadUrl)
-    const contentType = response.headers.get('content-type') || ''
-    if (!response.ok || contentType.includes('application/json')) {
-      const raw = await response.text()
-      const errorMessage = readDownloadErrorMessage(raw, response.status, text('模板下载失败。'))
-      messageTone.value = 'warning'
-      message.value = errorMessage
-      void showAppAlert(errorMessage, { tone: 'warning' })
-      return
-    }
-
-    const blob = await response.blob()
-    const objectUrl = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = objectUrl
-    link.rel = 'noopener'
-    link.download = readDownloadFilename(response) || 'po-auto-download-template.xlsx'
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(objectUrl)
+    await requestBackendFileDownload(TEMPLATE_DOWNLOAD_PATH, {
+      fallbackFilename: 'po-auto-download-template.xlsx',
+    })
     messageTone.value = 'success'
     message.value = text('模板下载已开始。')
   } catch (error) {
@@ -1393,35 +1377,12 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return window.btoa(binary)
 }
 
-function readDownloadErrorMessage(raw: string, status: number, fallback: string): string {
-  const payload = safeParseExecutorJson(raw)
-  const detail = payload?.detail
-  if (typeof detail === 'string' && detail.trim()) return detail.trim()
-  const message = payload?.message
-  if (typeof message === 'string' && message.trim()) return message.trim()
-  return status > 0 ? `${fallback} HTTP ${status}` : fallback
-}
-
 function readDownloadStatusMessage(payload: ExecutorResponsePayload | null, status: number, fallback: string): string {
   const message = payload?.message
   if (typeof message === 'string' && message.trim()) return message.trim()
   const detail = payload?.detail
   if (typeof detail === 'string' && detail.trim()) return detail.trim()
   return status > 0 && status !== 200 ? `${fallback} HTTP ${status}` : fallback
-}
-
-function readDownloadFilename(response: Response): string {
-  const disposition = response.headers.get('content-disposition') || ''
-  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim())
-    } catch {
-      return utf8Match[1].trim()
-    }
-  }
-  const plainMatch = disposition.match(/filename="?([^"]+)"?/i)
-  return plainMatch?.[1]?.trim() || ''
 }
 
 function buildExecutorResponseMessage(

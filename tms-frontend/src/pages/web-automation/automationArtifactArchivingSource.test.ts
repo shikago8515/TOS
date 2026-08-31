@@ -31,6 +31,13 @@ describe('automation artifact archiving source contracts', () => {
     expect(readSource(relativePath)).not.toContain('attachAutomationRunFileContents')
   })
 
+  it('reads persisted failed workbooks through the authenticated binary transport', () => {
+    const source = readSource('./WebAutomationScenarioPage.vue')
+
+    expect(source).toContain("requestBackendBlob(file.downloadPath, 'remote')")
+    expect(source).not.toContain('const url = await buildAutomationRunFileDownloadUrl(file)')
+  })
+
   it.each([
     '../tc-inv-automation/components/TcInvAutomationWorkspace.vue',
     '../xo-tc-inv-automation/components/XoTcInvAutomationWorkspace.vue',

@@ -123,6 +123,34 @@ describe('appLanguage', () => {
     }
   })
 
+  it('translates Inspection Report formats and Packing List PDF guidance', () => {
+    const expectedTranslations = new Map([
+      [
+        '支持 .xls / .xlsx；请包含 PO、PO NUMBER、PO# 或 PO号列',
+        'Supports .xls / .xlsx. Include a PO, PO NUMBER, or PO# column.',
+      ],
+      [
+        '请选择 .xls / .xlsx 文件；不支持 .xlsm。',
+        'Choose a .xls or .xlsx file. .xlsm is not supported.',
+      ],
+      ['上传 Packing List PDF（可多选）', 'Upload Packing List PDFs (multiple)'],
+      [
+        '点击或拖入一份或多份 Packing List PDF',
+        'Click or drop one or more Packing List PDFs',
+      ],
+      [
+        'Packing List PDF 需包含 Shipment Number、Invoice Number、Total Quantity、Total Cartons 与 Ex-Factory Date；请勿上传 TC INV 或 Commercial Invoice。',
+        'Packing List PDFs must include Shipment Number, Invoice Number, Total Quantity, Total Cartons, and Ex-Factory Date. Do not upload TC INV or Commercial Invoice files.',
+      ],
+      ['已选择 2 份 Packing List PDF', '2 Packing List PDFs selected'],
+      ['2 份 Packing List PDF', '2 Packing List PDFs'],
+    ])
+
+    for (const [phrase, translation] of expectedTranslations) {
+      expect(translateStaticText(phrase, 'en-US')).toBe(translation)
+    }
+  })
+
   it('translates Jessca and process history visible text in English mode', () => {
     const expectedTranslations = new Map([
       ['下载历史结果', 'Download History Results'],
@@ -135,6 +163,9 @@ describe('appLanguage', () => {
       ['工作区', 'Workspace'],
       ['全部工作区', 'All Workspaces'],
       ['远端读取失败，当前显示本机缓存', 'Remote loading failed. Showing local cache.'],
+      ['远端不可用，当前为本机缓存回退模式', 'Remote history is unavailable. Local cache fallback is active.'],
+      ['待归档结果（本机）', 'Pending Archive Results (Local)'],
+      ['清空本机记录', 'Clear Local Records'],
       ['正在读取历史结果', 'Loading history results'],
       ['近30天暂无已归档结果', 'No archived results in the last 30 days'],
       ['处理时间', 'Processed At'],

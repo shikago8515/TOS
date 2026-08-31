@@ -8,8 +8,6 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
-from uuid import uuid4
-
 import openpyxl
 import pdfplumber
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -20,6 +18,10 @@ from modules.origin_certificate_ocr import (
     OriginCertificateOcrParser,
     OriginCertificateRecord,
     RapidOriginCertificateOcr,
+)
+from utils.file_utils import (
+    build_generated_output_filename,
+    write_generated_output_atomically,
 )
 
 
@@ -420,16 +422,23 @@ class DraftPackingCompareModule:
         draft_pdf_path: str | os.PathLike[str],
         packing_pdf_path: str | os.PathLike[str],
         output_dir: str | os.PathLike[str],
+        request_id: str = "",
     ) -> dict[str, Any]:
         draft_records = self.parse_origin_certificate_pdf(draft_pdf_path)
         packing_records = self.parse_packing_pdf(packing_pdf_path)
-        return self.process_extracted_data(draft_records, packing_records, output_dir)
+        return self.process_extracted_data(
+            draft_records,
+            packing_records,
+            output_dir,
+            request_id=request_id,
+        )
 
     def process_file_batches(
         self,
         draft_pdf_paths: Sequence[str | os.PathLike[str]],
         packing_pdf_paths: Sequence[str | os.PathLike[str]],
         output_dir: str | os.PathLike[str],
+        request_id: str = "",
     ) -> dict[str, Any]:
         draft_records: list[ExtractedRecord] = []
         packing_records: list[ExtractedRecord] = []
@@ -444,7 +453,10 @@ class DraftPackingCompareModule:
 
         output_root = Path(output_dir)
         output_root.mkdir(parents=True, exist_ok=True)
-        output_path = output_root / f"draft_packing_compare_{uuid4().hex}.xlsx"
+        output_path = output_root / build_generated_output_filename(
+            "draft_packing_compare",
+            request_id,
+        )
 
         used_sheet_names: set[str] = set()
         sheets: list[InvoiceComparisonSheet] = []
@@ -461,7 +473,13 @@ class DraftPackingCompareModule:
                 )
             )
 
-        self._write_batch_workbook(sheets, output_path)
+        write_generated_output_atomically(
+            str(output_path),
+            lambda temporary_path: self._write_batch_workbook(
+                sheets,
+                Path(temporary_path),
+            ),
+        )
 
         group_count = sum(sheet.comparison.group_count for sheet in sheets)
         issue_count = sum(sheet.comparison.issue_count for sheet in sheets)
@@ -500,12 +518,22 @@ class DraftPackingCompareModule:
         draft_records: Sequence[ExtractedRecord],
         packing_records: Sequence[ExtractedRecord],
         output_dir: str | os.PathLike[str],
+        request_id: str = "",
     ) -> dict[str, Any]:
         comparison = self.build_comparison_result(draft_records, packing_records)
         output_root = Path(output_dir)
         output_root.mkdir(parents=True, exist_ok=True)
-        output_path = output_root / f"draft_packing_compare_{uuid4().hex}.xlsx"
-        self._write_workbook(comparison, output_path)
+        output_path = output_root / build_generated_output_filename(
+            "draft_packing_compare",
+            request_id,
+        )
+        write_generated_output_atomically(
+            str(output_path),
+            lambda temporary_path: self._write_workbook(
+                comparison,
+                Path(temporary_path),
+            ),
+        )
 
         return {
             "success": True,
@@ -1008,7 +1036,10 @@ class DraftPackingCompareModule:
             )
 
         self._autosize(issues_ws)
-        workbook.save(output_path)
+        try:
+            workbook.save(output_path)
+        finally:
+            workbook.close()
 
     def _write_batch_workbook(
         self,
@@ -1041,7 +1072,10 @@ class DraftPackingCompareModule:
                 )
 
         self._autosize(issues_ws)
-        workbook.save(output_path)
+        try:
+            workbook.save(output_path)
+        finally:
+            workbook.close()
 
     def _write_comparison_sheet(self, ws, comparison: ComparisonResult) -> None:
         ws.append(self.HEADERS)

@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
+from time import monotonic
 from typing import NoReturn
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ from modules.shipping_pdf_reconciliation_module import (
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import (
     archive_process_output_history,
+    build_process_history_success_record,
     record_process_history_failure,
 )
 from utils.excel_upload_backup import ExcelUploadBackupContext
@@ -54,6 +56,7 @@ def _record_failed_process(
     *,
     request_id: str,
     message: str,
+    started_at: float,
     scope: DataScope,
 ) -> None:
     try:
@@ -61,6 +64,7 @@ def _record_failed_process(
             module_id=MODULE_ID,
             request_id=request_id,
             message=message,
+            duration_ms=max(0, int((monotonic() - started_at) * 1000)),
             data_scope=scope,
         )
     except Exception:
@@ -95,39 +99,40 @@ async def process_shipping_pdf_reconciliation(
     expected_pdf_count: int = Form(0),
     scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, object]:
-    normalized_source_module_id = source_module_id.strip()
-    if normalized_source_module_id not in ALLOWED_SOURCE_MODULE_IDS:
-        raise HTTPException(status_code=400, detail="PDF 核对来源模块无效。")
-    normalized_trigger_mode = trigger_mode.strip().lower()
-    if normalized_trigger_mode not in ALLOWED_TRIGGER_MODES:
-        raise HTTPException(status_code=400, detail="PDF 核对触发方式无效。")
-
-    uploads = list(pdf_files or [])
-    if not uploads:
-        raise HTTPException(status_code=400, detail="请至少上传一份 PDF。")
-    if len(uploads) > MAX_PDF_FILES:
-        raise HTTPException(status_code=400, detail=f"一次最多核对 {MAX_PDF_FILES} 份 PDF。")
-
-    if expected_pdf_count < 0:
-        raise HTTPException(status_code=400, detail="expected_pdf_count 不能小于 0。")
-    if (
-        normalized_trigger_mode == "automatic"
-        and expected_pdf_count > 0
-        and len(uploads) != expected_pdf_count
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"自动核对 PDF 文件不完整：预期 {expected_pdf_count} 份，"
-                f"实际收到 {len(uploads)} 份。请保持本机执行器运行后重试。"
-            ),
-        )
-
     request_id = uuid4().hex
+    started_at = monotonic()
     work_dir = Path(UPLOAD_DIR) / f"shipping_pdf_reconciliation_{request_id}"
-    work_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        normalized_source_module_id = source_module_id.strip()
+        if normalized_source_module_id not in ALLOWED_SOURCE_MODULE_IDS:
+            raise HTTPException(status_code=400, detail="PDF 核对来源模块无效。")
+        normalized_trigger_mode = trigger_mode.strip().lower()
+        if normalized_trigger_mode not in ALLOWED_TRIGGER_MODES:
+            raise HTTPException(status_code=400, detail="PDF 核对触发方式无效。")
+
+        uploads = list(pdf_files or [])
+        if not uploads:
+            raise HTTPException(status_code=400, detail="请至少上传一份 PDF。")
+        if len(uploads) > MAX_PDF_FILES:
+            raise HTTPException(status_code=400, detail=f"一次最多核对 {MAX_PDF_FILES} 份 PDF。")
+
+        if expected_pdf_count < 0:
+            raise HTTPException(status_code=400, detail="expected_pdf_count 不能小于 0。")
+        if (
+            normalized_trigger_mode == "automatic"
+            and expected_pdf_count > 0
+            and len(uploads) != expected_pdf_count
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"自动核对 PDF 文件不完整：预期 {expected_pdf_count} 份，"
+                    f"实际收到 {len(uploads)} 份。请保持本机执行器运行后重试。"
+                ),
+            )
+
+        work_dir.mkdir(parents=True, exist_ok=True)
         excel_name = _validate_excel_upload(excel_file)
         await _validate_upload_size(
             excel_file,
@@ -159,35 +164,52 @@ async def process_shipping_pdf_reconciliation(
             output_dir=UPLOAD_DIR,
             source_module_id=normalized_source_module_id,
             merge_with_source=normalized_trigger_mode == "automatic",
+            request_id=request_id,
         )
+        context_note = ""
+        if source_batch_id.strip() or source_attempt_id.strip():
+            context_note = "，并已关联本次自动化批次"
+        completion_message = (
+            f"PDF 核对完成：通过 {result.passed_count}，异常 {result.failed_count}{context_note}。"
+        )
+        result_summary = result.summary_dict()
         archive_payload = archive_process_output_history(
             upload_dir=UPLOAD_DIR,
             module_id=MODULE_ID,
             request_id=request_id,
             output_filename=result.output_filename,
             data_scope=scope,
+            history_record=build_process_history_success_record(
+                module_name=MODULE_ID,
+                duration_ms=int((monotonic() - started_at) * 1000),
+                message=completion_message,
+                input_files=[excel_name, *[path.name for path in pdf_paths]],
+                output_file=result.output_filename,
+                summary=[
+                    {"label": "Excel 发票数", "value": result.excel_invoice_count},
+                    {"label": "PDF 文件数", "value": result.pdf_file_count},
+                    {"label": "通过数", "value": result.passed_count},
+                    {"label": "异常数", "value": result.failed_count},
+                ],
+            ),
         )
-        context_note = ""
-        if source_batch_id.strip() or source_attempt_id.strip():
-            context_note = "，并已关联本次自动化批次"
         return {
             "success": True,
-            "message": (
-                f"PDF 核对完成：通过 {result.passed_count}，异常 {result.failed_count}{context_note}。"
-            ),
+            "message": completion_message,
             "request_id": request_id,
             "source_module_id": normalized_source_module_id,
             "trigger_mode": normalized_trigger_mode,
             "output_file": result.output_filename,
             "download_path": f"/api/shipping-pdf-reconciliation/download/{result.output_filename}",
-            "summary": result.summary_dict(),
+            "summary": result_summary,
             "rows": [row.as_dict() for row in result.rows],
             **archive_payload,
         }
-    except HTTPException:
+    except HTTPException as exc:
         _record_failed_process(
             request_id=request_id,
-            message="PDF 核对请求未完成。",
+            message=str(exc.detail),
+            started_at=started_at,
             scope=scope,
         )
         raise
@@ -195,6 +217,7 @@ async def process_shipping_pdf_reconciliation(
         _record_failed_process(
             request_id=request_id,
             message=str(exc),
+            started_at=started_at,
             scope=scope,
         )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -202,6 +225,7 @@ async def process_shipping_pdf_reconciliation(
         _record_failed_process(
             request_id=request_id,
             message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
             scope=scope,
         )
         _raise_processing_error(exc)

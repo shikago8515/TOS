@@ -124,22 +124,15 @@
               <AppIcon :name="isBusy('generate') ? 'loader' : 'play-circle'" :class="{ 'jason-spin': isBusy('generate') }" />
               {{ isBusy('generate') ? text('生成中...') : text('生成重排 PDF') }}
             </button>
-            <a
-              v-if="downloadHref"
-              class="btn btn-success"
-              :href="downloadHref"
-              :download="latestResult?.fileName"
-            >
-              <AppIcon name="download" />
-              {{ text('下载结果') }}
-            </a>
             <button
-              v-if="downloadHref"
-              class="btn"
+              v-if="downloadPath"
+              class="btn btn-success"
               type="button"
+              :disabled="isBusy('download')"
               @click="emit('openResult')"
             >
-              {{ text('打开 PDF') }}
+              <AppIcon :name="isBusy('download') ? 'loader' : 'download'" :class="{ 'jason-spin': isBusy('download') }" />
+              {{ isBusy('download') ? text('正在下载...') : text('下载结果') }}
             </button>
           </div>
         </div>
@@ -208,8 +201,7 @@ interface Props {
   includeNotFound: boolean
   resultStatusText: string
   resultStatusTone: 'idle' | 'success' | 'error'
-  downloadHref: string
-  latestResult: any
+  downloadPath: string
   canGenerate: boolean
   logs: LogLine[]
   isBusy: (action: string) => boolean

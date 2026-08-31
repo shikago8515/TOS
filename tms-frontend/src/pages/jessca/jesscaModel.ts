@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { JesscaProcessResponse } from './jesscaApi'
 
 export const jesscaModuleId = 'excel-jessca'
@@ -7,7 +7,7 @@ export const jesscaModuleName = 'Invoice 核对'
 export function buildJesscaSummary(
   response: JesscaProcessResponse,
   invoiceFileCount: number,
-  tcInvoiceFileCount = 0,
+  supportingPdfFileCount = 0,
 ): ProcessSummaryItem[] {
   const matchedCount = response.matches
     ? Object.values(response.matches).reduce((sum, value) => sum + Number(value || 0), 0)
@@ -39,7 +39,7 @@ export function buildJesscaSummary(
     {
       label: '结果文件',
       value:
-        response.output_file || response.result_file
+        readProcessOutputFilename(response)
           ? '已生成'
           : response.success
             ? '可下载'
@@ -47,14 +47,15 @@ export function buildJesscaSummary(
     },
   ]
 
-  if (tcInvoiceFileCount > 0 || response.tc_count !== undefined) {
-    items.splice(
-      4,
-      0,
-      {
-        label: 'TC INV PDF',
-        value: String(tcInvoiceFileCount),
-      },
+  const supportingPdfItems: ProcessSummaryItem[] = []
+  if (supportingPdfFileCount > 0) {
+    supportingPdfItems.push({
+      label: '辅助 PDF',
+      value: String(supportingPdfFileCount),
+    })
+  }
+  if (Number(response.tc_count ?? 0) > 0 || Number(response.tc_summary_count ?? 0) > 0) {
+    supportingPdfItems.push(
       {
         label: 'TC核对记录',
         value: String(response.tc_count ?? '-'),
@@ -64,6 +65,21 @@ export function buildJesscaSummary(
         value: String(response.tc_total_issue_count ?? response.tc_issue_count ?? '-'),
       },
     )
+  }
+  if (Number(response.packing_count ?? 0) > 0) {
+    supportingPdfItems.push(
+      {
+        label: 'Packing核对记录',
+        value: String(response.packing_count ?? '-'),
+      },
+      {
+        label: 'Packing异常',
+        value: String(response.packing_issue_count ?? '-'),
+      },
+    )
+  }
+  if (supportingPdfItems.length > 0) {
+    items.splice(4, 0, ...supportingPdfItems)
   }
 
   if (response.amount_words_count !== undefined) {

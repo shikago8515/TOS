@@ -3,14 +3,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from typing import Callable, Mapping, Protocol
 
 from modules.jessca_module import JesscaModule
-from utils.excel_result_history import archive_process_output_history
+from utils.excel_result_history import (
+    archive_process_output_history,
+    build_process_history_success_record,
+)
 from utils.file_utils import (
     copy_output_to_directory,
     sanitize_output_reference,
 )
+from utils.public_error_utils import sanitize_public_text
 from utils.request_identity import DataScope
 
 
@@ -59,6 +64,7 @@ class JesscaProcessor(Protocol):
         packing_paths: list[str] | None = None,
         tc_invoice_path: str | None = None,
         tc_invoice_paths: list[str] | None = None,
+        request_id: str = "",
     ) -> Mapping[str, object]: ...
 
 
@@ -84,6 +90,7 @@ class JesscaExecutionService:
 
     def execute(self, request: JesscaExecutionRequest) -> JesscaExecutionResult:
         """不管理调用方的临时输入文件，避免越过其上传生命周期边界。"""
+        started_at = perf_counter()
         tc_invoice_paths = list(request.tc_invoice_paths)
         result = self._module.process_invoices(
             list(request.invoice_paths),
@@ -91,10 +98,11 @@ class JesscaExecutionService:
             request.output_dir,
             tc_invoice_path=tc_invoice_paths[0] if len(tc_invoice_paths) == 1 else None,
             tc_invoice_paths=tc_invoice_paths if len(tc_invoice_paths) > 1 else None,
+            request_id=request.request_id,
         )
 
         if not result.get("success") or not result.get("output_path"):
-            return self._controlled_failure()
+            return self._controlled_failure(result, request)
 
         delivery = self._deliver_output(str(result["output_path"]), request.output_dir)
         if delivery is None:
@@ -128,6 +136,9 @@ class JesscaExecutionService:
             "tc_summary_count": result.get("tc_summary_count", 0),
             "tc_summary_issue_count": result.get("tc_summary_issue_count", 0),
             "tc_total_issue_count": result.get("tc_total_issue_count", 0),
+            "packing_count": result.get("packing_count", 0),
+            "packing_matched_count": result.get("packing_matched_count", 0),
+            "packing_issue_count": result.get("packing_issue_count", 0),
             "output_file": output_filename,
         }
         payload.update(
@@ -137,6 +148,30 @@ class JesscaExecutionService:
                 request_id=request.request_id,
                 output_filename=output_filename,
                 data_scope=request.data_scope,
+                history_record=build_process_history_success_record(
+                    module_name=MODULE_ID,
+                    duration_ms=int((perf_counter() - started_at) * 1000),
+                    message=payload["message"],
+                    input_files=[
+                        *request.invoice_paths,
+                        request.reference_path,
+                        *request.tc_invoice_paths,
+                    ],
+                    output_file=output_filename,
+                    summary=[
+                        {"label": "发票数", "value": result.get("invoice_count", 0)},
+                        {"label": "商品数", "value": result.get("total_items", 0)},
+                        {
+                            "label": "大写金额异常数",
+                            "value": result.get("amount_words_issue_count", 0),
+                        },
+                        {"label": "TC 异常数", "value": result.get("tc_total_issue_count", 0)},
+                        {
+                            "label": "Packing 异常数",
+                            "value": result.get("packing_issue_count", 0),
+                        },
+                    ],
+                ),
             )
         )
         return JesscaExecutionResult(
@@ -145,13 +180,23 @@ class JesscaExecutionService:
             output_filename=output_filename,
         )
 
-    @staticmethod
-    def _controlled_failure() -> JesscaExecutionResult:
+    @classmethod
+    def _controlled_failure(
+        cls,
+        result: Mapping[str, object] | None = None,
+        request: JesscaExecutionRequest | None = None,
+    ) -> JesscaExecutionResult:
+        public_error = str((result or {}).get("public_error") or "").strip()
+        message = PROCESSING_ERROR_MESSAGE
+        if public_error and request is not None:
+            sanitized_error = cls._sanitize_request_text(public_error, request)
+            if sanitized_error:
+                message = f"处理失败：{sanitized_error[:1000]}"
         return JesscaExecutionResult(
             success=False,
             response_payload={
                 "success": False,
-                "message": PROCESSING_ERROR_MESSAGE,
+                "message": message,
                 "logs": [],
             },
         )
@@ -191,13 +236,26 @@ class JesscaExecutionService:
         request: JesscaExecutionRequest,
     ) -> str:
         sanitized = sanitize_output_reference(text, output_path, output_filename)
+        return JesscaExecutionService._sanitize_request_text(sanitized, request)
+
+    @staticmethod
+    def _sanitize_request_text(
+        text: str,
+        request: JesscaExecutionRequest,
+    ) -> str:
+        sanitized = text
         for input_path in (*request.invoice_paths, request.reference_path, *request.tc_invoice_paths):
             sanitized = sanitize_output_reference(
                 sanitized,
                 input_path,
                 Path(input_path).name,
             )
-        return _sanitize_remaining_absolute_paths(sanitized)
+        sanitized = _sanitize_remaining_absolute_paths(sanitized)
+        sanitized = sanitize_public_text(
+            sanitized,
+            fallback="",
+        )
+        return sanitized
 
     def _sanitize_success_logs(
         self,

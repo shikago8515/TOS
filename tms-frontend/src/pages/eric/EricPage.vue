@@ -69,6 +69,7 @@ import {
   clearModuleHistory,
   loadModuleHistory,
   readProcessHistoryMetadata,
+  readProcessOutputFilename,
   type BackendProcessHistoryMetadata,
   type ProcessHistoryRecord,
   type ProcessHistoryStatus,
@@ -365,7 +366,7 @@ function applyResponse(
   success.value = response.success
   message.value = response.message || (response.success ? successMsg : failMsg)
   logs.value = Array.isArray(response.logs) ? response.logs : []
-  outputFile.value = response.output_file ?? ''
+  outputFile.value = readProcessOutputFilename(response)
   rowCount.value = readEricRowCount(response)
   differenceCount.value = readEricDifferenceCount(response)
 }

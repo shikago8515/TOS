@@ -7,6 +7,7 @@ Jane API Router
 import logging
 import os
 import shutil
+from time import perf_counter
 from typing import NoReturn, Optional
 from uuid import uuid4
 
@@ -23,16 +24,21 @@ from modules.jane_module import JaneModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import (
     archive_excel_result_history,
+    build_process_history_success_record,
     process_history_response_fields,
+    record_process_history_failure,
 )
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
     resolve_download_path,
-    sanitize_output_logs,
-    sanitize_output_reference,
     validate_upload_filename,
+)
+from utils.public_error_utils import (
+    public_failure_payload,
+    sanitize_public_logs,
+    sanitize_public_text,
 )
 from utils.request_identity import DataScope, require_portal_data_scope
 
@@ -78,8 +84,29 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
 
 
-def _public_message(message: str, output_path: str, output_filename: str) -> str:
-    return sanitize_output_reference(message, output_path, output_filename)
+def _record_failed_process(
+    *,
+    request_id: str,
+    message: object,
+    started_at: float,
+    scope: DataScope,
+) -> None:
+    """记录公开失败摘要；归档异常不得覆盖原始处理结果。"""
+
+    try:
+        record_process_history_failure(
+            module_id=MODULE_ID,
+            request_id=request_id,
+            message=sanitize_public_text(message),
+            duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+            data_scope=scope,
+        )
+    except Exception:
+        logger.warning(
+            "Jane failure history could not be queued: request_id=%s",
+            request_id,
+            exc_info=True,
+        )
 
 
 def _backup_context(
@@ -102,6 +129,11 @@ def _archive_result_history(
     output_filename: str,
     request_id: str,
     scope: DataScope,
+    *,
+    started_at: float,
+    message: object,
+    input_files: list[str],
+    summary: list[dict[str, object]],
 ) -> dict[str, object]:
     payload = archive_excel_result_history(
         file_path=os.path.join(UPLOAD_DIR, output_filename),
@@ -109,6 +141,14 @@ def _archive_result_history(
         request_id=request_id,
         original_filename=output_filename,
         data_scope=scope,
+        history_record=build_process_history_success_record(
+            module_name=MODULE_ID,
+            duration_ms=int((perf_counter() - started_at) * 1000),
+            message=message,
+            input_files=input_files,
+            output_file=output_filename,
+            summary=summary,
+        ),
     )
     return process_history_response_fields(request_id, payload)
 
@@ -124,6 +164,7 @@ async def test_jane(
     """
 
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jane_test_{request_id}")
     os.makedirs(work_dir, exist_ok=True)
     try:
@@ -157,23 +198,62 @@ async def test_jane(
             jane_module.process_reports,
             tms_path=tms_path,
             country_path=country_path,
-            output_dir=UPLOAD_DIR
+            output_dir=work_dir,
+            request_id=request_id,
         )
         if result.get("success") and result.get("output_path"):
             output_path = result["output_path"]
             output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                (output_path, output_filename),
+                (tms_path, tms_name),
+                (country_path, country_name),
+            )
             result = {
                 **result,
-                "message": _public_message(result.get("message", ""), output_path, output_filename),
-                "logs": sanitize_output_logs(result.get("logs", []), output_path, output_filename),
+                "message": sanitize_public_text(result.get("message", ""), path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result.get("logs", []), path_aliases=path_aliases),
                 "output_path": output_filename,
                 "output_file": output_filename,
-                **_archive_result_history(output_filename, request_id, scope),
+                **_archive_result_history(
+                    output_filename,
+                    request_id,
+                    scope,
+                    started_at=started_at,
+                    message=result.get("message", "处理完成"),
+                    input_files=[tms_name, country_name],
+                    summary=[
+                        {"label": "Working 数量", "value": result.get("working_count", 0)},
+                    ],
+                ),
             }
-        return result
-    except HTTPException:
+            return result
+        failure_payload = public_failure_payload(
+            result,
+            path_aliases=((tms_path, tms_name), (country_path, country_name)),
+        )
+        _record_failed_process(
+            request_id=request_id,
+            message=failure_payload.get("message", PROCESSING_ERROR_MESSAGE),
+            started_at=started_at,
+            scope=scope,
+        )
+        return failure_payload
+    except HTTPException as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=exc.detail,
+            started_at=started_at,
+            scope=scope,
+        )
         raise
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -192,6 +272,7 @@ async def process_jane(
     """
 
     request_id = uuid4().hex
+    started_at = perf_counter()
     work_dir = os.path.join(UPLOAD_DIR, f"jane_process_{request_id}")
     os.makedirs(work_dir, exist_ok=True)
     try:
@@ -227,30 +308,64 @@ async def process_jane(
             tms_path=tms_path,
             country_path=country_path,
             working_filters=filters_list,
-            output_dir=output_dir if output_dir else UPLOAD_DIR
+            output_dir=UPLOAD_DIR,
+            request_id=request_id,
         )
         
         # 返回结果
         if result['success'] and result['output_path']:
             output_path = result['output_path']
             output_filename = _copy_output_to_upload_dir(output_path)
+            path_aliases = (
+                (output_path, output_filename),
+                (tms_path, tms_name),
+                (country_path, country_name),
+            )
             return {
                 "success": True,
-                "message": _public_message(result['message'], output_path, output_filename),
-                "logs": sanitize_output_logs(result['logs'], output_path, output_filename),
+                "message": sanitize_public_text(result['message'], path_aliases=path_aliases),
+                "logs": sanitize_public_logs(result['logs'], path_aliases=path_aliases),
                 "working_count": result['working_count'],
                 "output_file": output_filename,
-                **_archive_result_history(output_filename, request_id, scope),
+                **_archive_result_history(
+                    output_filename,
+                    request_id,
+                    scope,
+                    started_at=started_at,
+                    message=result["message"],
+                    input_files=[tms_name, country_name],
+                    summary=[
+                        {"label": "Working 数量", "value": result["working_count"]},
+                    ],
+                ),
             }
         else:
-            return {
-                "success": False,
-                "message": result['message'],
-                "logs": result['logs']
-            }
-    except HTTPException:
+            failure_payload = public_failure_payload(
+                result,
+                path_aliases=((tms_path, tms_name), (country_path, country_name)),
+            )
+            _record_failed_process(
+                request_id=request_id,
+                message=failure_payload.get("message", PROCESSING_ERROR_MESSAGE),
+                started_at=started_at,
+                scope=scope,
+            )
+            return failure_payload
+    except HTTPException as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=exc.detail,
+            started_at=started_at,
+            scope=scope,
+        )
         raise
     except Exception as exc:
+        _record_failed_process(
+            request_id=request_id,
+            message=PROCESSING_ERROR_MESSAGE,
+            started_at=started_at,
+            scope=scope,
+        )
         _raise_processing_error(exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

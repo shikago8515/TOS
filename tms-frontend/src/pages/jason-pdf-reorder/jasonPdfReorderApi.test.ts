@@ -1,11 +1,11 @@
 ﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  buildBackendDownloadUrl,
   postFormData,
+  requestBackendFileDownload,
 } from '../../shared/api/backendClient'
 import {
-  buildJasonPdfReorderDownloadUrl,
+  downloadJasonPdfReorderResult,
   extractJasonPdfReorderNumbers,
   previewJasonPdfReorderInvoice,
   previewJasonPdfReorderPo,
@@ -13,14 +13,14 @@ import {
 } from './jasonPdfReorderApi'
 
 vi.mock('../../shared/api/backendClient', () => ({
-  buildBackendDownloadUrl: vi.fn(),
   postFormData: vi.fn(),
+  requestBackendFileDownload: vi.fn(),
 }))
 
 describe('jasonPdfReorderApi', () => {
   beforeEach(() => {
-    vi.mocked(buildBackendDownloadUrl).mockReset()
     vi.mocked(postFormData).mockReset()
+    vi.mocked(requestBackendFileDownload).mockReset()
   })
 
   it('posts invoice preview with the FastAPI multipart field name', async () => {
@@ -66,7 +66,6 @@ describe('jasonPdfReorderApi', () => {
       entries: [],
       logs: [],
     })
-    vi.mocked(buildBackendDownloadUrl).mockResolvedValue('http://127.0.0.1:8000/api/jason/pdf-reorder/download/abc')
     const invoiceFile = new File(['invoice'], 'invoice.pdf', { type: 'application/pdf' })
     const poFile = new File(['po'], 'po.pdf', { type: 'application/pdf' })
 
@@ -78,7 +77,7 @@ describe('jasonPdfReorderApi', () => {
       printNextPage: false,
       includeNotFound: true,
     })
-    const downloadUrl = await buildJasonPdfReorderDownloadUrl('/api/jason/pdf-reorder/download/abc')
+    await downloadJasonPdfReorderResult('/api/jason/pdf-reorder/download/abc', 'result.pdf')
 
     const request = vi.mocked(postFormData).mock.calls[0]?.[0]
     expect(request?.path).toBe('/api/jason/pdf-reorder/process')
@@ -88,7 +87,10 @@ describe('jasonPdfReorderApi', () => {
     expect(request?.formData.get('print_current_only')).toBe('true')
     expect(request?.formData.get('print_next_page')).toBe('false')
     expect(request?.formData.get('include_not_found')).toBe('true')
-    expect(downloadUrl).toBe('http://127.0.0.1:8000/api/jason/pdf-reorder/download/abc')
+    expect(requestBackendFileDownload).toHaveBeenCalledWith(
+      '/api/jason/pdf-reorder/download/abc',
+      { fallbackFilename: 'result.pdf' },
+    )
   })
 
   it('allows manual PO order processing without invoice PDF', async () => {

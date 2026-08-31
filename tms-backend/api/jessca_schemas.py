@@ -29,6 +29,9 @@ class JesscaProcessResponse(BaseModel):
     tc_summary_count: int = 0
     tc_summary_issue_count: int = 0
     tc_total_issue_count: int = 0
+    packing_count: int = 0
+    packing_matched_count: int = 0
+    packing_issue_count: int = 0
     output_file: str = ""
     request_id: str = ""
     history_id: str = ""
@@ -37,6 +40,9 @@ class JesscaProcessResponse(BaseModel):
     result_download_backend_target: str = ""
     result_file: JesscaResultFile | None = None
     history_warnings: list[str] = Field(default_factory=list)
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
 
 
 class JesscaTcInvTemplateResponse(BaseModel):
@@ -57,6 +63,9 @@ class JesscaTcInvTemplateResponse(BaseModel):
     result_download_backend_target: str = ""
     result_file: JesscaResultFile | None = None
     history_warnings: list[str] = Field(default_factory=list)
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None
 
 
 class JesscaPackingGoodsDescriptionResponse(BaseModel):
@@ -77,3 +86,6 @@ class JesscaPackingGoodsDescriptionResponse(BaseModel):
     result_download_backend_target: str = ""
     result_file: JesscaResultFile | None = None
     history_warnings: list[str] = Field(default_factory=list)
+    archive_job_id: str | None = None
+    archive_status: str | None = None
+    archive_message: str | None = None

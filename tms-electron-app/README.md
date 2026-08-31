@@ -52,9 +52,13 @@
 
 `TOS_DESKTOP_BACKEND_MODE=remote` 是 fail-closed：远程地址缺失或校验失败时，主进程不会回退或启动 `127.0.0.1:8000`，启动接口和 URL 查询 IPC 都会返回可见的配置错误。
 
-远程 FastAPI 的 JSON 请求通过 `backend-json-transport.js` 转发，只允许主窗口、固定配置 origin 下的 `/tos/desktop-api/api/**`，并复用身份 transport 中的主进程 Bearer；401 会清空同一会话。当前桥接刻意不接收 renderer 自定义 header 或目标 URL。
+远程 FastAPI 的 JSON 请求通过 `backend-json-transport.js` 转发，只允许主窗口、固定配置 origin 下的 `/tos/desktop-api/api/**`，并复用身份 transport 中的主进程 Bearer；401 会清空同一会话。桥接不接收 renderer 自定义 header 或目标 URL。
 
-边界：通用桥接仍只覆盖 JSON 请求；唯一的二进制例外是精确白名单 `/api/v1/profile/avatar`，只允许 3 MB 内的 PNG/JPEG/WebP PUT、GET 和 DELETE，并以 Base64 穿过受限 IPC。`FormData`、安装包和业务结果文件上传下载仍使用既有本机或 Web 链路；不能把身份令牌放进下载 URL，也不能把头像例外扩展成 renderer 可控的任意 URL/header 通道。
+远程 multipart、Blob 和直接文件下载通过 `backend-binary-transport.js` 的显式 method/path 白名单执行。上传文件由 renderer 通过 `MessagePort` 分块发送，主进程逐块 pull/ack 形成背压；主进程独占 HTTPS origin 和 Bearer，renderer 不能提交绝对 URL、credential query、本机路径或自定义认证头。程序化 Blob 最大 128 MiB；用户下载直接流式写入 Downloads 下隐藏 `.part`，校验非空且不是 HTML 后原子重命名，并采用冲突安全文件名。取消、上传/下载空闲超时、30 分钟处理超时和 401 会话失效统一通过受限 IPC 返回。
+
+本机 Electron 后端和纯浏览器仍使用原有本地或同源 Web transport；只有目标为正式 HTTPS `/tos/desktop-api` 的远程 Electron 请求自动切换主进程安全通道。头像仍使用独立的受限小型二进制身份 transport，不把通用业务白名单扩展为任意 URL/header 通道。
+
+Electron 启动的本机业务后端默认注入 `TOS_PROCESS_HISTORY_ARCHIVE_MODE=disabled`。开发环境可从 Git 忽略的 `.tos-local/config/process-history-archive.env` 读取合法私有配置；显式进程环境优先。无效私有配置不会阻断业务后端启动，也不会回显或继续注入其中的 URL、writer、Token，而是通过归档 readiness 的脱敏 issue 暴露。
 
 ## 常用命令
 

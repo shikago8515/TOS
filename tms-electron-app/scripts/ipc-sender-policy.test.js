@@ -52,4 +52,14 @@ test('all identity and backend IPC handlers route through the trusted sender pol
     const handlerSource = mainSource.slice(start, start + 900)
     assert.match(handlerSource, /isTrustedIdentitySender\(event\)/, `${channel} bypasses sender policy`)
   }
+  for (const channel of [
+    'backend:multipart-request',
+    'backend:blob-request',
+    'backend:cancel-request',
+  ]) {
+    const start = mainSource.indexOf(`ipcMain.on('${channel}'`)
+    assert.notEqual(start, -1, `missing IPC listener ${channel}`)
+    const handlerSource = mainSource.slice(start, start + 900)
+    assert.match(handlerSource, /isTrustedIdentitySender\(event\)/, `${channel} bypasses sender policy`)
+  }
 })

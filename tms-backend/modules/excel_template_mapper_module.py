@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Sequence
-from uuid import uuid4
-
 import openpyxl
 import xlrd
 from openpyxl.formula.translate import Translator
@@ -20,6 +18,10 @@ from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.worksheet.worksheet import Worksheet
 
 from utils.excel_header_detection import format_available_sheets
+from utils.file_utils import (
+    build_generated_output_filename,
+    write_generated_output_atomically,
+)
 
 
 TEMPLATE_EXTENSIONS = {".xlsx", ".xlsm"}
@@ -124,6 +126,7 @@ class ExcelTemplateMapperModule:
         template_path: str | os.PathLike[str],
         config: ExcelTemplateMapperConfig,
         output_dir: str | os.PathLike[str],
+        request_id: str = "",
     ) -> dict[str, Any]:
         self._validate_config(config)
         self.validate_template_workbook(template_path)
@@ -194,8 +197,15 @@ class ExcelTemplateMapperModule:
             source_rows = self._source_data_rows(source_sheet, config.source_data_start_row)
             self._write_mapped_rows(template_sheet, source_rows, config)
 
-            output_path = Path(output_dir) / f"excel_template_mapper_{uuid4().hex}{template_suffix}"
-            template_workbook.save(output_path)
+            output_path = Path(output_dir) / build_generated_output_filename(
+                "excel_template_mapper",
+                request_id,
+                template_suffix,
+            )
+            write_generated_output_atomically(
+                str(output_path),
+                template_workbook.save,
+            )
         finally:
             vba_archive = getattr(template_workbook, "vba_archive", None)
             if vba_archive is not None:

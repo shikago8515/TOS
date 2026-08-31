@@ -64,7 +64,7 @@ describe('administrator frontend boundary', () => {
     expect(adminRouteSource).toContain("import('../pages/profile/ProfilePage.vue')")
     expect(adminRouteSource).toContain("import('../pages/release-updates/ReleaseUpdatesPage.vue')")
     expect(adminDownloadSource).toContain(
-      '<DownloadCenterWorkspace :key="refreshKey" admin-mode backend-target="local" />',
+      '<DownloadCenterWorkspace :key="refreshKey" admin-mode backend-target="remote" />',
     )
   })
 })

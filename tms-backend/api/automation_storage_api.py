@@ -596,8 +596,8 @@ async def create_packing_list_batch(
 ) -> dict[str, Any]:
     scope = _coerce_injected_scope(scope).for_owner_data()
     safe_filename = sanitize_object_segment(source_file.filename or "packing-list.xlsx")
-    if not safe_filename.lower().endswith((".xlsx", ".xls")):
-        raise HTTPException(status_code=400, detail="自动下载箱单批次只支持 Excel 文件。")
+    if not safe_filename.lower().endswith((".xlsx", ".xls", ".xlsm")):
+        raise HTTPException(status_code=400, detail="自动下载箱单批次仅支持 .xls、.xlsx 或 .xlsm 文件。")
 
     content = await source_file.read()
     if not content:

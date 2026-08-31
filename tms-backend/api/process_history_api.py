@@ -29,7 +29,10 @@ from starlette.background import BackgroundTask
 
 from utils.excel_result_history import (
     DEFAULT_RESULT_CONTENT_TYPE,
+    EmptyProcessHistoryUploadError,
     ExcelResultHistoryContext,
+    ProcessHistoryArchiveConflictError,
+    ProcessHistoryUploadTooLargeError,
     expand_process_history_module_ids,
     normalize_process_history_module_id,
     process_history_response_fields,
@@ -41,13 +44,25 @@ from utils.excel_upload_backup import (
     ExcelUploadBackupContext,
     store_uploaded_excel_upload_backup,
 )
-from utils.minio_storage import get_object_response, sanitize_object_segment
+from utils.minio_storage import (
+    ObjectStorageNotFoundError,
+    ObjectStorageUnavailableError,
+    get_object_response,
+    sanitize_object_segment,
+)
 from utils.mysql_store import (
+    ProcessHistoryRecordDeletedError,
     count_process_history_records,
     get_process_history_record,
     get_process_history_result_file,
     list_process_history_records,
+    mark_process_history_file_availability_if_unchanged,
     upsert_process_history_record,
+)
+from utils.process_history_outbox import (
+    get_process_history_archive_job,
+    process_history_archive_readiness,
+    retry_process_history_archive_job,
 )
 from utils.request_identity import (
     DataScope,
@@ -74,6 +89,7 @@ FILE_ROLE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 WRITER_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 TOKEN_SHA256_PATTERN = re.compile(r"^[a-f0-9]{64}$")
 SOURCE_FILE_EXTENSIONS = frozenset({".xls", ".xlsx", ".xlsm", ".pdf"})
+RESULT_FILE_EXTENSIONS = SOURCE_FILE_EXTENSIONS
 
 
 class ProcessSummaryItem(BaseModel):
@@ -186,6 +202,34 @@ def read_process_history_records(
     }
 
 
+@router.get("/records/{record_id}")
+def read_process_history_record(
+    record_id: str,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    """按 request ID 精确确认归档结果，不受当前分页位置影响。"""
+
+    normalized_record_id = str(record_id or "").strip()
+    if not normalized_record_id or len(normalized_record_id) > 128:
+        raise HTTPException(status_code=400, detail="处理记录编号格式无效。")
+    scope = _coerce_injected_scope(scope)
+    try:
+        row = (
+            get_process_history_record(normalized_record_id)
+            if scope.is_legacy_all
+            else get_process_history_record(normalized_record_id, scope)
+        )
+    except Exception as exc:
+        logger.exception("Failed to read one process history record.")
+        raise HTTPException(
+            status_code=503,
+            detail="无法读取处理历史记录：MySQL 数据库暂时不可用，请稍后重试。",
+        ) from exc
+    if not row:
+        raise HTTPException(status_code=404, detail="处理历史记录不存在。")
+    return {"ok": True, "record": _record_payload(row)}
+
+
 @router.post("/records")
 def save_process_history_record(
     payload: ProcessHistoryPayload,
@@ -259,7 +303,12 @@ def save_process_history_result_file(
     )
     module_id = normalize_process_history_module_id(_required_form_value(moduleId, "moduleId"))
     request_id = _required_form_value(requestId, "requestId")
-    safe_filename = sanitize_object_segment(originalFilename or file.filename or "result.xlsx")
+    raw_filename = str(originalFilename or file.filename or "result.xlsx").strip()
+    if not raw_filename or "/" in raw_filename or "\\" in raw_filename:
+        raise HTTPException(status_code=400, detail="originalFilename 格式无效")
+    safe_filename = sanitize_object_segment(raw_filename)
+    if not any(safe_filename.lower().endswith(extension) for extension in RESULT_FILE_EXTENSIONS):
+        raise HTTPException(status_code=400, detail="仅支持 Excel 或 PDF 结果文件")
     normalized_status = _normalize_status(status) or "success"
     content_type = str(contentType or file.content_type or DEFAULT_RESULT_CONTENT_TYPE).strip()
     archive_key = _optional_archive_key(archiveKey)
@@ -289,7 +338,21 @@ def save_process_history_result_file(
             ),
             history_record=history_record,
             data_scope=data_scope,
+            allow_existing_tenant_actor=True,
         )
+    except ProcessHistoryUploadTooLargeError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"处理结果文件不能超过 {exc.max_bytes // (1024 * 1024)} MiB。",
+        ) from exc
+    except EmptyProcessHistoryUploadError as exc:
+        raise HTTPException(status_code=400, detail="处理结果文件不能为空。") from exc
+    except ProcessHistoryRecordDeletedError as exc:
+        raise HTTPException(status_code=409, detail="执行记录已删除，不能重新归档。") from exc
+    except ProcessHistoryArchiveConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception(
             "Failed to save process history result file: module_id=%s request_id=%s filename=%s",
@@ -344,7 +407,10 @@ def save_process_history_failure(
             message=public_message,
             duration_ms=max(0, int(durationMs or 0)),
             data_scope=data_scope,
+            allow_existing_tenant_actor=True,
         )
+    except ProcessHistoryRecordDeletedError as exc:
+        raise HTTPException(status_code=409, detail="执行记录已删除，不能重新归档。") from exc
     except PermissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
@@ -448,23 +514,90 @@ def save_excel_source_file(
     }
 
 
+@router.get("/archive-jobs/{request_id}")
+def read_process_history_archive_job(
+    request_id: str,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_injected_scope(scope)
+    try:
+        status = get_process_history_archive_job(request_id, scope)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="归档任务编号格式无效。") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="归档任务不存在。") from exc
+    return {"ok": True, **status}
+
+
+@router.post("/archive-jobs/{request_id}/retry")
+def retry_process_history_archive(
+    request_id: str,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_injected_scope(scope)
+    try:
+        status = retry_process_history_archive_job(request_id, scope)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="归档任务编号格式无效。") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="归档任务不存在。") from exc
+    return {"ok": True, **status}
+
+
+@router.get("/archive-readiness")
+def read_process_history_archive_readiness(
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    _coerce_injected_scope(scope)
+    return {"ok": True, **process_history_archive_readiness()}
+
+
 @router.get("/files/{file_id}/download")
 def download_process_history_result_file(
     file_id: int,
     scope: DataScope = Depends(require_portal_data_scope),
 ):
     scope = _coerce_injected_scope(scope)
-    row = (
-        get_process_history_result_file(file_id)
-        if scope.is_legacy_all
-        else get_process_history_result_file(file_id, scope)
-    )
+    try:
+        row = (
+            get_process_history_result_file(file_id)
+            if scope.is_legacy_all
+            else get_process_history_result_file(file_id, scope)
+        )
+    except Exception as exc:
+        logger.exception(
+            "Failed to query process history result file: file_id=%s",
+            file_id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="处理结果文件暂时无法查询，请稍后重试。",
+        ) from exc
     if not row:
+        raise HTTPException(status_code=404, detail="处理结果文件不存在或已被清理。")
+    if row.get("availability_status") in {"missing", "superseded"}:
         raise HTTPException(status_code=404, detail="处理结果文件不存在或已被清理。")
 
     try:
         response = get_object_response(row["bucket"], row["object_key"])
-    except Exception as exc:
+    except ObjectStorageNotFoundError as exc:
+        try:
+            mark_process_history_file_availability_if_unchanged(
+                file_id,
+                "missing",
+                "object_not_found",
+                expected_status=str(row.get("availability_status") or "unknown"),
+                expected_checked_at=row.get("availability_checked_at"),
+                scope=scope,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to mark missing process history result file: file_id=%s",
+                file_id,
+                exc_info=True,
+            )
+        raise HTTPException(status_code=404, detail="处理结果文件不存在或已被清理。") from exc
+    except ObjectStorageUnavailableError as exc:
         logger.exception(
             "Failed to download process history result file: file_id=%s bucket=%s object_key=%s",
             file_id,
@@ -475,6 +608,28 @@ def download_process_history_result_file(
             status_code=503,
             detail="处理结果文件暂时无法下载，请稍后重试或联系管理员检查 MinIO 存储连接。",
         ) from exc
+    except Exception as exc:
+        logger.exception("Unexpected process history download failure: file_id=%s", file_id)
+        raise HTTPException(
+            status_code=503,
+            detail="处理结果文件暂时无法下载，请稍后重试。",
+        ) from exc
+
+    if row.get("availability_status") != "available":
+        try:
+            mark_process_history_file_availability_if_unchanged(
+                file_id,
+                "available",
+                expected_status=str(row.get("availability_status") or "unknown"),
+                expected_checked_at=row.get("availability_checked_at"),
+                scope=scope,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to confirm process history result availability: file_id=%s",
+                file_id,
+                exc_info=True,
+            )
 
     filename = row.get("original_filename") or f"process-result-{file_id}.xlsx"
     headers = {

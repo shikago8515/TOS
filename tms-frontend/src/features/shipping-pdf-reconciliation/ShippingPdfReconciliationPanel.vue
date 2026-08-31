@@ -89,13 +89,20 @@
         <input ref="pdfInput" type="file" accept=".pdf" multiple @change="handlePdfChange" />
         <AppIcon name="upload" />
         <span>
-          <strong>{{ text('上传 PDF') }}</strong>
+          <strong>{{ text('上传 Packing List PDF（可多选）') }}</strong>
           <small>
-            {{ manualPdfFiles.length ? text(`已选择 ${manualPdfFiles.length} 份 PDF`) : text('点击或拖入一份或多份 PDF') }}
+            {{ manualPdfFiles.length
+              ? text(`已选择 ${manualPdfFiles.length} 份 Packing List PDF`)
+              : text('点击或拖入一份或多份 Packing List PDF')
+            }}
           </small>
         </span>
       </button>
     </div>
+
+    <p class="spr-upload-guidance">
+      {{ text('Packing List PDF 需包含 Shipment Number、Invoice Number、Total Quantity、Total Cartons 与 Ex-Factory Date；请勿上传 TC INV 或 Commercial Invoice。') }}
+    </p>
 
     <div v-if="manualPdfFiles.length" class="spr-pdf-list">
       <div class="spr-pdf-list__header">
@@ -125,7 +132,7 @@
       <div class="spr-source">
         <span>{{ text('当前核对材料') }}</span>
         <strong>{{ activeExcelName || text('尚未选择 Excel') }}</strong>
-        <small>{{ text(`${activePdfCount} 份 PDF`) }}</small>
+        <small>{{ text(`${activePdfCount} 份 Packing List PDF`) }}</small>
       </div>
       <button
         class="spr-run"
@@ -162,9 +169,16 @@
           </strong>
           <small>{{ result.message }}</small>
         </div>
-        <a v-if="result.downloadUrl" class="spr-download" :href="result.downloadUrl" :download="result.output_file">
-          <AppIcon name="download" />{{ text('下载核对结果 Excel') }}
-        </a>
+        <button
+          v-if="result.downloadUrl"
+          class="spr-download"
+          type="button"
+          :disabled="resultDownloading"
+          @click="downloadResult"
+        >
+          <AppIcon :name="resultDownloading ? 'loader' : 'download'" :class="{ 'spr-spin': resultDownloading }" />
+          {{ resultDownloading ? text('正在下载...') : text('下载核对结果 Excel') }}
+        </button>
       </div>
       <div class="spr-metrics">
         <div><span>{{ text('Excel Invoice') }}</span><strong>{{ result.summary.excel_invoice_count }}</strong></div>
@@ -199,7 +213,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import AppIcon from '../../shared/ui/AppIcon.vue'
-import { processShippingPdfReconciliation } from './shippingPdfReconciliationApi'
+import {
+  downloadShippingPdfReconciliationResult,
+  processShippingPdfReconciliation,
+} from './shippingPdfReconciliationApi'
 import type {
   AutomaticShippingPdfReconciliationInput,
   AutomaticShippingPdfReconciliationPreparation,
@@ -223,6 +240,7 @@ const phase = ref<'idle' | 'preparing' | 'processing' | 'completed'>('idle')
 const statusMessage = ref('')
 const errorMessage = ref('')
 const result = ref<ShippingPdfReconciliationOutcome | null>(null)
+const resultDownloading = ref(false)
 const lastTriggerMode = ref<ShippingPdfReconciliationTriggerMode>('manual')
 const activeExcelName = ref('')
 const activePdfCount = ref(0)
@@ -231,6 +249,7 @@ const excelDragging = ref(false)
 const pdfDragging = ref(false)
 let progressTimer: number | null = null
 let automaticPreparationActive = false
+let lastBackendBaseUrl = ''
 let excelDragDepth = 0
 let pdfDragDepth = 0
 
@@ -392,6 +411,7 @@ async function execute(
   activeExcelName.value = input.excelFile.name
   activePdfCount.value = input.pdfFiles.length
   result.value = null
+  lastBackendBaseUrl = input.backendBaseUrl || ''
   errorMessage.value = ''
   phase.value = 'preparing'
   progress.value = Math.max(progress.value, 8)
@@ -430,6 +450,21 @@ async function execute(
   } finally {
     automaticPreparationActive = false
     running.value = false
+  }
+}
+
+async function downloadResult(): Promise<void> {
+  if (!result.value || resultDownloading.value) return
+  resultDownloading.value = true
+  errorMessage.value = ''
+  try {
+    await downloadShippingPdfReconciliationResult(result.value, lastBackendBaseUrl)
+  } catch (error) {
+    errorMessage.value = error instanceof Error && error.message
+      ? error.message
+      : text('核对结果下载失败，请稍后重试。')
+  } finally {
+    resultDownloading.value = false
   }
 }
 
@@ -604,6 +639,13 @@ defineExpose({ beginAutomaticPreparation, failAutomaticPreparation, runAutomatic
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   padding: 15px 20px 10px;
+}
+
+.spr-upload-guidance {
+  margin: 0 20px 12px;
+  color: #64748b;
+  font-size: 9px;
+  line-height: 1.5;
 }
 
 .spr-file {

@@ -72,8 +72,8 @@ async def create_batch(
 ) -> dict:
     scope = _coerce_scope(scope).for_owner_data()
     filename = sanitize_object_segment(source_file.filename or "dispatch-automation.xlsx")
-    if not filename.lower().endswith((".xlsx", ".xls")):
-        raise HTTPException(status_code=400, detail="Dispatch 自动化批次只支持 Excel 文件。")
+    if not filename.lower().endswith((".xlsx", ".xls", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Dispatch 自动化批次仅支持 .xls、.xlsx 或 .xlsm 文件。")
     content = await source_file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Dispatch 自动化源 Excel 为空。")

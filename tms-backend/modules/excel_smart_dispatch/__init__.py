@@ -6,6 +6,7 @@ from modules.excel_smart_dispatch.errors import (
     DetectionBusyError,
     DetectionExpiredError,
     DetectionNotFoundError,
+    PublicBusinessProcessingError,
 )
 from modules.excel_smart_dispatch.service import ExcelSmartDispatchService
 
@@ -16,4 +17,5 @@ __all__ = [
     "DetectionNotFoundError",
     "DetectionUpload",
     "ExcelSmartDispatchService",
+    "PublicBusinessProcessingError",
 ]

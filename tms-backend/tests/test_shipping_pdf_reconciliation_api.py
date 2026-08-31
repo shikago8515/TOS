@@ -66,8 +66,9 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["shipment_missing_count"], 1)
         self.assertRegex(
             payload["output_file"],
-            r"^VENT-\d{8}_\d{6}_\d{6}-核对结果\.xlsx$",
+            rf"^VENT_reconciliation_result_\d{{8}}_\d{{6}}_\d{{6}}_{payload['request_id']}\.xlsx$",
         )
+        self.assertEqual(payload["history_id"], payload["request_id"])
         self.assertIn("10-07-26-0803", "；".join(payload["rows"][0]["errors"]))
 
         download = self.client.get(payload["download_path"])
@@ -81,22 +82,58 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
             workbook.close()
 
     def test_manual_process_requires_pdf(self) -> None:
+        with patch.object(api, "record_process_history_failure") as record_failure:
+            response = self.client.post(
+                "/api/shipping-pdf-reconciliation/process",
+                files={
+                    "excel_file": (
+                        "source.xlsx",
+                        self._source_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+                },
+                data={
+                    "source_module_id": "shipping-automation",
+                    "trigger_mode": "manual",
+                },
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("至少上传一份 PDF", response.json()["detail"])
+        record_failure.assert_called_once()
+        failure_kwargs = record_failure.call_args.kwargs
+        self.assertIn("至少上传一份 PDF", failure_kwargs["message"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
+
+    def test_manual_process_rejects_non_packing_list_pdf_with_safe_diagnostic(self) -> None:
         response = self.client.post(
             "/api/shipping-pdf-reconciliation/process",
-            files={
-                "excel_file": (
-                    "source.xlsx",
-                    self._source_workbook_bytes(),
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                )
-            },
+            files=[
+                (
+                    "excel_file",
+                    (
+                        "source.xlsx",
+                        self._source_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ),
+                ),
+                (
+                    "pdf_files",
+                    ("commercial-invoice.pdf", self._other_document_pdf_bytes(), "application/pdf"),
+                ),
+            ],
             data={
                 "source_module_id": "shipping-automation",
                 "trigger_mode": "manual",
             },
         )
+
         self.assertEqual(response.status_code, 400)
-        self.assertIn("至少上传一份 PDF", response.json()["detail"])
+        detail = response.json()["detail"]
+        self.assertIn("不是可识别的 Packing List PDF", detail)
+        self.assertIn("Shipment Number", detail)
+        self.assertIn("Total Cartons", detail)
+        self.assertNotIn("INV-SECRET-2026", detail)
+        self.assertNotIn(str(self.runtime_dir), detail)
 
     def test_automatic_process_appends_pdf_sheet_to_shipping_result_workbook(self) -> None:
         response = self.client.post(
@@ -120,7 +157,10 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertRegex(payload["output_file"], r"^VENT-\d{8}_\d{6}_\d{6}-最终结果\.xlsx$")
+        self.assertRegex(
+            payload["output_file"],
+            rf"^VENT_final_result_\d{{8}}_\d{{6}}_\d{{6}}_{payload['request_id']}\.xlsx$",
+        )
         download = self.client.get(payload["download_path"])
         workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False)
         try:
@@ -241,6 +281,7 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         self.assertEqual(failure_kwargs["module_id"], "shipping-pdf-reconciliation")
         self.assertEqual(failure_kwargs["message"], "Packing List 内容无法核对。")
         self.assertTrue(failure_kwargs["request_id"])
+        self.assertGreaterEqual(failure_kwargs["duration_ms"], 0)
         self.assertIsInstance(failure_kwargs["data_scope"], DataScope)
 
     def _patch(self, name: str, value: object) -> None:
@@ -280,6 +321,16 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         for line in lines:
             document.drawString(48, y, line)
             y -= 24
+        document.save()
+        return output.getvalue()
+
+    @staticmethod
+    def _other_document_pdf_bytes() -> bytes:
+        output = BytesIO()
+        document = canvas.Canvas(output)
+        document.drawString(48, 800, "Commercial Invoice")
+        document.drawString(48, 776, "Invoice Number INV-SECRET-2026")
+        document.drawString(48, 752, "Total Amount 1250.00")
         document.save()
         return output.getvalue()
 

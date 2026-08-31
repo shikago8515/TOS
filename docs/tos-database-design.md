@@ -140,9 +140,13 @@ OC 业务表行数随工厂计划和 Release 快照变化，因此不在本设�
 | `content_type` | `varchar(128)` | 否 |  |  | MIME 类型。 |
 | `file_size` | `bigint unsigned` | 否 |  | `0` | 文件大小。 |
 | `sha256` | `char(64)` | 否 |  |  | 文件哈希。 |
+| `archive_key` | `char(32)` | 是 | UQ |  | 处理结果稳定幂等键；旧记录可为空。 |
+| `availability_status` | `varchar(16)` | 否 | IDX | `unknown` | 对象状态：`unknown`、`available`、`missing`、`superseded`。 |
+| `availability_checked_at` | `datetime` | 是 |  |  | 最近一次对象可用性核对时间。 |
+| `unavailable_reason` | `varchar(255)` | 否 |  |  | 脱敏不可用原因；可用/未知时为空。 |
 | `created_at` | `timestamp` | 否 |  | `CURRENT_TIMESTAMP` | 归档时间。 |
 
-索引：`PRIMARY(file_id)`, `uq_tos_activity_file_object(activity_id, file_role, object_key, file_name)`, `idx_tos_activity_files_activity(activity_id, created_at)`
+索引：`PRIMARY(file_id)`, `uq_tos_activity_file_object(activity_id, file_role, object_key, file_name)`, `uq_tos_activity_file_archive(activity_id, file_role, archive_key)`, `idx_tos_activity_files_activity(activity_id, created_at)`, `idx_tos_activity_file_available(activity_id, file_role, storage_provider, availability_status, file_id)`
 
 ### `tos_module_templates`
 

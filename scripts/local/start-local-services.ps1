@@ -194,6 +194,10 @@ function Assert-LocalConfiguration {
     [void](Get-ConfiguredDevelopmentSmtp -IdentityEnvironment $identity -Root $Root)
     Assert-TosIdentityMinioConfiguration -Values $identity
 
+    [void](Read-TosLocalProcessHistoryArchiveEnvironment -Path (
+        Get-TosLocalProcessHistoryArchiveEnvironmentPath -RepoRoot $Root
+    ))
+
     Assert-EnvironmentOverridesAreLocal -Root $Root -SettingsPath $settingsPath
 }
 
@@ -207,6 +211,9 @@ function Assert-EnvironmentOverridesAreLocal {
     foreach ($name in $environment.Keys) {
         $nameText = [string]$name
         $value = [string]$environment[$name]
+        if ($nameText -in $script:TosProcessHistoryArchiveEnvironmentNames) {
+            continue
+        }
         if (-not [string]::IsNullOrWhiteSpace($value) -and $nameText -match "^(?:SPRING|FLYWAY|LOGGING)_") {
             throw "$nameText must be unset for fail-closed local startup."
         }
@@ -498,8 +505,12 @@ function New-ServiceProcessStartInfo {
             $startInfo.Environment["TOS_CREDENTIAL_KEY_FILE"] = (Join-Path $Root ".tos-local\backend\credential.key")
             $startInfo.Environment["TOS_CREDENTIAL_KEY_REQUIRED"] = "false"
             $startInfo.Environment["TOS_AUTOMATION_CHECKPOINT_SIGNING_KEY"] = Get-OrCreate-TosLocalAutomationCheckpointSigningKey -RepoRoot $Root
-            $startInfo.Environment["TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE"] = "true"
-            $startInfo.Environment["TOS_PROCESS_HISTORY_ARCHIVE_URL"] = ""
+            $processHistoryArchiveEnvironment = Read-TosLocalProcessHistoryArchiveEnvironment -Path (
+                Get-TosLocalProcessHistoryArchiveEnvironmentPath -RepoRoot $Root
+            )
+            Set-TosLocalProcessHistoryArchiveEnvironment `
+                -TargetEnvironment $startInfo.Environment `
+                -Values $processHistoryArchiveEnvironment
             $startInfo.Environment["TOS_EXCEL_SMART_ARCHIVE_MODE"] = "local"
             $startInfo.Environment["TOS_EXCEL_SMART_ARCHIVE_BASE_URL"] = ""
             $startInfo.Environment["TOS_FASTAPI_IDENTITY_MODE"] = "local"
@@ -966,6 +977,10 @@ function Invoke-LocalServiceStart {
     param([string]$Root)
 
     Assert-LocalConfiguration -Root $Root
+    $processHistoryArchiveEnvironment = Read-TosLocalProcessHistoryArchiveEnvironment -Path (
+        Get-TosLocalProcessHistoryArchiveEnvironmentPath -RepoRoot $Root
+    )
+    $processHistoryArchiveMode = Get-TosLocalProcessHistoryArchiveModeLabel -Values $processHistoryArchiveEnvironment
     $identityEnvironment = Read-PropertiesFile -Path (Join-Path $Root "tms-identity-service\.env")
     $useLocalSmtpSink = $null -eq (Get-ConfiguredDevelopmentSmtp -IdentityEnvironment $identityEnvironment -Root $Root)
     if ($EnableRunObserver) {
@@ -977,7 +992,7 @@ function Invoke-LocalServiceStart {
     }
     if ($ValidateConfigurationOnly) {
         $observerDescription = if ($EnableRunObserver) { " Optional Run Observer prerequisites also passed." } else { "" }
-        Write-Output "Local configuration validation passed; no services were started.$observerDescription"
+        Write-Output "Local configuration validation passed; no services were started. Process history archive mode: $processHistoryArchiveMode.$observerDescription"
         return
     }
 
@@ -1032,7 +1047,7 @@ function Invoke-LocalServiceStart {
 
     $smtpDescription = if ($useLocalSmtpSink) { "local SMTP sink 127.0.0.1:1025" } else { "private QQ SMTP development source" }
     $observerDescription = if ($EnableRunObserver) { ", Run Observer http://127.0.0.1:8090" } else { "" }
-    Write-Output "Local services are ready: $smtpDescription, identity http://127.0.0.1:8080$observerDescription, backend http://127.0.0.1:8000."
+    Write-Output "Local services are ready: $smtpDescription, identity http://127.0.0.1:8080$observerDescription, backend http://127.0.0.1:8000. Process history archive mode: $processHistoryArchiveMode."
     if ($states.identity -eq "external") {
         Write-Output "Identity is the validated external IntelliJ/JAR process and was not recorded as launcher-owned."
     }

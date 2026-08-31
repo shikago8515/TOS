@@ -7,6 +7,7 @@ Jane PRODUCTION 核对模块。
 """
 
 import copy
+import logging
 import os
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -17,12 +18,17 @@ from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
 
 from utils.excel_header_detection import (
+    HeaderDetectionError,
     locate_openpyxl_header,
     normalize_whitespace_header,
     scan_openpyxl_sheet_for_header,
 )
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
-from utils.file_utils import ensure_dir
+from utils.file_utils import build_generated_output_filename, ensure_dir, write_generated_output_atomically
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -182,7 +188,7 @@ class JaneBomCompareModule:
             season = self._normalize_text(ws["B3"].value)
             factory = self._parse_factory_code(ws["B5"].value)
             if not factory:
-                raise ValueError(f"{bom_filename} / {ws.title} 缺少 Factory")
+                raise PublicProcessingError(f"{bom_filename} / {ws.title} 缺少 Factory")
 
             article_columns: List[Tuple[int, str]] = []
             for column_index in range(1, ws.max_column + 1):
@@ -197,7 +203,7 @@ class JaneBomCompareModule:
                     article_columns.append((column_index, article))
 
             if not article_columns:
-                raise ValueError(f"{bom_filename} / {ws.title} 未识别到 Article/Color 列")
+                raise PublicProcessingError(f"{bom_filename} / {ws.title} 未识别到 Article/Color 列")
 
             rows: List[BomMaterial] = []
             seen: Set[Tuple[str, str, str]] = set()
@@ -885,6 +891,7 @@ class JaneBomCompareModule:
         production_path: str,
         bom_source: Union[str, os.PathLike, Sequence[str]],
         output_dir: str,
+        request_id: str = "",
     ) -> Dict[str, Any]:
         logs: List[str] = []
         try:
@@ -896,11 +903,9 @@ class JaneBomCompareModule:
                 bom_paths = list(bom_source)
 
             if not bom_paths:
-                return {
-                    "success": False,
-                    "message": "请上传 BOM汇总 文件" if is_summary_input else "请至少上传 1 个 BOM 文件",
-                    "logs": logs,
-                }
+                raise PublicProcessingError(
+                    "请上传 BOM汇总 文件" if is_summary_input else "请至少上传 1 个 BOM 文件"
+                )
 
             ensure_dir(output_dir)
             prepared_production_path = os.fspath(
@@ -934,11 +939,11 @@ class JaneBomCompareModule:
                 logs,
             )
             if not expected_by_key:
-                return {
-                    "success": False,
-                    "message": "未从 BOM汇总 中读取到可核对的面料" if is_summary_input else "未从 BOM 中读取到可核对的 MAIN COMPONENT 面料",
-                    "logs": logs,
-                }
+                raise PublicProcessingError(
+                    "未从 BOM汇总 中读取到可核对的面料"
+                    if is_summary_input
+                    else "未从 BOM 中读取到可核对的 MAIN COMPONENT 面料"
+                )
 
             groups = self._build_production_groups(production_ws, header_row, columns)
             mismatch_cell_count = 0
@@ -1016,9 +1021,11 @@ class JaneBomCompareModule:
                 inserted_rows,
             )
 
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = os.path.join(output_dir, f"production_compare_{timestamp}.xlsx")
-            production_wb.save(output_path)
+            output_path = os.path.join(
+                output_dir,
+                build_generated_output_filename("jane_production_compare", request_id),
+            )
+            write_generated_output_atomically(output_path, production_wb.save)
 
             return {
                 "success": True,
@@ -1035,10 +1042,18 @@ class JaneBomCompareModule:
                 "no_bom_key_count": no_bom_key_count,
                 "output_path": output_path,
             }
-        except Exception as exc:
-            logs.append(f"ERROR: {exc}")
+        except (PublicProcessingError, HeaderDetectionError) as exc:
+            public_error = str(exc)
             return {
                 "success": False,
-                "message": str(exc),
-                "logs": logs,
+                "message": public_error,
+                "logs": [public_error],
+                "public_error": public_error,
+            }
+        except Exception:
+            logger.exception("Jane PRODUCTION compare failed")
+            return {
+                "success": False,
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             }

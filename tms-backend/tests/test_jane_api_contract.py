@@ -15,6 +15,7 @@ if BACKEND_ROOT not in sys.path:
 
 import main  # noqa: E402
 from api import jane_api  # noqa: E402
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE  # noqa: E402
 
 
 class JaneApiContractTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class JaneApiContractTests(unittest.TestCase):
         ]:
             self.assertIn(key, properties)
 
-    def test_process_failure_keeps_legacy_response_shape(self) -> None:
+    def test_process_unknown_failure_keeps_shape_and_hides_internal_details(self) -> None:
         failure_result = {
             "success": False,
             "message": "Jane failed",
@@ -57,7 +58,10 @@ class JaneApiContractTests(unittest.TestCase):
             "working_count": 0,
         }
 
-        with patch.object(jane_api.jane_module, "process_reports", return_value=failure_result):
+        with patch.object(jane_api.jane_module, "process_reports", return_value=failure_result), patch.object(
+            jane_api,
+            "record_process_history_failure",
+        ) as record_failure:
             response = self.client.post(
                 "/api/jane/process",
                 files={
@@ -79,10 +83,41 @@ class JaneApiContractTests(unittest.TestCase):
             response.json(),
             {
                 "success": False,
-                "message": "Jane failed",
-                "logs": ["bad input"],
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
             },
         )
+        failure_call = record_failure.call_args.kwargs
+        self.assertEqual(failure_call["module_id"], "jane")
+        self.assertEqual(failure_call["message"], PROCESSING_ERROR_MESSAGE)
+        self.assertRegex(failure_call["request_id"], r"^[a-f0-9]{32}$")
+        self.assertGreaterEqual(failure_call["duration_ms"], 0)
+
+    def test_process_keeps_explicit_public_workbook_diagnostic(self) -> None:
+        public_error = "copy-of-tms.xlsx / Result Set 缺少必要列：PO Number"
+        failure_result = {
+            "success": False,
+            "message": "internal detail",
+            "logs": ["Traceback: internal detail"],
+            "public_error": public_error,
+        }
+
+        with patch.object(jane_api.jane_module, "process_reports", return_value=failure_result), patch.object(
+            jane_api,
+            "record_process_history_failure",
+        ) as record_failure:
+            response = self.client.post(
+                "/api/jane/process",
+                files={
+                    "tms_file": ("copy-of-tms.xlsx", BytesIO(b"tms"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                    "country_file": ("country.xlsx", BytesIO(b"country"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["message"], public_error)
+        self.assertEqual(response.json()["logs"], [public_error])
+        self.assertEqual(record_failure.call_args.kwargs["message"], public_error)
 
 
 if __name__ == "__main__":

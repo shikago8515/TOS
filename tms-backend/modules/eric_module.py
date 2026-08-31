@@ -8,13 +8,14 @@ Flow:
 3. Unpivot size columns into a normalized Final_Data sheet.
 """
 
+import logging
 import os
 from contextlib import redirect_stdout
-from datetime import datetime
 from io import StringIO
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
-from openpyxl import load_workbook
+from utils.file_utils import build_generated_output_filename, write_generated_output_atomically
+from utils.public_error_utils import PublicProcessingError, module_failure_payload
 
 from modules.eric_workbook_utils import (
     DATE_FORMAT,
@@ -61,6 +62,7 @@ from modules.eric_workbook_utils import (
 )
 from modules.eric_source_processing import (
     add_and_fill_columns,
+    process_file as process_eric_file,
     process_split,
     process_unpivot,
     read_final_data,
@@ -98,8 +100,10 @@ if TYPE_CHECKING:
     from openpyxl import Workbook
 
 
+logger = logging.getLogger(__name__)
 YTIC_DESTINATION_HEADERS = parser_destination_headers
 YTIC_SP_HEADERS = parser_sp_headers
+
 class EricModule:
     """Excel\u6570\u636e\u5904\u7406\u6574\u5408\u5de5\u5177-Eric."""
 
@@ -315,12 +319,15 @@ def _process_reconciliation(
     }
 
     ensure_dir(output_dir)
+    request_id = os.path.basename(os.path.normpath(output_dir)).rsplit("_", 1)[-1]
     buffer = StringIO()
     try:
         with redirect_stdout(buffer):
             final_result = self.process_file(pack_file, output_dir)
             if not final_result["success"] or not final_result["output_path"]:
-                raise ValueError(final_result["message"] or "Final_Data 生成失败")
+                if final_result.get("public_error"):
+                    raise PublicProcessingError(str(final_result["public_error"]))
+                raise RuntimeError("Final_Data generation failed")
 
             final_data = self.read_final_data(final_result["output_path"])
             ytic_data = self.extract_ytic_tables(ytic_file, final_data["quantity_map"])
@@ -352,17 +359,17 @@ def _process_reconciliation(
                 ["核对状态", "通过" if difference_count == 0 and po_difference_count == 0 else "存在差异"],
             ]
 
-            base_name = os.path.splitext(os.path.basename(pack_file))[0]
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_file = os.path.join(output_dir, f"{base_name}_eric_reconcile_{timestamp}.xlsx")
-            self.write_reconciliation_workbook(
-                output_file,
-                final_data,
-                ytic_data,
-                size_check_rows,
-                po_check_rows,
-                summary_rows,
+            output_file = os.path.join(
+                output_dir,
+                build_generated_output_filename("eric_reconciliation", request_id),
             )
+            def write_reconciliation(temporary_path: str) -> str:
+                return self.write_reconciliation_workbook(
+                    temporary_path, final_data, ytic_data,
+                    size_check_rows, po_check_rows, summary_rows,
+                )
+
+            write_generated_output_atomically(output_file, write_reconciliation)
 
             print(f"[4/4] 生成 Eric 核对诊断包: {output_file}")
             print(f"  Size_Check 总项: {len(size_check_rows)}")
@@ -380,49 +387,8 @@ def _process_reconciliation(
             "size_check_count": len(size_check_rows),
         })
     except Exception as exc:
-        result.update({
-            "success": False,
-            "message": f"Eric 最终核对失败：{exc}",
-            "logs": [line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
-        })
+        result.update(module_failure_payload(exc, logger=logger, log_message="Eric reconciliation failed"))
 
-    return result
-
-
-def _process_file(self: EricModule, input_file: str, output_dir: str) -> Dict[str, Any]:
-    result: Dict[str, Any] = {
-        "success": False, "message": "", "logs": [], "output_path": None, "row_count": 0,
-    }
-    ensure_dir(output_dir)
-    base_name = os.path.splitext(os.path.basename(input_file))[0]
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_prefix = os.path.join(output_dir, f"{base_name}_eric_{timestamp}")
-    step1 = f"{output_prefix}_step1.xlsx"
-    step2 = f"{output_prefix}_split.xlsx"
-    final = f"{output_prefix}_final.xlsx"
-
-    buffer = StringIO()
-    try:
-        with redirect_stdout(buffer):
-            self.add_and_fill_columns(input_file, step1)
-            self.process_split(step1, step2)
-            self.process_unpivot(step2, final)
-
-        row_count = 0
-        wb = load_workbook(final, read_only=True, data_only=True)
-        if "Final_Data" in wb.sheetnames:
-            row_count = max(wb["Final_Data"].max_row - 1, 0)
-        wb.close()
-        result.update(
-            success=True, message="Eric Excel 数据处理完成",
-            logs=[line for line in buffer.getvalue().splitlines() if line.strip()],
-            output_path=final, row_count=row_count,
-        )
-    except Exception as exc:
-        result.update(
-            success=False, message=f"Eric Excel 数据处理失败：{exc}",
-            logs=[line for line in buffer.getvalue().splitlines() if line.strip()] + [str(exc)],
-        )
     return result
 
 
@@ -447,4 +413,4 @@ EricModule.build_final_podd_by_po = _build_final_podd_by_po
 EricModule.build_destination_rows_for_reconciliation = _build_destination_rows_for_reconciliation
 EricModule.write_reconciliation_workbook = _write_reconciliation_workbook
 EricModule.process_reconciliation = _process_reconciliation
-EricModule.process_file = _process_file
+EricModule.process_file = process_eric_file

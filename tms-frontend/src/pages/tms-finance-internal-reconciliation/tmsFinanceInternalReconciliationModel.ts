@@ -1,4 +1,4 @@
-import type { ProcessSummaryItem } from '../../shared/process/processHistory'
+import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
 import type { TmsFinanceInternalReconciliationResponse } from './tmsFinanceInternalReconciliationApi'
 
 export const tmsFinanceInternalReconciliationModuleId =
@@ -65,7 +65,7 @@ export function buildTmsFinanceInternalReconciliationSummary(
     {
       label: '结果文件',
       value:
-        response.output_file || response.result_file
+        readProcessOutputFilename(response)
           ? '已生成'
           : response.success
             ? '可下载'

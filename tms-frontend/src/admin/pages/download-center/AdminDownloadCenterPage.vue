@@ -1,6 +1,6 @@
 <template>
   <div class="admin-download-center-page">
-    <DownloadCenterWorkspace :key="refreshKey" admin-mode backend-target="local" />
+    <DownloadCenterWorkspace :key="refreshKey" admin-mode backend-target="remote" />
 
     <el-tooltip v-if="!retentionDrawerVisible" content="文件自动清理" placement="right">
       <button

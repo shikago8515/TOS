@@ -20,10 +20,15 @@ from api import jessca_packing_goods_description_api  # noqa: E402
 
 
 class FakeJesscaPackingGoodsDescriptionModule:
-    def process_pdfs(self, packing_paths: list[str], output_dir: str) -> dict[str, Any]:
+    def process_pdfs(
+        self,
+        packing_paths: list[str],
+        output_dir: str,
+        request_id: str = "",
+    ) -> dict[str, Any]:
         assert len(packing_paths) == 2
         assert all(os.path.exists(path) for path in packing_paths)
-        output_path = Path(output_dir) / "fake_packing_goods_description.xlsx"
+        output_path = Path(output_dir) / f"fake_packing_goods_description_{request_id}.xlsx"
         workbook = openpyxl.Workbook()
         worksheet = workbook.active
         worksheet.title = "检测结果"

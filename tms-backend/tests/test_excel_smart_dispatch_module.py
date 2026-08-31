@@ -18,6 +18,7 @@ from modules.excel_smart_dispatch import (
     DetectionNotFoundError,
     DetectionUpload,
     ExcelSmartDispatchService,
+    PublicBusinessProcessingError,
 )
 from modules.excel_smart_dispatch.adapters import (
     InternalReconciliationAdapter,
@@ -30,6 +31,7 @@ from modules.excel_smart_dispatch.adapters import (
     SophiaTinaAdapter,
     WorkSalesAdapter,
 )
+from utils.public_error_utils import PublicProcessingError
 
 
 class FakeJaneAdapter:
@@ -62,6 +64,19 @@ class FakeJaneAdapter:
             "warnings": [],
             "logs": [f"处理完成：{output_path}"],
         }
+
+
+class PublicFailingJaneAdapter(FakeJaneAdapter):
+    def execute(
+        self,
+        files_by_role: dict[str, list[Path]],
+        parameters: dict[str, str],
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        raise PublicBusinessProcessingError(
+            "BULK Sales 文件 bad bulk.xlsx 的 BULK DATA Sheet "
+            "缺少字段：SALES INVOICE NUMBER"
+        )
 
 
 class ExcelSmartDispatchDetectionTests(unittest.TestCase):
@@ -970,6 +985,32 @@ class ExcelSmartDispatchDetectionTests(unittest.TestCase):
                 (Path(temp_dir) / "sessions" / detection["detection_id"]).exists()
             )
 
+    def test_dispatch_preserves_public_business_error_and_keeps_session_for_retry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = ExcelSmartDispatchService(
+                session_root=Path(temp_dir) / "sessions",
+                output_dir=Path(temp_dir) / "output",
+                adapters={"jane-outbound-compare": PublicFailingJaneAdapter()},
+            )
+            detection = service.detect_uploads(self._jane_uploads())
+
+            with self.assertRaises(PublicBusinessProcessingError) as context:
+                service.dispatch(
+                    detection_id=detection["detection_id"],
+                    module_id="jane-outbound-compare",
+                    role_assignments=self._role_assignments(
+                        self._candidate(detection, "jane-outbound-compare"),
+                    ),
+                    parameters={},
+                )
+
+            self.assertIn("SALES INVOICE NUMBER", context.exception.public_message)
+            self.assertTrue(
+                (Path(temp_dir) / "sessions" / detection["detection_id"]).exists()
+            )
+
     def test_delete_cannot_remove_session_during_dispatch_validation(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             adapter = FakeJaneAdapter()
@@ -1270,6 +1311,93 @@ class ExcelSmartDispatchDetectionTests(unittest.TestCase):
 
 
 class ExcelSmartDispatchAdapterTests(unittest.TestCase):
+    def test_sophia_adapter_preserves_explicit_public_file_read_failure(self) -> None:
+        module = MagicMock()
+        module.process_reports.return_value = {
+            "success": False,
+            "message": "TMS Price 文件读取失败",
+            "public_error": "TMS Price 文件读取失败",
+        }
+        with patch(
+            "modules.excel_smart_dispatch.adapters.SophiaTinaModule",
+            return_value=module,
+        ):
+            with self.assertRaises(PublicBusinessProcessingError) as context:
+                SophiaTinaAdapter().execute(
+                    {
+                        "tms_files": [Path("tms.xlsx")],
+                        "tms_price_files": [Path("tms-price.xlsx")],
+                        "price_files": [Path("price.xlsx")],
+                        "pack_files": [],
+                        "allocation_files": [],
+                        "shipment_method_files": [],
+                    },
+                    {},
+                    Path("output"),
+                )
+
+        self.assertEqual(
+            context.exception.public_message,
+            "TMS Price 文件读取失败",
+        )
+
+    def test_adapter_marks_safe_failure_message_as_public(self) -> None:
+        module = MagicMock()
+        module.process_files.return_value = {
+            "success": False,
+            "message": (
+                "BULK Sales 文件 bad bulk.xlsx 的 BULK DATA Sheet "
+                "缺少字段：SALES INVOICE NUMBER"
+            ),
+            "public_error": (
+                "BULK Sales 文件 bad bulk.xlsx 的 BULK DATA Sheet "
+                "缺少字段：SALES INVOICE NUMBER"
+            ),
+        }
+        with patch(
+            "modules.excel_smart_dispatch.adapters.TmsFinanceWorkSalesModule",
+            return_value=module,
+        ):
+            with self.assertRaises(PublicBusinessProcessingError) as context:
+                WorkSalesAdapter().execute(
+                    {
+                        "bulk_sales_file": [Path("bad bulk.xlsx")],
+                        "turnover_file": [Path("turnover.xlsx")],
+                    },
+                    {},
+                    Path("output"),
+                )
+
+        self.assertIn("bad bulk.xlsx", context.exception.public_message)
+        self.assertIn("BULK DATA", context.exception.public_message)
+        self.assertIn("SALES INVOICE NUMBER", context.exception.public_message)
+
+    def test_adapter_does_not_publish_unclassified_technical_failure(self) -> None:
+        module = MagicMock()
+        module.process_files.return_value = {
+            "success": False,
+            "message": (
+                "处理出错：Nested.from_tree() missing 1 required positional "
+                "argument: 'node'"
+            ),
+        }
+        with patch(
+            "modules.excel_smart_dispatch.adapters.TmsFinanceWorkSalesModule",
+            return_value=module,
+        ):
+            with self.assertRaises(BusinessProcessingError) as context:
+                WorkSalesAdapter().execute(
+                    {
+                        "bulk_sales_file": [Path("bad bulk.xlsx")],
+                        "turnover_file": [Path("turnover.xlsx")],
+                    },
+                    {},
+                    Path("output"),
+                )
+
+        self.assertNotIsInstance(context.exception, PublicBusinessProcessingError)
+        self.assertNotIn("Nested", str(context.exception))
+
     def test_sophia_adapter_maps_required_and_optional_roles(self) -> None:
         files = {
             "tms_files": [Path("tms.xlsx")],
@@ -1366,6 +1494,30 @@ class ExcelSmartDispatchAdapterTests(unittest.TestCase):
             turnover_path="turnover.xlsx",
             output_dir="output",
         )
+
+    def test_work_sales_adapter_preserves_safe_value_error(self) -> None:
+        module = MagicMock()
+        module.process_files.side_effect = PublicProcessingError(
+            "文件 bulk-sales.xls 的 BULK DATA Sheet 缺少必需字段："
+            "SALES INVOICE NUMBER"
+        )
+        with patch(
+            "modules.excel_smart_dispatch.adapters.TmsFinanceWorkSalesModule",
+            return_value=module,
+        ):
+            with self.assertRaises(PublicBusinessProcessingError) as context:
+                WorkSalesAdapter().execute(
+                    {
+                        "bulk_sales_file": [Path("bulk-sales.xls")],
+                        "turnover_file": [Path("turnover.xlsx")],
+                    },
+                    {},
+                    Path("output"),
+                )
+
+        self.assertIn("BULK Sales 导出表", context.exception.public_message)
+        self.assertIn("BULK DATA", context.exception.public_message)
+        self.assertIn("SALES INVOICE NUMBER", context.exception.public_message)
 
     def test_jane_adapter_maps_both_files(self) -> None:
         module = MagicMock()

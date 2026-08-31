@@ -1,3 +1,31 @@
+## [1.0.0-beta.3.196](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.195...v1.0.0-beta.3.196) (2026-08-29)
+
+### 问题修复
+
+* keep Beijing HTTP deploy passwordless ([c030de5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c030de5be5b69396550fdbfb43d37d396be2f458))
+
+## [1.0.0-beta.3.195](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.194...v1.0.0-beta.3.195) (2026-08-29)
+
+### 问题修复
+
+* finish interrupted workbook diagnostics and automation contracts ([3acb62d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3acb62d761728e9a308f113689940bc2dec27037))
+
+## [1.0.0-beta.3.194](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.193...v1.0.0-beta.3.194) (2026-08-29)
+
+### 新增功能
+
+* **automation:** 增加上传表格前置校验 ([f40d553](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f40d5538b7c611f13602b9cb2bc695cb5bf33d4d))
+* **automation:** 新增 Proceed with Request 独立链路 ([824e71f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/824e71fba150b281e54cbb69186746bf11eba454))
+
+### 问题修复
+
+* **automation:** 修复 PO 发票重试幂等性 ([d533fa4](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d533fa48eb21fe1fce679abbb6a41e937974718a))
+* **automation:** 按设备组校验裕泰发票号 ([c1d9bbd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c1d9bbd694665ee2ac908d5629688c6017a32577))
+* **automation:** 支持发票下载部分成功与失败项重试 ([6ab1367](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6ab1367a0ed4f659ee6eb4c5b596309369828e22))
+* **deploy:** 修复私有环境权限校验 ([3d4ca8a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3d4ca8a2d63ff80955367623d2f4a047e38c623f))
+* **home:** 补齐 Excel 处理统计与失败归档 ([30bfd54](http://172.16.48.208:3001/luenthai-ai/TOS/commit/30bfd54aa0637230e93fad15f5ddd567feaf9a4f))
+* **inspection-report:** 稳定长批次下载与归档 ([4e5400d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4e5400db8e3cac367b25b3aa6ecb87f56d3aaa9e))
+
 ## [1.0.0-beta.3.193](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.192...v1.0.0-beta.3.193) (2026-08-28)
 
 ### 问题修复

@@ -517,6 +517,108 @@ test('both identity launch paths inject the Java homepage datasource from privat
   )
 })
 
+test('local backend preserves validated private process history archive configuration', {
+  skip: process.platform !== 'win32',
+}, async (context) => {
+  const controlledRoot = await mkdtemp(join(tmpdir(), 'tos-process-history-config-'))
+  context.after(() => rm(controlledRoot, { recursive: true, force: true }))
+  const configurationDirectory = join(controlledRoot, '.tos-local', 'config')
+  await mkdir(configurationDirectory, { recursive: true })
+
+  const escapePowerShell = (value) => value.replaceAll("'", "''")
+  const privatePath = join(configurationDirectory, 'process-history-archive.env')
+  const readCommand = (path) => [
+    "$ErrorActionPreference = 'Stop'",
+    `. '${escapePowerShell(localSettingsPath)}'`,
+    `$values = Read-TosLocalProcessHistoryArchiveEnvironment -Path '${escapePowerShell(path)}'`,
+    '$startInfo = New-Object System.Diagnostics.ProcessStartInfo',
+    'Set-TosLocalProcessHistoryArchiveEnvironment -TargetEnvironment $startInfo.Environment -Values $values',
+    '$mode = Get-TosLocalProcessHistoryArchiveModeLabel -Values $values',
+    'Write-Output "$mode|$($startInfo.Environment.ContainsKey(\"TOS_PROCESS_HISTORY_ARCHIVE_URL\"))|$($startInfo.Environment[\"TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID\"])"',
+  ].join('; ')
+
+  const missing = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', readCommand(privatePath)],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        TOS_PROCESS_HISTORY_ARCHIVE_URL: 'https://ignored-process-environment.example/result-files',
+        TOS_PROCESS_HISTORY_ARCHIVE_TOKEN: 'ignored-process-environment-token',
+      },
+    },
+  )
+  assert.equal(missing.status, 0, missing.stderr)
+  assert.equal(missing.stdout.trim(), 'disabled|False|')
+  assert.doesNotMatch(
+    `${missing.stdout}${missing.stderr}`,
+    /ignored-process-environment/,
+  )
+
+  await writeFile(privatePath, [
+    'TOS_PROCESS_HISTORY_ARCHIVE_MODE=remote',
+    'TOS_PROCESS_HISTORY_ARCHIVE_URL=https://history.example.test/tos/desktop-api/api/process-history/result-files',
+    'TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID=local-development',
+    'TOS_PROCESS_HISTORY_ARCHIVE_TOKEN=test-only-private-archive-token',
+    '',
+  ].join('\n'))
+  const configured = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', readCommand(privatePath)],
+    { encoding: 'utf8' },
+  )
+  assert.equal(configured.status, 0, configured.stderr)
+  assert.equal(configured.stdout.trim(), 'remote|True|local-development')
+  assert.doesNotMatch(`${configured.stdout}${configured.stderr}`, /test-only-private-archive-token/)
+
+  await writeFile(privatePath, [
+    'TOS_PROCESS_HISTORY_ARCHIVE_MODE=remote',
+    'TOS_PROCESS_HISTORY_ARCHIVE_URL=http://history.example.test/api/process-history/result-files',
+    'TOS_PROCESS_HISTORY_ARCHIVE_WRITER_ID=local-development',
+    'TOS_PROCESS_HISTORY_ARCHIVE_TOKEN=must-not-leak',
+    '',
+  ].join('\n'))
+  const degraded = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', readCommand(privatePath)],
+    { encoding: 'utf8' },
+  )
+  assert.equal(degraded.status, 0, degraded.stderr)
+  assert.equal(
+    degraded.stdout.trim(),
+    'remote waiting_config (invalid private configuration ignored)|False|',
+  )
+  assert.doesNotMatch(`${degraded.stdout}${degraded.stderr}`, /must-not-leak|history\.example\.test/)
+
+  await writeFile(privatePath, [
+    'TOS_PROCESS_HISTORY_ARCHIVE_MODE=remote',
+    'this line is malformed and must not block startup',
+    'TOS_PROCESS_HISTORY_ARCHIVE_TOKEN=another-secret',
+    '',
+  ].join('\n'))
+  const malformed = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', readCommand(privatePath)],
+    { encoding: 'utf8' },
+  )
+  assert.equal(malformed.status, 0, malformed.stderr)
+  assert.equal(
+    malformed.stdout.trim(),
+    'remote waiting_config (invalid private configuration ignored)|False|',
+  )
+  assert.doesNotMatch(`${malformed.stdout}${malformed.stderr}`, /another-secret|malformed/)
+
+  const [launcher, localSettings] = await Promise.all([
+    readFile(launcherPath, 'utf8'),
+    readFile(localSettingsPath, 'utf8'),
+  ])
+  assert.match(localSettings, /process-history-archive\.env/)
+  assert.match(launcher, /Set-TosLocalProcessHistoryArchiveEnvironment/)
+  assert.match(launcher, /nameText -in \$script:TosProcessHistoryArchiveEnvironmentNames/)
+  assert.doesNotMatch(launcher, /TOS_PROCESS_HISTORY_ARCHIVE_URL"]\s*=\s*""/)
+})
+
 test('identity launchers validate private QQ SMTP without duplicating its credentials into process overrides', async () => {
   const [orchestratedSource, standaloneSource] = await Promise.all([
     readFile(launcherPath, 'utf8'),

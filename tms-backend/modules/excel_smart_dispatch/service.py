@@ -20,6 +20,7 @@ from modules.excel_smart_dispatch.errors import (
     DetectionBusyError,
     DetectionExpiredError,
     DetectionNotFoundError,
+    PublicBusinessProcessingError,
 )
 from modules.excel_smart_dispatch.models import (
     DetectionUpload,
@@ -245,6 +246,8 @@ class ExcelSmartDispatchService:
                     clean_parameters,
                     request_output_dir,
                 )
+            except PublicBusinessProcessingError:
+                raise
             except Exception as exc:
                 raise BusinessProcessingError("Excel 业务处理失败") from exc
             dispatch_ms = round((perf_counter() - dispatch_started_at) * 1000)

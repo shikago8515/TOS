@@ -217,6 +217,7 @@ import {
   downloadCurrentProcessResult,
   loadModuleHistory,
   readProcessHistoryMetadata,
+  readProcessOutputFilename,
   updateModuleHistoryRecord,
   type ProcessHistoryRecord,
   type ProcessSummaryItem,
@@ -599,7 +600,7 @@ async function dispatchBusiness(): Promise<void> {
     detectionCompleted.value = true
     detectionSessionActive.value = false
     success.value = response.success
-    resultFile.value = response.output_file
+    resultFile.value = readProcessOutputFilename(response)
     noticeTone.value = response.success ? 'success' : 'error'
     message.value = response.message
     archiveJobId.value = response.archive_job_id ?? ''
@@ -683,7 +684,7 @@ function recordHistory(
     durationMs,
     message: message.value,
     inputFiles: serializeConfirmedFiles(),
-    outputFile: response?.output_file ?? '',
+    outputFile: response?.output_file ?? metadata.resultFile?.filename ?? '',
     summary: summaryItems.value,
   })
   historyRecords.value = loadSmartHistory()

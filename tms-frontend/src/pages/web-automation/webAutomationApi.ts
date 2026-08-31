@@ -8,7 +8,8 @@ import {
   getBackendBaseUrl,
   openUrlAsBrowserDownload,
   postFormData,
-  readResponseMessage,
+  requestBackendBlob,
+  requestBackendFileDownload,
   requestBackendJson,
   type BackendTarget,
 } from '../../shared/api/backendClient'
@@ -552,7 +553,7 @@ export async function resolveAutomationHelperDownloadUrl(): Promise<string> {
 
 export async function openAutomationHelperDownload(): Promise<void> {
   const downloadUrl = await resolveAutomationHelperDownloadUrl()
-  openUrlAsBrowserDownload(downloadUrl, 'TOS-Automation-Helper-Setup.exe')
+  await openUrlAsBrowserDownload(downloadUrl, 'TOS-Automation-Helper-Setup.exe')
 }
 
 export async function resolveAutomationModuleManifestUrl(): Promise<string> {
@@ -916,34 +917,10 @@ export async function downloadAutomationTemplate(template: AutomationTemplate | 
     throw new Error('当前模块还没有配置 Excel 模板，请联系管理员上传模板后再下载。')
   }
 
-  const url = await buildAutomationTemplateDownloadUrl(template)
-  let response: Response
-  try {
-    response = await fetch(url, { method: 'GET' })
-  } catch (_error) {
-    throw new Error('无法连接后端服务，模板下载失败。请确认本地后端或服务器后端正在运行。')
-  }
-
-  const contentType = response.headers.get('content-type') || ''
-  if (!response.ok || isTemplateErrorContentType(contentType)) {
-    const rawText = await response.text().catch(() => '')
-    throw new Error(readTemplateDownloadErrorMessage(rawText, response.status, template.downloadPath))
-  }
-
-  const blob = await response.blob()
-  if (blob.size === 0) {
-    throw new Error('模板文件为空，请联系管理员重新上传模板。')
-  }
-
-  const objectUrl = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = objectUrl
-  anchor.rel = 'noopener'
-  anchor.download = readTemplateDownloadFilename(response, template)
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
-  URL.revokeObjectURL(objectUrl)
+  await requestBackendFileDownload(template.downloadPath, {
+    backendTarget: automationTemplateBackendTarget,
+    fallbackFilename: template.originalFilename || `${template.templateKey || 'template'}.xlsx`,
+  })
 }
 
 export async function createAutomationRunRecord(
@@ -1127,12 +1104,7 @@ export async function downloadAutomationCheckpointBatchSourceAsBase64(batch: Pac
   if (!downloadPath) {
     throw new Error('该断点批次没有源 Excel 文件，无法继续。')
   }
-  const url = await buildBackendDownloadUrl(downloadPath, 'default', options.backendBaseUrl)
-  const response = await fetch(url)
-  if (!response.ok) {
-    throw new Error(`批次源 Excel 下载失败：HTTP ${response.status}`)
-  }
-  const blob = await response.blob()
+  const blob = await requestBackendBlob(downloadPath, 'default', options.backendBaseUrl)
   const fileBase64 = await blobToBase64(blob)
   return {
     fileName: batch.sourceFile?.originalFilename || batch.sourceFileName || 'packing-list.xlsx',
@@ -1267,29 +1239,10 @@ export async function downloadAutomationStoredFile(file: AutomationStoredFileDow
   if (!downloadPath) {
     throw new Error('文件下载地址不存在，请刷新批次后再试。')
   }
-  const url = await buildBackendDownloadUrl(downloadPath, 'default', options.backendBaseUrl)
-  let response: Response
-  try {
-    response = await fetch(url, { method: 'GET' })
-  } catch (_error) {
-    throw new Error('无法连接后端服务，文件下载失败。请确认本地后端或服务器后端正在运行。')
-  }
-
-  if (!response.ok) {
-    const rawText = await response.text().catch(() => '')
-    throw new Error(readAutomationRunFileDownloadErrorMessage(rawText, response.status, downloadPath))
-  }
-
-  const blob = await response.blob()
-  const objectUrl = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = objectUrl
-  anchor.rel = 'noopener'
-  anchor.download = readAutomationStoredFileDownloadFilename(response, file)
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
-  URL.revokeObjectURL(objectUrl)
+  await requestBackendFileDownload(downloadPath, {
+    baseUrl: options.backendBaseUrl,
+    fallbackFilename: file.originalFilename || file.fileRole || `automation-file-${file.id || Date.now()}`,
+  })
 }
 
 export async function probeLocalAutomationLauncherHealth(): Promise<boolean> {
@@ -1348,115 +1301,6 @@ async function fetchLocalAutomationLauncherHealth(): Promise<LocalAutomationLaun
   } catch {
     return null
   }
-}
-
-function isTemplateErrorContentType(contentType: string): boolean {
-  const normalized = contentType.toLowerCase()
-  return normalized.includes('application/json')
-    || normalized.includes('text/html')
-    || normalized.includes('text/plain')
-}
-
-function readTemplateDownloadErrorMessage(rawText: string, status: number, path: string): string {
-  const trimmed = String(rawText || '').trim()
-  if (trimmed) {
-    try {
-      const payload = JSON.parse(trimmed) as unknown
-      const apiMessage = readResponseMessage(payload, { status, path })
-      if (apiMessage) {
-        return apiMessage
-      }
-    } catch {
-      // Fall through and show a short plain-text preview.
-    }
-  }
-
-  if (status === 404) {
-    return '当前模块的 Excel 模板未配置，或模板文件已经从 MinIO 删除，请联系管理员重新上传模板。'
-  }
-
-  if (status >= 500) {
-    return '模板文件暂时无法下载，可能是 MinIO 文件缺失或后端存储连接异常，请联系管理员检查模板配置。'
-  }
-
-  const plainText = trimmed
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160)
-  return plainText
-    ? `模板下载失败：${plainText}`
-    : `模板下载失败（HTTP ${status || '未知'}）。`
-}
-
-function readTemplateDownloadFilename(response: Response, template: AutomationTemplate): string {
-  const disposition = response.headers.get('content-disposition') || ''
-  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim())
-    } catch {
-      return utf8Match[1].trim()
-    }
-  }
-
-  const asciiMatch = disposition.match(/filename="?([^";]+)"?/i)
-  if (asciiMatch?.[1]) {
-    return asciiMatch[1].trim()
-  }
-
-  return template.originalFilename || `${template.templateKey || 'template'}.xlsx`
-}
-
-function readAutomationRunFileDownloadErrorMessage(rawText: string, status: number, path: string): string {
-  const trimmed = String(rawText || '').trim()
-  if (trimmed) {
-    try {
-      const payload = JSON.parse(trimmed) as unknown
-      const apiMessage = readResponseMessage(payload, { status, path })
-      if (apiMessage) {
-        return apiMessage
-      }
-    } catch {
-      // Fall through and show a short plain-text preview.
-    }
-  }
-
-  if (status === 404) {
-    return '执行文件不存在，或文件已经从 MinIO 删除，请联系管理员检查归档记录。'
-  }
-
-  if (status >= 500) {
-    return '执行文件暂时无法下载，请联系管理员检查 MinIO 存储连接。'
-  }
-
-  const plainText = trimmed
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160)
-  return plainText
-    ? `执行文件下载失败：${plainText}`
-    : `执行文件下载失败（HTTP ${status || '未知'}）。`
-}
-
-function readAutomationStoredFileDownloadFilename(response: Response, file: AutomationStoredFileDownloadRef): string {
-  const disposition = response.headers.get('content-disposition') || ''
-  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim())
-    } catch {
-      return utf8Match[1].trim()
-    }
-  }
-
-  const asciiMatch = disposition.match(/filename="?([^";]+)"?/i)
-  if (asciiMatch?.[1]) {
-    return asciiMatch[1].trim()
-  }
-
-  return file.originalFilename || file.fileRole || `automation-file-${file.id || Date.now()}`
 }
 
 async function probeAutomationHelperUpdatePanel(): Promise<'available' | 'unsupported' | 'not-running'> {

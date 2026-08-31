@@ -83,6 +83,7 @@ class ExcelTemplateMapperModuleTests(unittest.TestCase):
 
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
             sheet = workbook["Template"]
+            workbook.close()
 
         self.assertTrue(result["output_path"].endswith(".xlsx"))
         self.assertEqual(result["source_row_count"], 2)

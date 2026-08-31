@@ -69,7 +69,7 @@ import { buildJesscaSummary, jesscaModuleId, jesscaModuleName } from './jesscaMo
 
 const invoiceFiles = ref<File[]>([])
 const referenceFiles = ref<File[]>([])
-const tcInvoiceFiles = ref<File[]>([])
+const supportingPdfFiles = ref<File[]>([])
 const processing = ref(false)
 const progress = ref(0)
 const message = ref('')
@@ -115,9 +115,9 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
   {
-    id: 'tc-invoice',
-    label: 'TC INV PDF（可多选）',
-    files: tcInvoiceFiles.value,
+    id: 'supporting-pdf',
+    label: 'TC INV / Packing List PDF（可多选）',
+    files: supportingPdfFiles.value,
     multiple: true,
     required: false,
     accept: '.pdf',
@@ -131,7 +131,7 @@ const readyGroupCount = computed(
   () => fileGroups.value.filter((group) => group.required && group.files.length > 0).length,
 )
 const totalSelectedCount = computed(
-  () => invoiceFiles.value.length + referenceFiles.value.length + tcInvoiceFiles.value.length,
+  () => invoiceFiles.value.length + referenceFiles.value.length + supportingPdfFiles.value.length,
 )
 
 const pageStats = computed<ExcelPageStat[]>(() => [
@@ -201,8 +201,8 @@ function updateUploadFiles(fieldId: string, files: File[]): void {
     return
   }
 
-  if (fieldId === 'tc-invoice') {
-    tcInvoiceFiles.value = files
+  if (fieldId === 'supporting-pdf') {
+    supportingPdfFiles.value = files
   }
 }
 
@@ -231,7 +231,7 @@ async function startProcess(): Promise<void> {
       {
         invoiceFiles: invoiceFiles.value,
         referenceFile: referenceFiles.value[0],
-        tcInvoiceFiles: tcInvoiceFiles.value,
+        supportingPdfFiles: supportingPdfFiles.value,
       },
       (nextProgress) => {
         progress.value = nextProgress
@@ -242,7 +242,11 @@ async function startProcess(): Promise<void> {
     resultFile.value = readProcessOutputFilename(response)
     messageTone.value = response.success ? 'success' : 'error'
     message.value = response.error ? `${response.message} - ${response.error}` : response.message
-    summaryItems.value = buildJesscaSummary(response, invoiceFiles.value.length, tcInvoiceFiles.value.length)
+    summaryItems.value = buildJesscaSummary(
+      response,
+      invoiceFiles.value.length,
+      supportingPdfFiles.value.length,
+    )
     recordHistory({
       status: response.success ? 'success' : 'error',
       startedAt,
@@ -286,7 +290,7 @@ async function downloadResult(): Promise<void> {
 function resetForm(): void {
   invoiceFiles.value = []
   referenceFiles.value = []
-  tcInvoiceFiles.value = []
+  supportingPdfFiles.value = []
   processing.value = false
   progress.value = 0
   message.value = ''

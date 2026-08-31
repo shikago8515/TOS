@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import tempfile
@@ -18,8 +19,12 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
-from utils.file_utils import ensure_dir
+from utils.file_utils import build_generated_output_filename, ensure_dir, write_generated_output_atomically
+from utils.public_error_utils import PROCESSING_ERROR_MESSAGE, PublicProcessingError
 from modules.jane_workbook_compare_module import JaneWorkbookCompareModule
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -129,7 +134,7 @@ class JaneFinishedGoodsMergeModule:
         try:
             return datetime.strptime(order_date.strip(), "%Y-%m-%d").date()
         except ValueError as exc:
-            raise ValueError("下单日期格式必须为 YYYY-MM-DD") from exc
+            raise PublicProcessingError("下单日期格式必须为 YYYY-MM-DD") from exc
 
     @staticmethod
     def _order_label(value: date) -> str:
@@ -295,7 +300,7 @@ class JaneFinishedGoodsMergeModule:
     def _require_header_column(cls, ws, header: str | tuple[str, ...]) -> int:
         column_index = cls._find_header_column(ws, header)
         if column_index is None:
-            raise ValueError(
+            raise PublicProcessingError(
                 f"{cls._worksheet_context(ws)} 缺少必要列：{cls._format_header_candidates(header)}；"
                 f"当前第1行列：{cls._header_preview(ws)}"
             )
@@ -368,7 +373,7 @@ class JaneFinishedGoodsMergeModule:
     def _category_column(self, ws) -> int:
         column_index = self._find_category_column(ws)
         if column_index is None:
-            raise ValueError(
+            raise PublicProcessingError(
                 f"{self._worksheet_context(ws)} 缺少必要列：{self._format_header_candidates(self.CATEGORY_HEADERS)}；"
                 f"当前第1行列：{self._header_preview(ws)}"
             )
@@ -1365,6 +1370,7 @@ class JaneFinishedGoodsMergeModule:
         new_order_path: str,
         output_dir: str,
         order_date: str | None = None,
+        request_id: str = "",
     ) -> dict[str, Any]:
         logs: list[str] = []
         try:
@@ -1467,12 +1473,14 @@ class JaneFinishedGoodsMergeModule:
                     f"重复键 {comparison_stats.duplicate_key_count}"
                 )
 
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                output_path = os.path.join(output_dir, f"jane_finished_goods_merge_{timestamp}.xlsx")
+                output_path = os.path.join(
+                    output_dir,
+                    build_generated_output_filename("jane_finished_goods_merge", request_id),
+                )
                 original_wb.calculation.calcMode = "auto"
                 original_wb.calculation.fullCalcOnLoad = True
                 original_wb.calculation.forceFullCalc = True
-                original_wb.save(output_path)
+                write_generated_output_atomically(output_path, original_wb.save)
 
             duplicate_count = len({issue.po_number for issue in context.duplicate_issues})
             message = "Jane 成品表合并完成"
@@ -1489,12 +1497,26 @@ class JaneFinishedGoodsMergeModule:
                 "duplicate_po_count": duplicate_count,
                 "error_count": len(context.duplicate_issues),
             }
-        except Exception as exc:
-            logs.append(f"ERROR: {exc}")
+        except PublicProcessingError as exc:
+            public_error = str(exc)
             return {
                 "success": False,
-                "message": str(exc),
-                "logs": logs,
+                "message": public_error,
+                "logs": [public_error],
+                "public_error": public_error,
+                "output_path": None,
+                "merged_sheet_count": 0,
+                "appended_row_count": 0,
+                "new_sheet_count": 0,
+                "duplicate_po_count": 0,
+                "error_count": 0,
+            }
+        except Exception:
+            logger.exception("Jane finished goods merge failed")
+            return {
+                "success": False,
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [PROCESSING_ERROR_MESSAGE],
                 "output_path": None,
                 "merged_sheet_count": 0,
                 "appended_row_count": 0,

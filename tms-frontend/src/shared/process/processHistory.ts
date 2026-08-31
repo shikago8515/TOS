@@ -6,6 +6,15 @@ import {
 } from '../api/backendClient'
 
 export type ProcessHistoryStatus = 'success' | 'error'
+export type ProcessHistoryArchiveStatus =
+  | 'disabled'
+  | 'queued'
+  | 'processing'
+  | 'retry_wait'
+  | 'waiting_config'
+  | 'completed'
+  | 'partial_failed'
+  | 'failed'
 
 export interface ProcessSummaryItem {
   label: string
@@ -35,6 +44,9 @@ export interface ProcessHistoryRecord {
   resultFile?: ProcessHistoryResultFile
   resultDownloadPath?: string
   resultDownloadBackendTarget?: BackendTarget
+  archiveJobId?: string
+  archiveStatus?: ProcessHistoryArchiveStatus
+  archiveMessage?: string
   historyWarnings?: string[]
   summary: ProcessSummaryItem[]
   createdAt: string
@@ -48,6 +60,7 @@ export type AppendProcessHistoryRecord = Omit<ProcessHistoryRecord, 'createdAt' 
 
 const storagePrefix = 'tos.process-history.'
 const processHistoryPath = '/api/process-history/records'
+export const processHistoryCacheWarningEventName = 'tos:process-history-cache-warning'
 
 export interface ProcessHistoryListParams {
   moduleIds?: string[]
@@ -92,14 +105,17 @@ interface ProcessHistorySaveResponse {
 
 export function readProcessHistoryMetadata(
   payload: BackendProcessHistoryMetadata,
-): Partial<Pick<ProcessHistoryRecord, 'id' | 'resultDownloadPath' | 'resultDownloadBackendTarget' | 'resultFile' | 'historyWarnings'>> {
-  const metadata: Partial<Pick<ProcessHistoryRecord, 'id' | 'resultDownloadPath' | 'resultDownloadBackendTarget' | 'resultFile' | 'historyWarnings'>> = {}
+): Partial<Pick<ProcessHistoryRecord, 'id' | 'resultDownloadPath' | 'resultDownloadBackendTarget' | 'resultFile' | 'archiveJobId' | 'archiveStatus' | 'archiveMessage' | 'historyWarnings'>> {
+  const metadata: Partial<Pick<ProcessHistoryRecord, 'id' | 'resultDownloadPath' | 'resultDownloadBackendTarget' | 'resultFile' | 'archiveJobId' | 'archiveStatus' | 'archiveMessage' | 'historyWarnings'>> = {}
   const source = isObjectRecord(payload) ? payload : {}
   const historyId = typeof source.history_id === 'string' ? source.history_id.trim() : ''
   const resultDownloadPath = typeof source.result_download_path === 'string'
     ? source.result_download_path.trim()
     : ''
   const resultDownloadBackendTarget = readBackendTarget(source.result_download_backend_target)
+  const archiveJobId = readString(source.archive_job_id)
+  const archiveStatus = readArchiveStatus(source.archive_status)
+  const archiveMessage = readString(source.archive_message)
   const historyWarnings = Array.isArray(source.history_warnings)
     ? source.history_warnings
         .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -115,6 +131,15 @@ export function readProcessHistoryMetadata(
   }
   if (resultDownloadBackendTarget) {
     metadata.resultDownloadBackendTarget = resultDownloadBackendTarget
+  }
+  if (archiveJobId) {
+    metadata.archiveJobId = archiveJobId
+  }
+  if (archiveStatus) {
+    metadata.archiveStatus = archiveStatus
+  }
+  if (archiveMessage) {
+    metadata.archiveMessage = archiveMessage
   }
   if (historyWarnings.length > 0) {
     metadata.historyWarnings = historyWarnings
@@ -153,6 +178,22 @@ function readProcessResultFilename(value: unknown): string {
 
 function readBackendTarget(value: unknown): BackendTarget | undefined {
   if (value === 'default' || value === 'local' || value === 'remote') {
+    return value
+  }
+  return undefined
+}
+
+function readArchiveStatus(value: unknown): ProcessHistoryArchiveStatus | undefined {
+  if (
+    value === 'disabled'
+    || value === 'queued'
+    || value === 'processing'
+    || value === 'retry_wait'
+    || value === 'waiting_config'
+    || value === 'completed'
+    || value === 'partial_failed'
+    || value === 'failed'
+  ) {
     return value
   }
   return undefined
@@ -282,6 +323,9 @@ function normalizeProcessHistoryRecord(value: unknown): ProcessHistoryRecord | n
   const resultDownloadPath = readString(value.resultDownloadPath)
   const resultFile = readResultFile(value.resultFile, resultDownloadPath)
   const resultDownloadBackendTarget = readBackendTarget(value.resultDownloadBackendTarget)
+  const archiveJobId = readOptionalNonEmptyString(value.archiveJobId)
+  const archiveStatus = readArchiveStatus(value.archiveStatus)
+  const archiveMessage = readOptionalNonEmptyString(value.archiveMessage)
   const personId = readOptionalNonEmptyString(value.personId)
   const outputFile = readOutputFile(value.outputFile)
   const historyWarnings = readStringList(value.historyWarnings)
@@ -300,6 +344,9 @@ function normalizeProcessHistoryRecord(value: unknown): ProcessHistoryRecord | n
       ? { resultDownloadPath: resultDownloadPath || resultFile?.downloadPath }
       : {}),
     ...(resultDownloadBackendTarget ? { resultDownloadBackendTarget } : {}),
+    ...(archiveJobId ? { archiveJobId } : {}),
+    ...(archiveStatus ? { archiveStatus } : {}),
+    ...(archiveMessage ? { archiveMessage } : {}),
     ...(historyWarnings.length > 0 ? { historyWarnings } : {}),
     summary: readSummaryItems(value.summary),
     createdAt: readString(value.createdAt),
@@ -318,7 +365,7 @@ function normalizeProcessHistoryRecords(value: unknown): ProcessHistoryRecord[] 
 }
 
 export function loadModuleHistory(moduleId: string): ProcessHistoryRecord[] {
-  const raw = window.localStorage.getItem(storagePrefix + moduleId)
+  const raw = readLocalStorageItem(storagePrefix + moduleId)
 
   if (!raw) {
     return []
@@ -327,7 +374,8 @@ export function loadModuleHistory(moduleId: string): ProcessHistoryRecord[] {
   try {
     const parsed = JSON.parse(raw)
     return normalizeProcessHistoryRecords(parsed)
-  } catch {
+  } catch (error) {
+    emitProcessHistoryCacheWarning('parse', error)
     return []
   }
 }
@@ -337,7 +385,7 @@ export function appendModuleHistory(
 ): ProcessHistoryRecord[] {
   const nextRecord: ProcessHistoryRecord = {
     ...record,
-    id: record.id || `${record.moduleId}-${Date.now()}`,
+    id: record.id || createProcessHistoryRecordId(record.moduleId),
     createdAt: new Date().toISOString(),
   }
   const normalizedRecord = normalizeProcessHistoryRecord(nextRecord)
@@ -347,7 +395,7 @@ export function appendModuleHistory(
   }
 
   const records = [normalizedRecord, ...loadModuleHistory(normalizedRecord.moduleId)].slice(0, 20)
-  window.localStorage.setItem(storagePrefix + normalizedRecord.moduleId, JSON.stringify(records))
+  writeLocalStorageItem(storagePrefix + normalizedRecord.moduleId, records)
   void persistProcessHistoryRecord(normalizedRecord).catch(() => {
     // Local history is still useful when the backend or remote MySQL is temporarily unavailable.
   })
@@ -377,18 +425,39 @@ export function updateModuleHistoryRecord(
   }
   const nextRecords = [...records]
   nextRecords[recordIndex] = updatedRecord
-  window.localStorage.setItem(storagePrefix + moduleId, JSON.stringify(nextRecords))
+  writeLocalStorageItem(storagePrefix + moduleId, nextRecords)
+  void persistProcessHistoryRecord(updatedRecord).catch(() => {
+    // 本机缓存更新不依赖远端历史服务，归档恢复后会由服务器记录覆盖。
+  })
   return nextRecords
 }
 
 export function clearModuleHistory(moduleId: string): void {
-  window.localStorage.removeItem(storagePrefix + moduleId)
+  removeLocalStorageItem(storagePrefix + moduleId)
 }
 
 export async function fetchPersistedProcessHistoryRecords(
   params: ProcessHistoryListParams = {},
 ): Promise<ProcessHistoryRecord[]> {
   return (await fetchPersistedProcessHistoryRecordPage(params)).records
+}
+
+export async function fetchPersistedProcessHistoryRecord(
+  recordId: string,
+  backendTarget?: BackendTarget,
+): Promise<ProcessHistoryRecord | null> {
+  const normalizedRecordId = recordId.trim()
+  if (!normalizedRecordId || normalizedRecordId.length > 128) {
+    return null
+  }
+  const payload = await requestBackendJson<ProcessHistorySaveResponse>({
+    path: `${processHistoryPath}/${encodeURIComponent(normalizedRecordId)}`,
+    backendTarget,
+  })
+  return attachProcessHistoryBackendTarget(
+    normalizeProcessHistoryRecord(payload.record),
+    readBackendTarget(backendTarget),
+  )
 }
 
 export async function fetchPersistedProcessHistoryRecordPage(
@@ -427,31 +496,41 @@ export async function fetchPersistedProcessHistoryRecordPage(
     backendTarget: params.backendTarget,
   })
   const requestedBackendTarget = readBackendTarget(params.backendTarget)
-  const records = normalizeProcessHistoryRecords(payload.records).map((record) => {
-    if (
-      !record.resultDownloadPath
-      || record.resultDownloadBackendTarget
-      || !requestedBackendTarget
-      || requestedBackendTarget === 'default'
-    ) {
-      return record
-    }
-
-    // 历史接口返回相对下载路径时，必须保留本次查询的后端来源；否则远程记录
-    // 会按默认 local 目标下载，碰到同 ID 文件时会发生结果串档。
-    return {
-      ...record,
-      resultDownloadBackendTarget: requestedBackendTarget,
-    }
-  })
+  const records = normalizeProcessHistoryRecords(payload.records)
+    .map((record) => attachProcessHistoryBackendTarget(record, requestedBackendTarget))
+    .filter((record): record is ProcessHistoryRecord => Boolean(record))
   const pagination = payload.pagination || {}
+  const page = readPositiveInteger(pagination.page, readPositiveInteger(params.page, 1))
+  const pageSize = readPositiveInteger(pagination.pageSize, readPositiveInteger(params.pageSize, 80))
   return {
     records,
     pagination: {
-      page: Number(pagination.page || params.page || 1),
-      pageSize: Number(pagination.pageSize || params.pageSize || 80),
-      total: Number(pagination.total || records.length),
+      page,
+      pageSize,
+      total: readNonNegativeInteger(pagination.total, records.length),
     },
+  }
+}
+
+function attachProcessHistoryBackendTarget(
+  record: ProcessHistoryRecord | null,
+  requestedBackendTarget?: BackendTarget,
+): ProcessHistoryRecord | null {
+  if (
+    !record
+    || !record.resultDownloadPath
+    || record.resultDownloadBackendTarget
+    || !requestedBackendTarget
+    || requestedBackendTarget === 'default'
+  ) {
+    return record
+  }
+
+  // 历史接口返回相对下载路径时，必须保留本次查询的后端来源；否则远程记录
+  // 会按默认 local 目标下载，碰到同 ID 文件时会发生结果串档。
+  return {
+    ...record,
+    resultDownloadBackendTarget: requestedBackendTarget,
   }
 }
 
@@ -518,7 +597,7 @@ export async function buildProcessHistoryResultDownloadUrl(
 }
 
 function resolveProcessHistoryBackendTarget(target?: BackendTarget): BackendTarget {
-  return target === 'remote' ? 'remote' : 'default'
+  return target ?? 'default'
 }
 
 export async function downloadProcessHistoryResult(record: ProcessHistoryRecord): Promise<void> {
@@ -527,4 +606,80 @@ export async function downloadProcessHistoryResult(record: ProcessHistoryRecord)
     downloadUrl,
     record.resultFile?.filename || record.outputFile || 'process-result.xlsx',
   )
+}
+
+function createProcessHistoryRecordId(moduleId: string): string {
+  const randomId = globalThis.crypto?.randomUUID?.()
+    || `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return `${moduleId}-${randomId}`
+}
+
+function readBrowserStorage(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch (error) {
+    emitProcessHistoryCacheWarning('access', error)
+    return null
+  }
+}
+
+function readLocalStorageItem(key: string): string | null {
+  try {
+    return readBrowserStorage()?.getItem(key) ?? null
+  } catch (error) {
+    emitProcessHistoryCacheWarning('read', error)
+    return null
+  }
+}
+
+function writeLocalStorageItem(key: string, value: unknown): void {
+  try {
+    readBrowserStorage()?.setItem(key, JSON.stringify(value))
+  } catch (error) {
+    emitProcessHistoryCacheWarning('write', error)
+  }
+}
+
+function removeLocalStorageItem(key: string): void {
+  try {
+    readBrowserStorage()?.removeItem(key)
+  } catch (error) {
+    emitProcessHistoryCacheWarning('clear', error)
+  }
+}
+
+function emitProcessHistoryCacheWarning(operation: string, error: unknown): void {
+  if (
+    typeof window === 'undefined'
+    || typeof window.dispatchEvent !== 'function'
+    || typeof CustomEvent === 'undefined'
+  ) return
+  window.dispatchEvent(new CustomEvent(processHistoryCacheWarningEventName, {
+    detail: {
+      operation,
+      issueCode: readStorageIssueCode(error),
+    },
+  }))
+}
+
+function readStorageIssueCode(error: unknown): string {
+  const errorName = error instanceof Error ? error.name : ''
+  if (errorName === 'SecurityError') return 'storage_security_error'
+  if (errorName === 'QuotaExceededError') return 'storage_quota_exceeded'
+  if (errorName === 'SyntaxError') return 'storage_invalid_json'
+  return 'storage_unavailable'
+}
+
+function readPositiveInteger(value: unknown, fallback: number): number {
+  const numberValue = Number(value)
+  return Number.isFinite(numberValue) && numberValue >= 1
+    ? Math.trunc(numberValue)
+    : fallback
+}
+
+function readNonNegativeInteger(value: unknown, fallback: number): number {
+  const numberValue = Number(value)
+  return Number.isFinite(numberValue) && numberValue >= 0
+    ? Math.trunc(numberValue)
+    : fallback
 }
