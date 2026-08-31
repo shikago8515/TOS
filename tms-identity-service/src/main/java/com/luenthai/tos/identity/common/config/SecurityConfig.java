@@ -133,7 +133,7 @@ public class SecurityConfig {
                                 "/api/v1/device-pairings/authorization",
                                 "/api/v1/device-pairings/approve",
                                 "/api/v1/device-pairings/reject"
-                        ).hasAuthority(PermissionCode.DEVICE_SELF_MANAGE)
+                        ).authenticated()
                         .requestMatchers(
                                 "/api/v1/navigation/cloud-drive",
                                 "/api/v1/navigation/cloud-drive/**"

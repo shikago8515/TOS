@@ -15,9 +15,19 @@ const pairingPageSource = readFileSync(
   fileURLToPath(new URL('../device-pairing/DevicePairingPage.vue', import.meta.url)),
   'utf8',
 )
+const profilePageSource = readFileSync(
+  fileURLToPath(new URL('./ProfilePage.vue', import.meta.url)),
+  'utf8',
+)
+const routerSource = readFileSync(
+  fileURLToPath(new URL('../../app/router.ts', import.meta.url)),
+  'utf8',
+)
 
 describe('optional trusted helper onboarding', () => {
   it('keeps the personal profile as the primary three-step onboarding entry', () => {
+    expect(profilePageSource).toContain('<ProfileTrustedDevicesPanel />')
+    expect(profilePageSource).not.toContain('canManageTrustedDevices')
     expect(profilePanelSource).toContain('启动小助手')
     expect(profilePanelSource).toContain('发起连接')
     expect(profilePanelSource).toContain('确认设备')
@@ -30,6 +40,7 @@ describe('optional trusted helper onboarding', () => {
     expect(profilePanelSource).toContain("pairingMessage.value = error instanceof Error")
     expect(profilePanelSource).toContain('? error.message')
     expect(pairingPageSource).toContain("router.push({ name: 'personal-profile' })")
+    expect(routerSource).toMatch(/[\s\S]*path: '\/settings\/devices\/pair'[\s\S]*authenticatedOnly: true/)
   })
 
   it('shows the current device without offering a second active binding', () => {

@@ -4,7 +4,6 @@ import com.luenthai.tos.identity.audit.model.AuditContext;
 import com.luenthai.tos.identity.audit.service.AuditService;
 import com.luenthai.tos.identity.common.error.BusinessException;
 import com.luenthai.tos.identity.common.error.ErrorCode;
-import com.luenthai.tos.identity.common.model.PermissionCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
 import com.luenthai.tos.identity.device.dto.DevicePairingAuthorizationRequest;
 import com.luenthai.tos.identity.device.dto.DevicePairingAuthorizationResponse;
@@ -100,7 +99,6 @@ public class DevicePairingService {
             IdentityPrincipal principal,
             DevicePairingAuthorizationRequest request
     ) {
-        requireDeviceManage(principal);
         String normalizedCode = normalizeUserCode(request.userCode());
         DevicePairingRecord pairing = deviceMapper.selectPairingByUserCode(
                 cryptography.hashSecret(normalizedCode)
@@ -116,7 +114,6 @@ public class DevicePairingService {
             DevicePairingAuthorizationRequest request,
             AuditContext context
     ) {
-        requireDeviceManage(principal);
         String normalizedCode = normalizeUserCode(request.userCode());
         Instant now = Instant.now();
         DevicePairingRecord pairing = deviceMapper.selectPairingByUserCodeForUpdate(
@@ -153,7 +150,6 @@ public class DevicePairingService {
             DevicePairingAuthorizationRequest request,
             AuditContext context
     ) {
-        requireDeviceManage(principal);
         String normalizedCode = normalizeUserCode(request.userCode());
         Instant now = Instant.now();
         DevicePairingRecord pairing = deviceMapper.selectPairingByUserCodeForUpdate(
@@ -285,9 +281,4 @@ public class DevicePairingService {
         );
     }
 
-    private void requireDeviceManage(IdentityPrincipal principal) {
-        if (!principal.hasPermission(PermissionCode.DEVICE_SELF_MANAGE)) {
-            throw new BusinessException(HttpStatus.FORBIDDEN, ErrorCode.ACCESS_DENIED, "当前账号无权管理可信设备");
-        }
-    }
 }

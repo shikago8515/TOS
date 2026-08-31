@@ -294,7 +294,7 @@ const identityRoutes: RouteRecordRaw[] = [
     component: DevicePairingPage,
     meta: {
       title: '连接本机小助手',
-      requiredPermission: tosPermissions.deviceSelfManage,
+      authenticatedOnly: true,
       layout: 'auth',
       hideTabs: true,
       isKeepAlive: '0',

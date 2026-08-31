@@ -33,7 +33,6 @@ public class DeviceManagementService {
     /** 有界返回当前主体自己的设备绑定。 */
     @Transactional(readOnly = true, timeout = 5)
     public List<DeviceBindingResponse> listOwnDevices(IdentityPrincipal principal) {
-        requirePermission(principal, PermissionCode.DEVICE_SELF_MANAGE);
         return deviceMapper.selectBindingsByUser(principal.tenantId(), principal.userId(), MAXIMUM_PAGE_SIZE)
                 .stream().map(this::response).toList();
     }
@@ -45,7 +44,6 @@ public class DeviceManagementService {
             String bindingId,
             AuditContext context
     ) {
-        requirePermission(principal, PermissionCode.DEVICE_SELF_MANAGE);
         DeviceBindingRecord binding = deviceMapper.selectBindingByIdForUpdate(bindingId);
         if (binding == null
                 || !principal.tenantId().equals(binding.getTenantId())

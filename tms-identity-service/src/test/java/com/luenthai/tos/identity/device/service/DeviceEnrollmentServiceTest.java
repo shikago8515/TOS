@@ -10,7 +10,6 @@ import static org.mockito.Mockito.when;
 import com.luenthai.tos.identity.audit.model.AuditContext;
 import com.luenthai.tos.identity.audit.service.AuditService;
 import com.luenthai.tos.identity.common.error.BusinessException;
-import com.luenthai.tos.identity.common.model.PermissionCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
 import com.luenthai.tos.identity.device.config.DeviceIdentityProperties;
 import com.luenthai.tos.identity.device.dto.DeviceChallengeCompleteRequest;
@@ -81,7 +80,7 @@ class DeviceEnrollmentServiceTest {
     private IdentityPrincipal principal() {
         return new IdentityPrincipal(
                 "user-1", "jane.user", "tenant-1", "HEADQUARTERS", List.of("TOS_BUSINESS"),
-                List.of(PermissionCode.DEVICE_SELF_MANAGE), false
+                List.of(), false
         );
     }
 

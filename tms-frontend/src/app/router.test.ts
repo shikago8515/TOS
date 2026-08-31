@@ -150,6 +150,15 @@ describe('router', () => {
     expect(route?.meta.requiredPermission).toBeUndefined()
   }, 30_000)
 
+  it('allows every authenticated account to open the helper pairing page', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/settings/devices/pair')
+
+    expect(route?.name).toBe('device-pairing')
+    expect(route?.meta.authenticatedOnly).toBe(true)
+    expect(route?.meta.requiredPermission).toBeUndefined()
+  }, 30_000)
+
   it('reuses the business personal profile inside the administrator shell', async () => {
     const { router } = await import('./router')
     const route = router.getRoutes().find((entry) => entry.path === '/admin/profile')

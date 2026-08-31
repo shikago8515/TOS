@@ -4,7 +4,6 @@ import com.luenthai.tos.identity.audit.model.AuditContext;
 import com.luenthai.tos.identity.audit.service.AuditService;
 import com.luenthai.tos.identity.common.error.BusinessException;
 import com.luenthai.tos.identity.common.error.ErrorCode;
-import com.luenthai.tos.identity.common.model.PermissionCode;
 import com.luenthai.tos.identity.common.security.IdentityPrincipal;
 import com.luenthai.tos.identity.device.dto.DeviceBindingResponse;
 import com.luenthai.tos.identity.device.dto.DeviceChallengeCompleteRequest;
@@ -51,7 +50,6 @@ public class DeviceEnrollmentService {
             EnrollmentChallengeRequest request,
             AuditContext context
     ) {
-        requireDeviceManage(principal);
         DeviceCryptography.ValidatedPublicKey key = cryptography.requirePublicKey(request.publicKeySpki());
         String challengeId = UUID.randomUUID().toString();
         String nonce = cryptography.randomSecret();
@@ -84,7 +82,6 @@ public class DeviceEnrollmentService {
             DeviceChallengeCompleteRequest request,
             AuditContext context
     ) {
-        requireDeviceManage(principal);
         Instant now = Instant.now();
         DeviceChallengeRecord challenge = deviceMapper.selectChallengeForUpdate(request.challengeId());
         requireChallenge(challenge, principal, request.nonce(), now);
@@ -143,9 +140,4 @@ public class DeviceEnrollmentService {
         );
     }
 
-    private void requireDeviceManage(IdentityPrincipal principal) {
-        if (!principal.hasPermission(PermissionCode.DEVICE_SELF_MANAGE)) {
-            throw new BusinessException(HttpStatus.FORBIDDEN, ErrorCode.ACCESS_DENIED, "当前账号无权管理可信设备");
-        }
-    }
 }
