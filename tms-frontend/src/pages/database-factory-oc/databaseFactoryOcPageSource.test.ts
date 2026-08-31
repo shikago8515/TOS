@@ -12,7 +12,7 @@ describe('DatabaseFactoryOcPage source', () => {
   it('provides the shared Excel workbook workflow', () => {
     expect(pageSource).toContain('v-loading="loading"')
     expect(pageSource).toContain('<OcWorkbookShell')
-    expect(pageSource).toContain('<OcWorkbookTabs')
+    expect(pageSource).toContain('<OcWorkbookStatusBar')
     expect(pageSource).toContain('class="spreadsheet-table factory-oc-table"')
     expect(pageSource).toContain('saveFactoryCapacitiesBatch')
     expect(pageSource).toContain('copySelectedRows')

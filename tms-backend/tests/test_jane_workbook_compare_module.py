@@ -4,6 +4,7 @@ import sys
 import unittest
 from datetime import date, datetime
 from typing import Any
+from unittest.mock import PropertyMock, patch
 
 import openpyxl
 
@@ -38,6 +39,43 @@ class JaneWorkbookCompareModuleTests(unittest.TestCase):
             fields=fields,
             source_role=source_role,
         )
+
+    def test_finish_diagnostic_sheet_does_not_rescan_max_column_per_cell(
+        self,
+    ) -> None:
+        workbook = openpyxl.Workbook()
+        worksheet = workbook.active
+        worksheet.append(["A", "HeaderDominant", "C", "Remarks"])
+        worksheet.append([1, "x", "body-dominant-value", "x" * 60])
+        for row_number in range(3, 22):
+            worksheet.append([row_number, "x", "x", "x"])
+
+        original_max_column = worksheet.__class__.max_column
+        access_count = 0
+
+        def read_real_max_column() -> int:
+            nonlocal access_count
+            access_count += 1
+            return original_max_column.fget(worksheet)
+
+        with patch.object(
+            worksheet.__class__,
+            "max_column",
+            new_callable=PropertyMock,
+        ) as mocked_max_column:
+            mocked_max_column.side_effect = read_real_max_column
+            self.module._finish_diagnostic_sheet(worksheet)
+
+        self.assertLessEqual(access_count, 2)
+        self.assertEqual("thin", worksheet["A2"].border.left.style)
+        self.assertFalse(worksheet["A2"].alignment.wrap_text)
+        self.assertTrue(worksheet["D2"].alignment.wrap_text)
+        self.assertEqual("A2", worksheet.freeze_panes)
+        self.assertEqual("A1:D21", worksheet.auto_filter.ref)
+        self.assertEqual(12, worksheet.column_dimensions["A"].width)
+        self.assertEqual(16, worksheet.column_dimensions["B"].width)
+        self.assertEqual(21, worksheet.column_dimensions["C"].width)
+        self.assertEqual(48, worksheet.column_dimensions["D"].width)
 
     @staticmethod
     def _detail_workbook() -> openpyxl.Workbook:

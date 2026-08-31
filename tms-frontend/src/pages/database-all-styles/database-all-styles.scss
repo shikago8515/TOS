@@ -686,62 +686,17 @@ html.oc-workbook-fallback-fullscreen .content-shell {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   min-height: 43px;
   border-top: 1px solid var(--sheet-line-strong);
   background: #f7f9fa;
 }
 
-.sheet-tabs,
-.sheet-status {
+.workbook-status {
   display: flex;
-  align-items: stretch;
-  height: 43px;
-}
-
-.sheet-tabs button {
-  min-width: 96px;
-  padding: 0 17px;
-  color: #4b5b70;
-  font-size: 12px;
-  border: 0;
-  border-right: 1px solid var(--sheet-line);
-  background: transparent;
-  cursor: pointer;
-}
-
-.sheet-tabs button:hover {
-  color: var(--sheet-teal-dark);
-  background: #eff7f6;
-}
-
-.sheet-tabs .sheet-nav,
-.sheet-tabs .sheet-add {
-  min-width: 44px;
-  padding: 0;
-  font-size: 18px;
-}
-
-.sheet-tabs .sheet-tab.is-active {
-  position: relative;
-  color: #0a675f;
-  font-weight: 720;
-  background: #fff;
-}
-
-.sheet-tabs .sheet-tab.is-active::after {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 2px;
-  content: "";
-  background: var(--sheet-teal);
-}
-
-.sheet-status {
   align-items: center;
   gap: 24px;
+  height: 43px;
   padding: 0 14px;
   color: #65768b;
   font-size: 11px;
@@ -1006,12 +961,7 @@ html.oc-workbook-fallback-fullscreen .content-shell {
     width: 100%;
   }
 
-  .sheet-status span:not(.pending-status) {
+  .workbook-status span:not(.pending-status) {
     display: none;
-  }
-
-  .sheet-tabs .sheet-tab {
-    min-width: 82px;
-    padding: 0 10px;
   }
 }
