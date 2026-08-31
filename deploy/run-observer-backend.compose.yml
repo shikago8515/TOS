@@ -1,0 +1,22 @@
+# Backend-only Run Observer overlay for local source synchronization.
+# The server-private base compose and secret env file remain outside Git.
+services:
+  tos-backend:
+    environment:
+      RUN_OBSERVER_URL: ${RUN_OBSERVER_URL:?required}
+      RUN_OBSERVER_ENVIRONMENT: ${RUN_OBSERVER_ENVIRONMENT:-server}
+      RUN_OBSERVER_SOURCE_SYSTEM: ${RUN_OBSERVER_INGEST_SOURCE_SYSTEM:-tos}
+      RUN_OBSERVER_INGEST_TOKEN: ${RUN_OBSERVER_INGEST_TOKEN:?required}
+      RUN_OBSERVER_INTERNAL_TOKEN: ${RUN_OBSERVER_INTERNAL_TOKEN:?required}
+      RUN_OBSERVER_SOURCE_AGENT_TOKEN: ${RUN_OBSERVER_SOURCE_AGENT_TOKEN:?required}
+      RUN_OBSERVER_SOURCE_FILE_MAX_BYTES: ${RUN_OBSERVER_SOURCE_FILE_MAX_BYTES:-104857600}
+      TOS_IDENTITY_INTERNAL_URL: ${TOS_IDENTITY_INTERNAL_URL:?required}
+      TOS_IDENTITY_NOTIFICATION_INGRESS_SECRET: ${TOS_IDENTITY_NOTIFICATION_INGRESS_SECRET:?required}
+      TOS_IDENTITY_HELPER_INTROSPECTION_SECRET: ${TOS_IDENTITY_HELPER_INTROSPECTION_SECRET:?required}
+    networks:
+      - run-observer-link
+
+networks:
+  run-observer-link:
+    external: true
+    name: ${RUN_OBSERVER_DOCKER_NETWORK:?required}
