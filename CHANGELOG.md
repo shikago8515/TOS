@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.199](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.198...v1.0.0-beta.3.199) (2026-09-01)
+
+### 问题修复
+
+* **deploy:** 修复北京部署脚本 UTF-8 输入解码 ([5a153ab](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5a153abeb7d113f6bc7f83bd589bbff59cff00b0))
+
 ## [1.0.0-beta.3.198](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.197...v1.0.0-beta.3.198) (2026-09-01)
 
 ### 新增功能
