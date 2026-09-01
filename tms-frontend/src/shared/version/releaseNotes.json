@@ -11,6 +11,7 @@
     "make process history archive durable and asynchronous"
   ],
   "fixed": [
+    "Shipping 部分成功时仍自动核对已下载的 Preview PDF，缺失 PDF 标记为异常且批次保持部分成功",
     "修复全仓库检查阻塞项",
     "移除跨模块工作表入口",
     "修复成品表合并核对超时",

@@ -356,6 +356,7 @@ import type {
   ShippingPdfReconciliationPanelExpose,
 } from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationTypes'
 import { buildShippingPdfReconciliationCompletionMessage } from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationSummary'
+import { shouldRunAutomaticShippingPdfReconciliation } from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationTrigger'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationScheduledRunRegistration, AutomationTemplate, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
 import { useAutomationCheckpointBatch, type AutomationCheckpointResumeMode } from '../../web-automation/useAutomationCheckpointBatch'
@@ -1333,7 +1334,12 @@ const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseEx
     let reconciliationFailureMessage = ''
     const additionalResultFiles: AutomationRunFileInput[] = []
     const cachedExecutorFiles: AutomationRunFileInput[] = []
-    if (res.ok && j?.ok && j?.shipmentScanOpened) {
+    const previewPdfArtifactCount = j ? collectPreviewPdfArchiveFiles(j).length : 0
+    const shouldRunPdfReconciliation = shouldRunAutomaticShippingPdfReconciliation({
+      shipmentScanOpened: Boolean(j?.shipmentScanOpened),
+      previewPdfArtifactCount,
+    })
+    if (j && shouldRunPdfReconciliation) {
       statusLabel.value = '核对中'
       statusText.value = '自动化执行完成，正在核对结果，请稍后。'
       messageTone.value = 'info'
