@@ -1,15 +1,14 @@
 {
-  "version": "1.0.0-beta.3.198",
+  "version": "1.0.0-beta.3.199",
   "date": "2026-09-01",
-  "noticeId": "2026-09-01-v1.0.0-beta.3.198",
-  "showPopup": true,
-  "added": [
-    "小助手下载后自动绑定当前账号"
-  ],
+  "noticeId": "2026-09-01-v1.0.0-beta.3.199",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
     "Shipping 部分成功时仍自动核对已下载的 Preview PDF，缺失 PDF 标记为异常且批次保持部分成功",
-    "VENT、YUEN TAI+XO、VENT+YUEN TAI Trade Card INV amount、XO-Trade Card INV amount 的 Excel 前置校验改由 TOS 后端执行，校验通过后才启动原有本机自动化"
+    "VENT、YUEN TAI+XO、VENT+YUEN TAI Trade Card INV amount、XO-Trade Card INV amount 的 Excel 前置校验改由 TOS 后端执行，校验通过后才启动原有本机自动化",
+    "修复北京部署脚本 UTF-8 输入解码"
   ],
   "modules": [],
   "sections": []

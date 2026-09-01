@@ -62,6 +62,7 @@ function parseDeployArguments(args) {
 
 const deployArguments = parseDeployArguments(process.argv.slice(2))
 const powershellCommand = [
+  '[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)',
   `$rawDeployParameters = ConvertFrom-Json -InputObject $env:${deployArgumentsEnvironmentName}`,
   '$deployParameters = @{}',
   'foreach ($property in $rawDeployParameters.PSObject.Properties) { $deployParameters[$property.Name] = $property.Value }',

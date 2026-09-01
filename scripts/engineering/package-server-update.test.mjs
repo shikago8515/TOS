@@ -3651,6 +3651,75 @@ test('PowerShell runtime resolution prefers pwsh and falls back on Windows', () 
   }), 'powershell.exe')
 })
 
+test('Beijing wrapper resets CP936 stdin to UTF-8 before evaluating deployment source', async (testContext) => {
+  if (process.platform !== 'win32' || !isCommandAvailable('powershell.exe')) {
+    testContext.skip('Windows PowerShell 5.1 is required for this encoding boundary test.')
+    return
+  }
+
+  const windowsPowerShellVersion = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.Major'],
+    { encoding: 'utf8' },
+  )
+  if (windowsPowerShellVersion.status !== 0 || windowsPowerShellVersion.stdout.trim() !== '5') {
+    testContext.skip('Windows PowerShell 5.1 is required for this encoding boundary test.')
+    return
+  }
+
+  const fixtureRoot = await mkdtemp(join(tmpdir(), 'tos-beijing-wrapper-encoding-'))
+  testContext.after(() => rm(fixtureRoot, { recursive: true, force: true }))
+  const fixtureServerDir = join(fixtureRoot, 'scripts', 'server')
+  await mkdir(fixtureServerDir, { recursive: true })
+
+  const wrapperSource = await readFile(
+    new URL('../server/run-deploy-beijing-from-local.mjs', import.meta.url),
+    'utf8',
+  )
+  const instrumentedWrapperSource = wrapperSource.replace(
+    'const powershellCommand = [',
+    [
+      'const powershellCommand = [',
+      "  '[Console]::InputEncoding = [Text.Encoding]::GetEncoding(936)',",
+    ].join('\n'),
+  )
+  assert.notEqual(instrumentedWrapperSource, wrapperSource)
+
+  const wrapperPath = join(fixtureServerDir, 'run-deploy-beijing-from-local.mjs')
+  await writeFile(wrapperPath, instrumentedWrapperSource, 'utf8')
+  const deployFixture = Buffer.from([
+    'param()',
+    'if ($PSVersionTable.PSVersion.Major -ne 5) { throw "WINDOWS_POWERSHELL_5_REQUIRED" }',
+    '$expectedChinese = [string]::Concat([char]0x4E2D, [char]0x6587)',
+    'if ("中文" -ne $expectedChinese) { throw "UTF8_STDIN_CORRUPTED" }',
+    '# 中文注释。',
+    'throw "UTF8_STDIN_BOUNDARY_OK"',
+    '',
+  ].join('\n'), 'utf8')
+  await writeFile(
+    join(fixtureServerDir, 'deploy-beijing-from-local.ps1.txt'),
+    deployFixture,
+  )
+
+  const fallbackPath = (process.env.PATH ?? '')
+    .split(';')
+    .filter((pathEntry) => pathEntry && !existsSync(join(pathEntry, 'pwsh.exe')))
+    .join(';')
+  const result = spawnSync(process.execPath, [wrapperPath], {
+    cwd: fixtureRoot,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: fallbackPath,
+    },
+    timeout: 15_000,
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /UTF8_STDIN_BOUNDARY_OK/)
+  assert.doesNotMatch(result.stderr, /WINDOWS_POWERSHELL_5_REQUIRED|UTF8_STDIN_CORRUPTED/)
+})
+
 test('Beijing deployment temp files work through the Node to PowerShell boundary', async (testContext) => {
   const powershell = resolvePowerShellCommand()
   if (!powershell) {
@@ -3664,8 +3733,12 @@ test('Beijing deployment temp files work through the Node to PowerShell boundary
   const runtimeCheck = String.raw`
 $tokens = $null
 $parseErrors = $null
-$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile(
+$scriptSource = [System.IO.File]::ReadAllText(
   $env:TOS_DEPLOY_SCRIPT_PATH,
+  [System.Text.Encoding]::UTF8
+)
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseInput(
+  $scriptSource,
   [ref]$tokens,
   [ref]$parseErrors
 )
@@ -3731,8 +3804,12 @@ test('Beijing scp sends validated absolute SFTP paths without shell quote charac
   const runtimeCheck = String.raw`
 $tokens = $null
 $parseErrors = $null
-$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile(
+$scriptSource = [System.IO.File]::ReadAllText(
   $env:TOS_DEPLOY_SCRIPT_PATH,
+  [System.Text.Encoding]::UTF8
+)
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseInput(
+  $scriptSource,
   [ref]$tokens,
   [ref]$parseErrors
 )
@@ -3826,8 +3903,12 @@ test('Beijing deployment validates parameters and preserves argv through real re
   const runtimeCheck = String.raw`
 $tokens = $null
 $parseErrors = $null
-$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile(
+$scriptSource = [System.IO.File]::ReadAllText(
   $env:TOS_DEPLOY_SCRIPT_PATH,
+  [System.Text.Encoding]::UTF8
+)
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseInput(
+  $scriptSource,
   [ref]$tokens,
   [ref]$parseErrors
 )
