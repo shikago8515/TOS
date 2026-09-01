@@ -704,7 +704,7 @@ async function runTcInv(): Promise<void> {
   try {
     const fb64 = await fileToBase64(file)
     statusLabel.value = '校验中'; statusText.value = '正在校验发票号、PODD 交期和费用字段...'
-    await preflightAutomationWorkbook({ automationId: currentEntry.id, executorUrl: shippingExecutorRunUrl.value, fileBase64: fb64, fileName: file.name, token: currentEntry.localExecutorToken })
+    await preflightAutomationWorkbook({ automationId: currentEntry.id, fileBase64: fb64, fileName: file.name })
     statusLabel.value = '校验通过'; statusText.value = 'Excel 前置校验通过，正在创建自动化任务。'
     const rr = await createBackendRunRecord(file); const cp = await resolveRunCredentialsPayload()
     const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }) })

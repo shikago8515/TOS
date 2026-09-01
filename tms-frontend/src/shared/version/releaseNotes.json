@@ -8,7 +8,8 @@
   ],
   "improved": [],
   "fixed": [
-    "Shipping 部分成功时仍自动核对已下载的 Preview PDF，缺失 PDF 标记为异常且批次保持部分成功"
+    "Shipping 部分成功时仍自动核对已下载的 Preview PDF，缺失 PDF 标记为异常且批次保持部分成功",
+    "VENT、YUEN TAI+XO、VENT+YUEN TAI Trade Card INV amount、XO-Trade Card INV amount 的 Excel 前置校验改由 TOS 后端执行，校验通过后才启动原有本机自动化"
   ],
   "modules": [],
   "sections": []
