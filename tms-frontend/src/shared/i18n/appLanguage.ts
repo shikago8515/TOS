@@ -824,6 +824,7 @@ const staticTextTranslations: Record<string, string> = {
   结果指标: 'Result Metrics',
   '支持 .xls / .xlsx': 'Supports .xls / .xlsx',
   '支持 .pdf': 'Supports .pdf',
+  '支持 .pdf，最多 20 个': 'Supports .pdf, up to 20 files',
   '支持 .xls / .xlsx / .xlsm': 'Supports .xls / .xlsx / .xlsm',
   '可多选，支持 .xls / .xlsx': 'Multiple files allowed. Supports .xls / .xlsx',
   '可多选，支持 .xls / .xlsx / .xlsm': 'Multiple files allowed. Supports .xls / .xlsx / .xlsm',
@@ -834,8 +835,20 @@ const staticTextTranslations: Record<string, string> = {
   暂未上传文件: 'No file uploaded',
   '请先补齐必传文件，再开始处理。': 'Upload all required files before processing.',
   '请先补齐必传文件，再开始核对。': 'Upload all required files before reconciling.',
+  '请先上传至少 1 个 TC INV PDF，再开始生成。': 'Upload at least one TC INV PDF before generating.',
   '必传文件已就绪，可以开始处理。': 'Required files are ready. You can start processing.',
   结果摘要: 'Result Summary',
+  文件处理结果: 'File Processing Results',
+  'TC INV 处理结果': 'TC INV Processing Results',
+  输出文件: 'Output File',
+  处理信息: 'Processing Details',
+  生成完成: 'Generation completed',
+  生成失败: 'Generation failed',
+  '生成失败，请重试': 'Generation failed. Please try again.',
+  '文件处理失败，请重试': 'File processing failed. Please try again.',
+  '批次生成失败，请重试': 'Batch generation failed. Please try again.',
+  '重试失败，请稍后再试': 'Retry failed. Please try again later.',
+  '请核对该 PDF 后重试': 'Check this PDF and try again.',
   处理完成: 'Completed',
   处理失败: 'Failed',
   处理状态: 'Status',
@@ -2641,6 +2654,26 @@ export function translateStaticText(value: string, language = currentLanguage.va
   const fileCountMatch = value.match(/^(\d+) 个文件已选择$/)
   if (fileCountMatch) {
     return `${fileCountMatch[1]} files selected`
+  }
+
+  const tcInvOverflowMatch = value.match(/^一次最多选择 (\d+) 个 TC INV PDF，已忽略其余 (\d+) 个。$/)
+  if (tcInvOverflowMatch) {
+    return `You can select up to ${tcInvOverflowMatch[1]} TC INV PDFs. ${tcInvOverflowMatch[2]} additional files were ignored.`
+  }
+
+  const tcInvBatchSuccessMatch = value.match(/^生成完成：成功 (\d+) 个。$/)
+  if (tcInvBatchSuccessMatch) {
+    return `Generation completed: ${tcInvBatchSuccessMatch[1]} succeeded.`
+  }
+
+  const tcInvBatchPartialMatch = value.match(/^批次生成完成：成功 (\d+) 个，失败 (\d+) 个。$/)
+  if (tcInvBatchPartialMatch) {
+    return `Batch generation completed: ${tcInvBatchPartialMatch[1]} succeeded, ${tcInvBatchPartialMatch[2]} failed.`
+  }
+
+  const tcInvBatchFailureMatch = value.match(/^生成失败：(\d+) 个文件均未生成。$/)
+  if (tcInvBatchFailureMatch) {
+    return `Generation failed: none of the ${tcInvBatchFailureMatch[1]} files were generated.`
   }
 
   const selectedPackingListPdfMatch = value.match(/^已选择 (\d+) 份 Packing List PDF$/)

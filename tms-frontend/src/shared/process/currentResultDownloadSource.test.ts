@@ -21,6 +21,10 @@ const currentResultPages = [
   '../../pages/tms-finance-internal-reconciliation/TmsFinanceInternalReconciliationPage.vue',
 ]
 
+const multiResultPages = new Set([
+  '../../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue',
+])
+
 function readPageSource(path: string): string {
   return readFileSync(new URL(path, import.meta.url), 'utf8')
 }
@@ -35,6 +39,14 @@ function readSharedHistoryComposableSource(): string {
 describe('current result download source', () => {
   it.each(currentResultPages)('%s uses the shared current-result download helper', (path) => {
     const source = readPageSource(path)
+
+    if (multiResultPages.has(path)) {
+      expect(source).toContain('downloadCurrentProcessResult')
+      expect(source).toContain('readProcessHistoryMetadata')
+      expect(source).toContain('resultDownloadPath')
+      expect(source).toContain('resultFile')
+      return
+    }
 
     if (source.includes('useExcelProcessHistory')) {
       const sharedSource = readSharedHistoryComposableSource()
@@ -53,7 +65,7 @@ describe('current result download source', () => {
 
   it.each(currentResultPages)('%s parses string and structured result filenames through shared code', (path) => {
     const source = readPageSource(path)
-    if (source.includes('useExcelProcessHistory')) return
+    if (source.includes('useExcelProcessHistory') && !multiResultPages.has(path)) return
 
     expect(source).toContain('readProcessOutputFilename')
   })

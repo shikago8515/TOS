@@ -99,7 +99,7 @@ TOS 已从单页 Excel 工具发展为一个“桌面端业务处理与浏览器
 |---|---|---|---|
 | 首页 | 运营看板 `/` | 生产 | 今日执行量、成功/失败、处理人数、快捷入口；远程数据失败时本地缓存兜底 |
 | Jessica | Invoice 核对 `/jessca` | 生产 | 多张 FTY 发票与参考价表核对，可叠加 TC INV PDF，输出差异、汇总和金额大写核对 |
-| Jessica | TC INV 生成 TMS Invoice `/jessca/tc-inv-template` | 生产 | 解析单个 TC INV PDF，填入固定 TMS Invoice Excel 模板 |
+| Jessica | TC INV 生成 TMS Invoice `/jessca/tc-inv-template` | 生产 | 一次选择最多 20 个 TC INV PDF，按顺序逐份填入固定 TMS Invoice Excel 模板 |
 | Jessica | Packing List GD 检测 `/jessca/packing-goods-description-check` | 生产 | 批量识别 Packing List 的 Goods Description 是否缺失 |
 | Sophia | 报表合并 `/sophia-tina` | 生产 | 汇总 TMS、价格、工厂、Allocation、Shipment，多 Sheet 输出透视表、图表、切片器 |
 | Jane | 成品表 `/jane` | 生产 | Copy of TMS + country 映射，按 Working/Article/尺码/国家生成成品表和 Summary |
@@ -309,7 +309,7 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 | 模块 | 阶段 | 主要输入 | 主要输出 |
 |---|---|---|---|
 | Invoice 核对 | 生产 | 多张 FTY 发票、参考价表、可选 TC INV PDF | 核对结果、汇总、大写金额、TC INV 核对 |
-| TC INV 生成 TMS Invoice | 生产 | 单个 TC INV PDF | 套固定格式的 TMS Invoice |
+| TC INV 生成 TMS Invoice | 生产 | 最多 20 个 TC INV PDF（逐份独立处理） | 每份 PDF 对应一份固定格式的 TMS Invoice |
 | Packing Goods Description | 生产 | 多个 Packing List PDF | 缺失清单、全部 PO 明细 |
 | Sophia/Tina | 生产 | TMS、TMS Price、Factory Price、可选 Allocation/Shipment | 综合 Result、诊断、透视表、图表、切片器 |
 | Jane 成品表 | 生产 | Copy of TMS、country.xlsx、可选 Working 过滤 | 各 Working 成品表、Summary |
@@ -356,7 +356,8 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 
 **输入与提取**
 
-- 单个 TC INV PDF。
+- 前端单次最多选择 20 个 TC INV PDF，并按选择顺序逐份调用现有单文件端点 `/api/jessca/tc-inv-template/process`。
+- 每份 PDF 独立生成产物并写入一条处理历史；单份失败不阻断后续文件，失败项可单独重试。
 - 提取 Invoice Number/Date、Ex-Factory Date、PO、Working、Article、Goods Description、Quantity、Price、金额、Carton、SHAS、VAT、Final Total。
 - 明细条数大于识别出的金额行时给出警告。
 
@@ -368,7 +369,7 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 4. 超出模板明细容量时复制最后一条明细行的样式与合并关系。
 5. 写总数量、Carton、SHAS、VAT、Final Total，并把总额转为英文 RMB 大写金额。
 
-**输出**：`TMS INV-{invoiceNumber}.xlsx`。
+**输出**：每份 PDF 对应一个 `TMS_INV_{安全化 invoiceNumber}_{yyyyMMdd_HHmmss_ffffff}_{requestId}.xlsx`；时间戳使用 UTC。
 
 关键源码：`tms-backend/modules/jessca_tc_inv_template_module.py:52-247,310-483`。
 

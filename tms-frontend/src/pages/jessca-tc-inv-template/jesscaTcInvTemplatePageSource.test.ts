@@ -12,13 +12,14 @@ function extractUploadFieldsBlock(source: string): string {
 }
 
 describe('JesscaTcInvTemplatePage source', () => {
-  it('renders the dedicated template fill title and one required PDF upload field', () => {
+  it('renders the dedicated template fill title and one required multi-select PDF upload field', () => {
     const pageSource = readPageSource()
     const uploadFieldsBlock = extractUploadFieldsBlock(pageSource)
 
     expect(pageSource).toContain('title="TC INV 生成 TMS Invoice"')
     expect(uploadFieldsBlock).toContain("id: 'tc-invoice'")
-    expect(uploadFieldsBlock).toContain("label: 'TC INV PDF'")
+    expect(uploadFieldsBlock).toContain("label: 'TC INV PDF（可多选）'")
+    expect(uploadFieldsBlock).toContain('multiple: true')
     expect(uploadFieldsBlock).toContain("accept: '.pdf'")
     expect(uploadFieldsBlock).not.toContain("id: 'invoice'")
     expect(uploadFieldsBlock).not.toContain("id: 'reference'")

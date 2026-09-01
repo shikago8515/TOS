@@ -20,11 +20,11 @@
           badge="1 个必传"
           @update:files="updateUploadFiles"
         >
-          <ResultSummary
-            v-if="summaryItems.length > 0"
-            :items="summaryItems"
-            :status="success ? 'success' : 'error'"
-            :warnings="resultWarnings"
+          <JesscaTcInvTemplateResultList
+            :items="resultItems"
+            :disabled="processing"
+            @download="downloadResult"
+            @retry="retryResult"
           />
         </ExcelUploadSection>
       </div>
@@ -41,12 +41,14 @@
 import { computed, ref } from 'vue'
 
 import { readErrorMessage } from '../../shared/api/backendClient'
-import {
-  areRequiredFilesReady,
-  serializeInputFiles,
-} from '../../shared/files/fileGroups'
+import { areRequiredFilesReady } from '../../shared/files/fileGroups'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
-import { readProcessOutputFilename, type ProcessSummaryItem } from '../../shared/process/processHistory'
+import {
+  downloadCurrentProcessResult,
+  readProcessHistoryMetadata,
+  readProcessOutputFilename,
+  type ProcessSummaryItem,
+} from '../../shared/process/processHistory'
 import {
   buildExcelFileGroups,
   ExcelProcessPageShell,
@@ -60,32 +62,39 @@ import {
 } from '../../shared/ui/excel-process'
 import FilePrecheckPanel from '../../shared/ui/FilePrecheckPanel.vue'
 import ProcessHistoryPanel from '../../shared/ui/ProcessHistoryPanel.vue'
-import ResultSummary from '../../shared/ui/ResultSummary.vue'
-import { processJesscaTcInvTemplate } from './jesscaTcInvTemplateApi'
+import {
+  processJesscaTcInvTemplate,
+  type JesscaTcInvTemplateResponse,
+} from './jesscaTcInvTemplateApi'
+import {
+  createJesscaTcInvTemplateBatch,
+  getJesscaTcInvTemplateBatchSummary,
+  runJesscaTcInvTemplateBatch,
+  type JesscaTcInvTemplateBatch,
+  type JesscaTcInvTemplateBatchItem,
+} from './jesscaTcInvTemplateBatch'
 import {
   buildJesscaTcInvTemplateSummary,
   jesscaTcInvTemplateModuleId,
   jesscaTcInvTemplateModuleName,
 } from './jesscaTcInvTemplateModel'
+import JesscaTcInvTemplateResultList from './JesscaTcInvTemplateResultList.vue'
 
 const tcInvoiceFiles = ref<File[]>([])
 const processing = ref(false)
-const progress = ref(0)
 const message = ref('')
-const success = ref(false)
-const resultFile = ref('')
-const summaryItems = ref<ProcessSummaryItem[]>([])
+const downloadError = ref('')
 const messageTone = ref<ExcelNoticeTone>('info')
+const batch = ref<JesscaTcInvTemplateBatch<JesscaTcInvTemplateResponse>>(
+  createJesscaTcInvTemplateBatch<JesscaTcInvTemplateResponse>([]),
+)
 const { text } = useAppLanguage()
 
 const {
-  downloadError,
-  historyWarnings: resultWarnings,
   historyRecords,
   historyResultToolbarTitle,
   openHistoryResultPage,
   resetResultTracking,
-  downloadCurrentResult,
   recordHistory,
   clearHistory,
 } = useExcelProcessHistory({
@@ -101,17 +110,35 @@ const {
 const uploadFields = computed<ExcelFileField[]>(() => [
   {
     id: 'tc-invoice',
-    label: 'TC INV PDF',
+    label: 'TC INV PDF（可多选）',
     files: tcInvoiceFiles.value,
-    expectedCount: 1,
+    multiple: true,
     accept: '.pdf',
-    acceptLabel: '支持 .pdf',
+    acceptLabel: '支持 .pdf，最多 20 个',
   },
 ])
 
 const fileGroups = computed(() => buildExcelFileGroups(uploadFields.value))
 const canProcess = computed(() => areRequiredFilesReady(fileGroups.value))
 const selectedFileCount = computed(() => tcInvoiceFiles.value.length)
+const batchSummary = computed(() => getJesscaTcInvTemplateBatchSummary(batch.value))
+const progress = computed(() => batchSummary.value.progress)
+const resultItems = computed(() => batch.value.items.map((item) => {
+  const response = item.response
+  const historyMetadata = response ? readProcessHistoryMetadata(response) : {}
+  return {
+    id: item.id,
+    inputFilename: item.file.name,
+    status: item.status,
+    invoiceNumber: response?.invoice_number ?? '',
+    outputFilename: response ? readProcessOutputFilename(response) : '',
+    message: item.message ?? '',
+    warnings: [
+      ...(response?.warnings ?? []),
+      ...(historyMetadata.historyWarnings ?? []),
+    ],
+  }
+}))
 
 const pageStats = computed<ExcelPageStat[]>(() => [
   {
@@ -130,9 +157,17 @@ const pageStats = computed<ExcelPageStat[]>(() => [
   },
 ])
 
-const toolbarStatus = computed(
-  () => `${text('当前已选')} ${selectedFileCount.value} ${text('个 TC INV PDF')}`,
-)
+const toolbarStatus = computed(() => {
+  const selectedText = `${text('当前已选')} ${selectedFileCount.value} ${text('个 TC INV PDF')}`
+  if (batchSummary.value.status === 'idle') return selectedText
+
+  return [
+    selectedText,
+    `${text('已完成')} ${batchSummary.value.completed}/${batchSummary.value.total}`,
+    `${text('成功')} ${batchSummary.value.succeeded}`,
+    `${text('失败')} ${batchSummary.value.failed}`,
+  ].join(' · ')
+})
 
 const toolbarActions = computed<ExcelToolbarAction[]>(() => [
   {
@@ -141,13 +176,6 @@ const toolbarActions = computed<ExcelToolbarAction[]>(() => [
     icon: 'refresh-cw',
     disabled: processing.value,
     onClick: resetForm,
-  },
-  {
-    id: 'download',
-    label: '下载结果',
-    icon: 'download',
-    visible: success.value && Boolean(resultFile.value),
-    onClick: downloadResult,
   },
   {
     id: 'download-history-result',
@@ -170,95 +198,182 @@ const toolbarActions = computed<ExcelToolbarAction[]>(() => [
 const noticeMessage = computed(() => downloadError.value || message.value)
 
 function updateUploadFiles(fieldId: string, files: File[]): void {
-  if (fieldId === 'tc-invoice') {
-    tcInvoiceFiles.value = files
+  if (fieldId !== 'tc-invoice' || processing.value) return
+
+  const nextBatch = createJesscaTcInvTemplateBatch<JesscaTcInvTemplateResponse>(files)
+  tcInvoiceFiles.value = nextBatch.items.map((item) => item.file)
+  batch.value = nextBatch
+  downloadError.value = ''
+  resetResultTracking()
+
+  if (nextBatch.overflowCount > 0) {
+    messageTone.value = 'warning'
+    message.value = `一次最多选择 20 个 TC INV PDF，已忽略其余 ${nextBatch.overflowCount} 个。`
+  } else {
+    messageTone.value = 'info'
+    message.value = ''
   }
 }
 
 async function startProcess(): Promise<void> {
-  const tcInvoiceFile = tcInvoiceFiles.value[0]
-
-  if (!canProcess.value || !tcInvoiceFile) {
+  if (!canProcess.value || tcInvoiceFiles.value.length === 0) {
     messageTone.value = 'warning'
-    message.value = '请先上传 1 个 TC INV PDF，再开始生成。'
-    success.value = false
+    message.value = '请先上传至少 1 个 TC INV PDF，再开始生成。'
     resetResultTracking()
     return
   }
 
-  const startedAt = Date.now()
-  const inputFiles = serializeInputFiles(fileGroups.value)
-
+  const batchStartedAt = Date.now()
+  const itemStartedAt = new Map<string, number>()
+  const recordedItemIds = new Set<string>()
+  batch.value = createJesscaTcInvTemplateBatch<JesscaTcInvTemplateResponse>(tcInvoiceFiles.value)
   processing.value = true
-  progress.value = 0
   message.value = ''
-  success.value = false
-  resultFile.value = ''
-  summaryItems.value = []
+  downloadError.value = ''
   resetResultTracking()
 
   try {
-    const response = await processJesscaTcInvTemplate(
-      { tcInvoiceFile },
-      (nextProgress) => {
-        progress.value = nextProgress
+    batch.value = await runJesscaTcInvTemplateBatch(
+      batch.value,
+      (file, onProgress) => processJesscaTcInvTemplate(
+        { tcInvoiceFile: file },
+        onProgress,
+      ),
+      (item) => {
+        if (item.status === 'processing' && !itemStartedAt.has(item.id)) {
+          itemStartedAt.set(item.id, Date.now())
+        }
+        if (
+          (item.status === 'success' || item.status === 'error')
+          && !recordedItemIds.has(item.id)
+        ) {
+          recordedItemIds.add(item.id)
+          recordItemHistory(item, itemStartedAt.get(item.id) ?? batchStartedAt)
+        }
       },
+      (error) => readErrorMessage(error, '生成失败，请重试'),
     )
-
-    success.value = response.success
-    resultFile.value = readProcessOutputFilename(response)
-    messageTone.value = response.success ? 'success' : 'error'
-    message.value = response.error ? `${response.message} - ${response.error}` : response.message
-    summaryItems.value = buildJesscaTcInvTemplateSummary(response)
-    recordHistory({
-      status: response.success ? 'success' : 'error',
-      startedAt,
-      inputFiles,
-      metadata: response,
-      visibleWarnings: response.warnings ?? [],
-      message: message.value,
-      outputFile: resultFile.value,
-      summary: summaryItems.value,
-    })
+    updateBatchNotice()
   } catch (error) {
-    success.value = false
     messageTone.value = 'error'
-    message.value = readErrorMessage(error, '生成失败，请重试')
-    summaryItems.value = [
-      {
-        label: '处理状态',
-        value: '失败',
-        note: '可导出诊断包发给开发排查',
-      },
-    ]
-    recordHistory({
-      status: 'error',
-      startedAt,
-      inputFiles,
-      message: message.value,
-      outputFile: resultFile.value,
-      summary: summaryItems.value,
-    })
+    message.value = readErrorMessage(error, '批次生成失败，请重试')
   } finally {
     processing.value = false
   }
 }
 
-async function downloadResult(): Promise<void> {
-  const downloaded = await downloadCurrentResult(resultFile.value)
-  if (!downloaded) {
+async function downloadResult(itemId: string): Promise<void> {
+  const item = batch.value.items.find((candidate) => candidate.id === itemId)
+  if (!item?.response || item.status !== 'success') return
+
+  const metadata = readProcessHistoryMetadata(item.response)
+  downloadError.value = ''
+  try {
+    await downloadCurrentProcessResult({
+      outputFile: readProcessOutputFilename(item.response),
+      resultDownloadPath: metadata.resultDownloadPath,
+      resultDownloadBackendTarget: metadata.resultDownloadBackendTarget,
+      resultFile: metadata.resultFile,
+      legacyDownloadPath: (filename) => `/api/jessca/download/${encodeURIComponent(filename)}`,
+      fallbackFilename: 'tms_invoice.xlsx',
+    })
+    updateBatchNotice()
+  } catch (error) {
+    downloadError.value = readErrorMessage(error, '下载结果失败，请稍后重试')
     messageTone.value = 'error'
   }
 }
 
+async function retryResult(itemId: string): Promise<void> {
+  if (processing.value) return
+
+  const itemIndex = batch.value.items.findIndex((candidate) => candidate.id === itemId)
+  const currentItem = batch.value.items[itemIndex]
+  if (itemIndex < 0 || !currentItem || currentItem.status !== 'error') return
+
+  const startedAt = Date.now()
+  const retryItem: JesscaTcInvTemplateBatchItem<JesscaTcInvTemplateResponse> = {
+    id: currentItem.id,
+    file: currentItem.file,
+    status: 'pending',
+    progress: 0,
+  }
+  batch.value.items[itemIndex] = retryItem
+  processing.value = true
+  downloadError.value = ''
+  message.value = ''
+
+  try {
+    const retryBatch = await runJesscaTcInvTemplateBatch(
+      { items: [retryItem], overflowCount: 0 },
+      (file, onProgress) => processJesscaTcInvTemplate(
+        { tcInvoiceFile: file },
+        onProgress,
+      ),
+      (updatedItem) => {
+        batch.value.items[itemIndex] = { ...updatedItem }
+      },
+      (error) => readErrorMessage(error, '生成失败，请重试'),
+    )
+    const completedItem = retryBatch.items[0]
+    if (completedItem) {
+      batch.value.items[itemIndex] = { ...completedItem }
+      recordItemHistory(completedItem, startedAt)
+    }
+    updateBatchNotice()
+  } catch (error) {
+    messageTone.value = 'error'
+    message.value = readErrorMessage(error, '重试失败，请稍后再试')
+  } finally {
+    processing.value = false
+  }
+}
+
+function recordItemHistory(
+  item: JesscaTcInvTemplateBatchItem<JesscaTcInvTemplateResponse>,
+  startedAt: number,
+): void {
+  const response = item.response
+  const summary: ProcessSummaryItem[] = response
+    ? buildJesscaTcInvTemplateSummary(response)
+    : [{ label: '处理状态', value: '失败', note: '请核对该 PDF 后重试' }]
+
+  recordHistory({
+    status: item.status === 'success' ? 'success' : 'error',
+    startedAt,
+    inputFiles: [`TC INV PDF: ${item.file.name}`],
+    metadata: response,
+    visibleWarnings: response?.warnings ?? [],
+    message: item.message,
+    outputFile: response ? readProcessOutputFilename(response) : '',
+    summary,
+  })
+}
+
+function updateBatchNotice(): void {
+  const summary = getJesscaTcInvTemplateBatchSummary(batch.value)
+  if (summary.status === 'success') {
+    messageTone.value = 'success'
+    message.value = `生成完成：成功 ${summary.succeeded} 个。`
+    return
+  }
+
+  if (summary.status === 'partial') {
+    messageTone.value = 'warning'
+    message.value = `批次生成完成：成功 ${summary.succeeded} 个，失败 ${summary.failed} 个。`
+    return
+  }
+
+  messageTone.value = 'error'
+  message.value = `生成失败：${summary.failed} 个文件均未生成。`
+}
+
 function resetForm(): void {
   tcInvoiceFiles.value = []
+  batch.value = createJesscaTcInvTemplateBatch<JesscaTcInvTemplateResponse>([])
   processing.value = false
-  progress.value = 0
   message.value = ''
-  success.value = false
-  resultFile.value = ''
-  summaryItems.value = []
+  downloadError.value = ''
   messageTone.value = 'info'
   resetResultTracking()
 }
