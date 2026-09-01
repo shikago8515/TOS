@@ -59,9 +59,10 @@ export interface AutomationWorkbookPreflightResult {
 
 export interface AutomationWorkbookPreflightInput {
   automationId: string
-  backendBaseUrl?: string
+  executorUrl: string
   fileBase64: string
   fileName: string
+  token: string
 }
 
 export interface InfornexusAutoAddManualSessionSummary {
@@ -957,18 +958,21 @@ export async function createPackingListAutoDownloadBatch(input: {
 export async function preflightAutomationWorkbook(
   input: AutomationWorkbookPreflightInput,
 ): Promise<AutomationWorkbookPreflightResult> {
-  const payload = await requestBackendJson<AutomationWorkbookPreflightResult>({
-    method: 'POST',
-    path: '/api/automation/workbook-preflight',
-    body: {
+  const executorUrl = new URL(input.executorUrl)
+  const payload = await requestExecutorJson<AutomationWorkbookPreflightResult>(
+    'POST',
+    executorUrl.origin,
+    `${executorUrl.pathname}${executorUrl.search}`,
+    {
       automationId: input.automationId,
       fileBase64: input.fileBase64,
       fileName: input.fileName,
+      preflightOnly: true,
+      token: input.token,
     },
-    backendTarget: 'remote',
-    baseUrl: input.backendBaseUrl,
-    timeoutMs: 60000,
-  })
+    input.token,
+    30000,
+  )
   if (payload.ok !== true) {
     throw new Error(payload.message || 'Excel 前置校验未通过。')
   }

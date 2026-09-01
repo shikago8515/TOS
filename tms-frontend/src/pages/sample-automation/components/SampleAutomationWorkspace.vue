@@ -1552,7 +1552,7 @@ async function runShipping(): Promise<void> {
   try {
     const fb64 = await fileToBase64(file)
     statusLabel.value = '校验中'; statusText.value = '正在校验设备号、PO、PODD、发票号和箱数格式...'
-    await preflightAutomationWorkbook({ automationId: currentEntry.id, fileBase64: fb64, fileName: file.name })
+    await preflightAutomationWorkbook({ automationId: currentEntry.id, executorUrl: shippingExecutorRunUrl.value, fileBase64: fb64, fileName: file.name, token: currentEntry.localExecutorToken })
     statusLabel.value = '校验通过'; statusText.value = 'Excel 前置校验通过，正在创建自动化任务。'
     const rr = await createBackendRunRecord(file); const cp = await resolveRunCredentialsPayload()
     const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, shipmentScanAction: 'assign-equipment-id', downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }) })
