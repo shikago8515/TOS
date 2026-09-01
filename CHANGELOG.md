@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.202](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.201...v1.0.0-beta.3.202) (2026-09-01)
+
+### 问题修复
+
+* **dispatch:** 恢复 Validate 后 Approve 点击链路 ([a58808a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a58808ad87f11baad47dcdca8771c517a4573acd))
+
 ## [1.0.0-beta.3.201](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.200...v1.0.0-beta.3.201) (2026-09-01)
 
 ### 新增功能

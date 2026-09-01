@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.201",
+  "version": "1.0.0-beta.3.202",
   "date": "2026-09-01",
-  "noticeId": "2026-09-01-v1.0.0-beta.3.201",
-  "showPopup": true,
-  "added": [
-    "支持 TC INV 多文件独立生成"
-  ],
+  "noticeId": "2026-09-01-v1.0.0-beta.3.202",
+  "showPopup": false,
+  "added": [],
   "improved": [],
-  "fixed": [],
+  "fixed": [
+    "恢复 Validate 后 Approve 点击链路"
+  ],
   "modules": [],
   "sections": []
 }
