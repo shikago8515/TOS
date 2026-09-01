@@ -5,6 +5,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import { pinia } from './app/pinia'
 import { router } from './app/router'
+import { installStaleFrontendPreloadRecovery } from './app/staleFrontendRecovery'
 import { useAuthStore } from './app/stores/authStore'
 import { i18n } from './languages'
 import { installAppAlertBridge } from './shared/ui/appAlert'
@@ -39,6 +40,7 @@ window.addEventListener('dragover', guardWindowFileDrop, true)
 window.addEventListener('drop', guardWindowFileDrop, true)
 
 installAppAlertBridge()
+installStaleFrontendPreloadRecovery()
 installSystemIncidentBridge()
 
 const app = createApp(App)

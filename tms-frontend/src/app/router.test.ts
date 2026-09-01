@@ -49,12 +49,14 @@ import { tosRouteDefinitions, tosRouteRedirects } from './routeCatalog'
 
 beforeAll(() => {
   vi.stubGlobal('location', {
+    href: 'http://127.0.0.1:5174/#/',
     protocol: 'http:',
     host: '127.0.0.1:5174',
     pathname: '/',
     search: '',
     hash: '',
     assign: vi.fn(),
+    reload: vi.fn(),
     replace: vi.fn(),
   })
   vi.stubGlobal('history', {
@@ -72,6 +74,11 @@ beforeAll(() => {
   vi.stubGlobal('window', {
     location: globalThis.location,
     history: globalThis.history,
+    sessionStorage: {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+    },
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   })
@@ -95,6 +102,29 @@ describe('router', () => {
     expect(legacyRoute?.redirect).toEqual({ name: 'admin-console' })
     expect(legacyRoute?.meta.appArea).toBe('admin')
   }, 30_000)
+
+  it('reloads the current route when a deployed lazy chunk is no longer available', async () => {
+    const { router } = await import('./router')
+    const reload = vi.mocked(window.location.reload)
+    const routeName = 'stale-chunk-recovery-test'
+    reload.mockClear()
+
+    router.addRoute({
+      path: '/stale-chunk-recovery-test',
+      name: routeName,
+      component: () => Promise.reject(new TypeError(
+        'Failed to fetch dynamically imported module: https://tos.example.test/assets/OldPage.js',
+      )),
+      meta: { public: true },
+    })
+
+    await expect(router.push({ name: routeName })).rejects.toThrow(
+      'Failed to fetch dynamically imported module',
+    )
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    router.removeRoute(routeName)
+  })
 
   it('routes organization master data to an independent administrator page', async () => {
     const { router } = await import('./router')

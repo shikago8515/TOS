@@ -8,6 +8,7 @@ import { useAuthStore } from './stores/authStore'
 import { tosPermissions } from '../domain/accessControl'
 import { nprogress } from '../utils/nprogress'
 import { getDocumentTitle, tosRouteDefinitions, tosRouteRedirects } from './routeCatalog'
+import { recoverStaleFrontendResource } from './staleFrontendRecovery'
 import AdidasMaterialsPage from '../pages/adidas-materials/AdidasMaterialsPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
@@ -497,6 +498,7 @@ router.afterEach((to) => {
   nprogress.done()
 })
 
-router.onError(() => {
+router.onError((error) => {
   nprogress.done()
+  recoverStaleFrontendResource(error)
 })
