@@ -18,6 +18,7 @@ export interface LocalTrustedDeviceStatus {
   bound: boolean
   evidenceConnected: boolean
   runObserverInstanceId: string
+  boundUserId: string
   device: LocalTrustedDeviceContext | null
   pairing: LocalTrustedDevicePairing | null
 }
@@ -50,16 +51,7 @@ export async function fetchLocalTrustedDeviceStatus(
     { method: 'GET' },
     options.timeoutMs,
   )
-  const deviceValue = record(payload.device)
-  const pairingValue = record(payload.pairing)
-  return {
-    state: text(payload.state).toUpperCase(),
-    bound: payload.bound === true,
-    evidenceConnected: payload.evidenceConnected === true,
-    runObserverInstanceId: safeInstanceId(payload.runObserverInstanceId),
-    device: deviceValue ? normalizeDevice(deviceValue) : null,
-    pairing: pairingValue ? normalizePairing(pairingValue, false) : null,
-  }
+  return normalizeStatus(payload)
 }
 
 export async function createLocalTrustedDevicePairing(): Promise<LocalTrustedDevicePairing> {
@@ -69,6 +61,29 @@ export async function createLocalTrustedDevicePairing(): Promise<LocalTrustedDev
     body: JSON.stringify({}),
   })
   return normalizePairing(record(payload.pairing) || payload, true) as LocalTrustedDevicePairing
+}
+
+export async function completeLocalTrustedDevicePairing(): Promise<LocalTrustedDeviceStatus> {
+  const payload = await requestTrustedDeviceHelper('/api/trusted-device/pairing/complete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  return normalizeStatus(payload)
+}
+
+function normalizeStatus(payload: Record<string, unknown>): LocalTrustedDeviceStatus {
+  const deviceValue = record(payload.device)
+  const pairingValue = record(payload.pairing)
+  return {
+    state: text(payload.state).toUpperCase(),
+    bound: payload.bound === true,
+    evidenceConnected: payload.evidenceConnected === true,
+    runObserverInstanceId: safeInstanceId(payload.runObserverInstanceId),
+    boundUserId: safeUserId(payload.boundUserId),
+    device: deviceValue ? normalizeDevice(deviceValue) : null,
+    pairing: pairingValue ? normalizePairing(pairingValue, false) : null,
+  }
 }
 
 async function requestTrustedDeviceHelper(
@@ -101,7 +116,7 @@ async function requestTrustedDeviceHelper(
       if (response.status === 409 && code === 'HELPER_ALREADY_BOUND') {
         throw new TrustedDeviceHelperRequestError(
           'failed',
-          '本机小助手已绑定其他账号；请先用原账号撤销或执行安全换绑。',
+          '本机小助手仍在使用其他账号，请退出旧账号并重新启动小助手后再试。',
           { code, status: response.status, reason },
         )
       }
@@ -163,6 +178,13 @@ function normalizeUserCode(value: unknown): string {
 function safeInstanceId(value: unknown): string {
   const normalized = text(value)
   return /^[A-Za-z0-9._:-]{8,128}$/.test(normalized) ? normalized : ''
+}
+
+function safeUserId(value: unknown): string {
+  const normalized = text(value)
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(normalized)
+    ? normalized
+    : ''
 }
 
 function httpUrl(value: unknown): string {

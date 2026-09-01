@@ -10,6 +10,7 @@ public record HelperTokenResponse(
         Instant expiresAt,
         String bindingId,
         String deviceId,
+        String userId,
         List<String> scopes
 ) {
 }

@@ -66,6 +66,13 @@ test('starts optional identity without blocking automation and requests pairing 
             state = 'pairing'
             return pairing
           },
+          completePairing: async () => {
+            context.bindingId = 'binding-1'
+            context.deviceId = 'device-1'
+            context.userId = '4ee1235e-d97c-4be5-b751-6c093e343b2d'
+            pairing = null
+            state = 'authorized'
+          },
           getHelperAuthorizationHeader: async () => '',
           handleHelperUnauthorized: async () => undefined,
         }
@@ -93,6 +100,10 @@ test('starts optional identity without blocking automation and requests pairing 
     const requested = await runtime.requestPairing()
     assert.equal(requested.pairing.userCode, 'ABCD-2345')
     assert.equal(requested.pairing.verificationUrl, 'https://tos.example.test/tos/#/settings/devices/pair?userCode=ABCD-2345')
+    const completed = await runtime.completePairing()
+    assert.equal(completed.bound, true)
+    assert.equal(completed.boundUserId, '4ee1235e-d97c-4be5-b751-6c093e343b2d')
+    assert.equal(completed.state, 'authorized')
     runtime.stop()
     assert.deepEqual(controllerCalls, ['start', 'stop'])
   } finally {
@@ -579,6 +590,7 @@ test('helper-only package explicitly carries and starts the trusted identity run
   assert.match(serverSource, /createTrustedDeviceRuntime/)
   assert.match(serverSource, /trustedDeviceRuntime\.start\(\)/)
   assert.match(serverSource, /\/api\/trusted-device\/pairing/)
+  assert.match(serverSource, /\/api\/trusted-device\/pairing\/complete/)
   assert.match(mainSource, /appVersion:\s*readAutomationHelperVersion\(\)\s*\|\|\s*app\.getVersion\(\)/)
   for (const builder of [nsisBuilder, portableBuilder]) {
     assert.match(builder, /trusted-device-identity\.js/)

@@ -22,7 +22,6 @@ import HomePage from '../pages/home/HomePage.vue'
 import LoginPage from '../pages/login/LoginPage.vue'
 import RegistrationPage from '../pages/login/RegistrationPage.vue'
 import SourceAgentAuthorizePage from '../pages/source-agent-authorize/SourceAgentAuthorizePage.vue'
-import DevicePairingPage from '../pages/device-pairing/DevicePairingPage.vue'
 import CloudDrivePage from '../pages/cloud-drive/CloudDrivePage.vue'
 import AccessDeniedPage from '../pages/access-denied/AccessDeniedPage.vue'
 import ProfilePage from '../pages/profile/ProfilePage.vue'
@@ -281,19 +280,6 @@ const identityRoutes: RouteRecordRaw[] = [
     component: SourceAgentAuthorizePage,
     meta: {
       title: '连接 LuenThai Agent',
-      authenticatedOnly: true,
-      layout: 'auth',
-      hideTabs: true,
-      isKeepAlive: '0',
-      isVisible: '0',
-    },
-  },
-  {
-    path: '/settings/devices/pair',
-    name: 'device-pairing',
-    component: DevicePairingPage,
-    meta: {
-      title: '连接本机小助手',
       authenticatedOnly: true,
       layout: 'auth',
       hideTabs: true,

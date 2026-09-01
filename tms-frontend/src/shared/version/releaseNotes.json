@@ -1,32 +1,14 @@
 {
-  "version": "1.0.0-beta.3.197",
-  "date": "2026-08-31",
-  "noticeId": "2026-08-31-v1.0.0-beta.3.197",
+  "version": "1.0.0-beta.3.198",
+  "date": "2026-09-01",
+  "noticeId": "2026-09-01-v1.0.0-beta.3.198",
   "showPopup": true,
   "added": [
-    "完善智能监控与可信小助手链路"
+    "小助手下载后自动绑定当前账号"
   ],
-  "improved": [
-    "Scan 与 TC INV 加钱的 Excel 前置校验迁移至 TOS 后端，校验规则更新无需重新安装小助手",
-    "make process history archive durable and asynchronous"
-  ],
+  "improved": [],
   "fixed": [
-    "Shipping 部分成功时仍自动核对已下载的 Preview PDF，缺失 PDF 标记为异常且批次保持部分成功",
-    "修复全仓库检查阻塞项",
-    "移除跨模块工作表入口",
-    "修复成品表合并核对超时",
-    "恢复重新批准的小助手绑定",
-    "阻止歧义日期静默回退",
-    "修正 TC INV 日期抓取",
-    "保留运行监控中继配置",
-    "修复用户监控跨租户目录",
-    "向所有登录用户开放小助手绑定",
-    "注入共享群组运行配置",
-    "separate server history from local pending results",
-    "validate outputs and record failures consistently",
-    "make result archive idempotent and availability-aware",
-    "repair hybrid and server backend proxies",
-    "add authenticated streaming binary transport"
+    "Shipping 部分成功时仍自动核对已下载的 Preview PDF，缺失 PDF 标记为异常且批次保持部分成功"
   ],
   "modules": [],
   "sections": []

@@ -266,7 +266,8 @@ public class HelperTokenService {
                         "DEVICE_BINDING", binding.getBindingId(), "SUCCESS", context
                 );
                 return new HelperTokenResponse(
-                        rawToken, "Helper", expiresAt, binding.getBindingId(), binding.getDeviceId(), HELPER_SCOPES
+                        rawToken, "Helper", expiresAt, binding.getBindingId(), binding.getDeviceId(),
+                        binding.getUserId(), HELPER_SCOPES
                 );
             } catch (DuplicateKeyException ignored) {
                 // 256-bit 随机令牌碰撞只有限重试，绝不把数据库异常或候选令牌写入日志。

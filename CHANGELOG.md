@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.198](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.197...v1.0.0-beta.3.198) (2026-09-01)
+
+### 新增功能
+
+* 小助手下载后自动绑定当前账号 ([cfbdacc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cfbdacccdf53374304a1080160101993e316007a))
+
 ## [1.0.0-beta.3.197](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.196...v1.0.0-beta.3.197) (2026-08-31)
 
 ### 新增功能

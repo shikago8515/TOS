@@ -96,6 +96,18 @@ public class DeviceBindingProvisioner {
         deviceMapper.updateActiveDeviceMetadata(device);
 
         DeviceBindingRecord activeBinding = lockActiveBinding(userId);
+        if (activeBinding != null && !device.getDeviceId().equals(activeBinding.getDeviceId())) {
+            if (!allowApprovedReactivation) {
+                throw bindingLimitReached();
+            }
+            if (deviceMapper.revokeOwnedBinding(
+                    activeBinding.getBindingId(), activeBinding.getTenantId(), userId, now
+            ) != 1) {
+                throw bindingLimitReached();
+            }
+            deviceMapper.revokeHelperTokensByBinding(activeBinding.getBindingId(), now);
+            activeBinding = null;
+        }
         DeviceBindingRecord binding = deviceMapper.selectBindingByDeviceAndUserForUpdate(
                 device.getDeviceId(), userId
         );
@@ -137,15 +149,6 @@ public class DeviceBindingProvisioner {
             throw bindingLimitReached();
         }
         return deviceMapper.selectBindingByIdForUpdate(created.getBindingId());
-    }
-
-    /** Web 确认配对前检查账号占用；同一公钥设备允许幂等确认。 */
-    public void requirePairingAllowed(String userId, String publicKeyFingerprint) {
-        DeviceBindingRecord activeBinding = lockActiveBinding(userId);
-        if (activeBinding != null
-                && !publicKeyFingerprint.equals(activeBinding.getPublicKeyFingerprint())) {
-            throw bindingLimitReached();
-        }
     }
 
     private DeviceBindingRecord lockActiveBinding(String userId) {

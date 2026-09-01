@@ -220,6 +220,7 @@ test('recovers and persists an existing server binding when local binding metada
       installationId: JSON.parse(fs.readFileSync(path.join(directory, 'device-identity.json'), 'utf8')).installationId,
       bindingId: BINDING_A,
       deviceId: DEVICE_A,
+      userId: USER_A,
       bindingIssuedAt: boundAt,
     })
     assert.match(await firstManager.getHelperAuthorizationHeader(), /^Helper recovered-helper-token-value-/)
@@ -366,6 +367,7 @@ test('completes Web-first pairing with self-signed proofs and never persists pai
           expiresAt: futureTimestamp(15),
           bindingId: BINDING_A,
           deviceId: DEVICE_A,
+          userId: USER_A,
           boundAt: bindingIssuedAt,
           scopes: ['run.monitor.helper.poll', 'run.monitor.evidence.submit'],
         })
@@ -374,13 +376,14 @@ test('completes Web-first pairing with self-signed proofs and never persists pai
     await manager.start()
     assert.equal(pairingSignals.length, 1)
     assert.equal(pairingSignals[0].userCode, 'ABCD-EFGH')
-    timers.shift().callback()
-    await waitFor(() => manager.getState() === 'authorized')
+    await manager.completePairing()
+    assert.equal(manager.getState(), 'authorized')
     assert.equal(await manager.getHelperAuthorizationHeader(), 'Helper paired-helper-token-secret-123456')
     assert.deepEqual(manager.getDeviceContext(), {
       installationId: manager.getDeviceContext().installationId,
       bindingId: BINDING_A,
       deviceId: DEVICE_A,
+      userId: USER_A,
       bindingIssuedAt,
     })
     const storedText = fs.readFileSync(path.join(directory, 'device-identity.json'), 'utf8')

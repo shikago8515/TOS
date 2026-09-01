@@ -2208,12 +2208,15 @@ const staticTextTranslations: Record<string, string> = {
     'A lightweight bridge for web browsers, enabling direct scheduling from the web app.',
   '下载一次即可完整安装，安装阶段不再联网获取组件。':
     'Download once for a complete install. The installer no longer fetches components during setup.',
+  '下载一次即可完整安装；安装并启动后自动绑定当前登录账号。':
+    'Download once for a complete install. After installation and launch, the helper automatically binds to the signed-in account.',
   '极速搭建：免本地客户端安装': 'Fast setup: no local desktop client install',
   '完整内置：包含小助手运行组件': 'Fully embedded: includes helper runtime components',
   '极速轻量：免去客户端安装': 'Lightweight: no full client install',
   '即开即用：网页与本机无缝桥接': 'Ready to use: bridges the web page and local machine',
   '安全隔离：严格鉴权防越权': 'Secure isolation: strict authorization to prevent privilege overreach',
   '离线安装：安装过程不再依赖公网下载': 'Offline setup: installation no longer depends on public downloads',
+  '自动绑定：无需再进入个人主页确认设备': 'Automatic binding: no profile-page confirmation is required',
   极速下载助手扩展: 'Download Helper Extension',
   下载完整小助手安装包: 'Download Full Helper Installer',
   线上连接中: 'Online',
