@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.199",
+  "version": "1.0.0-beta.3.200",
   "date": "2026-09-01",
-  "noticeId": "2026-09-01-v1.0.0-beta.3.199",
+  "noticeId": "2026-09-01-v1.0.0-beta.3.200",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复北京部署脚本 UTF-8 输入解码"
+    "修复旧资源加载失败无响应"
   ],
   "modules": [],
   "sections": []

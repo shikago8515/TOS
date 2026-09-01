@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.199",
-  "tag": "v1.0.0-beta.3.199",
-  "gitSha": "5a153abeb7d113f6bc7f83bd589bbff59cff00b0",
+  "version": "1.0.0-beta.3.200",
+  "tag": "v1.0.0-beta.3.200",
+  "gitSha": "2814bf0977851b6682e7d00d78a5652ee05e16e8",
   "releaseDate": "2026-09-01",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.199",
+    "version": "1.0.0-beta.3.200",
     "date": "2026-09-01",
-    "noticeId": "2026-09-01-v1.0.0-beta.3.199",
+    "noticeId": "2026-09-01-v1.0.0-beta.3.200",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复北京部署脚本 UTF-8 输入解码"
+      "修复旧资源加载失败无响应"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.199",
-    "version": "1.0.0-beta.3.199",
+    "noticeId": "v1.0.0-beta.3.200",
+    "version": "1.0.0-beta.3.200",
     "releaseDate": "2026-09-01",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复北京部署脚本 UTF-8 输入解码"
+          "修复旧资源加载失败无响应"
         ]
       }
     ]
