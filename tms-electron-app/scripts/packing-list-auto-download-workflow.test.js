@@ -284,6 +284,31 @@ test('same-target PackingManifest navigation interruption waits for the committe
   assert.equal(sleepCalls, 0)
 })
 
+test('Packing List detail navigation accepts only the committed target folder and deduplicates it', async () => {
+  const {
+    buildPackingManifestDetailIdentity,
+    isCommittedPackingManifestDetailUrl,
+  } = await loadWorkflowModule()
+  const target = 'https://network.infornexus.com/en/trade/PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=597400207001&docType=PackingManifest'
+  const reordered = 'https://network.infornexus.com/en/trade/PageResolver.jsp?docType=PackingManifest&folderId=597400207001&pageResolverType=OrdersViewDocumentResolver'
+
+  assert.equal(isCommittedPackingManifestDetailUrl(reordered, target), true)
+  assert.equal(
+    isCommittedPackingManifestDetailUrl(target.replace('597400207001', '597400207002'), target),
+    false,
+  )
+  assert.equal(
+    isCommittedPackingManifestDetailUrl('https://network.infornexus.com/en/trade/PackingManifestView.jsp#results', target),
+    false,
+  )
+  assert.equal(
+    isCommittedPackingManifestDetailUrl('https://login.microsoftonline.com/common/oauth2/authorize', target),
+    false,
+  )
+  assert.equal(buildPackingManifestDetailIdentity({ href: target }), 'folder:597400207001')
+  assert.equal(buildPackingManifestDetailIdentity({ rawHref: reordered }), 'folder:597400207001')
+})
+
 test('approved detail HTML uses authenticated requests to save the PDF without opening or clicking the detail page', async () => {
   const {
     downloadApprovedPackingManifestPdfByDetailRequest,

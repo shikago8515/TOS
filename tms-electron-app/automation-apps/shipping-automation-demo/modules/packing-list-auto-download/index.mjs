@@ -322,7 +322,7 @@ function normalizeResumeMode(value) {
   return ["new", "restart", "continue", "retry-failed"].includes(mode) ? mode : "new";
 }
 
-function normalizeCheckpointConfig(body, runId) {
+export function normalizePackingListCheckpointConfig(body, runId) {
   const checkpoint = body?.checkpoint && typeof body.checkpoint === "object" ? body.checkpoint : null;
   const batchId = String(body?.batchId || checkpoint?.batchId || "").trim();
   const backendBaseUrl = String(body?.backendBaseUrl || checkpoint?.backendBaseUrl || "").trim();
@@ -338,8 +338,12 @@ function normalizeCheckpointConfig(body, runId) {
     backendBaseUrl,
     batchId,
     attemptId: String(body?.attemptId || checkpoint?.attemptId || "").trim(),
+    checkpointPath: String(checkpoint?.checkpointPath || body?.checkpointPath || "").trim(),
+    checkpointToken: String(checkpoint?.checkpointToken || body?.checkpointToken || "").trim(),
     runId: String(body?.backendRunId || checkpoint?.runId || runId || "").trim(),
     mode: normalizeResumeMode(body?.resumeMode || checkpoint?.mode),
     snapshot: checkpoint?.snapshot && typeof checkpoint.snapshot === "object" ? checkpoint.snapshot : null,
   };
 }
+
+const normalizeCheckpointConfig = normalizePackingListCheckpointConfig;

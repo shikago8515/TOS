@@ -2097,6 +2097,7 @@ async function processPackingManifestGroup(options) {
   const no = String(group?.no || "").trim();
   const poNumbers = Array.isArray(group?.poNumbers) ? group.poNumbers : [];
   const attempts = [];
+  const attemptedDetailIdentities = new Set();
   const updateProgress = (patch = {}) => {
     setRunProgress(
       activeRun,
@@ -2381,6 +2382,32 @@ async function processPackingManifestGroup(options) {
       }
 
       const linkInfo = openResult.linkInfo;
+      const detailIdentity = buildPackingManifestDetailIdentity(linkInfo);
+      if (detailIdentity && attemptedDetailIdentities.has(detailIdentity)) {
+        const duplicateError = `PO ${poNumber} 指向本组已经尝试过的同一箱单详情，已跳过重复打开。`;
+        attempts.push({
+          ok: false,
+          no,
+          poNumber,
+          poFilterFilled: true,
+          ...fillResult,
+          linkInfo,
+          step: "duplicate-detail",
+          duplicateDetail: true,
+          error: duplicateError,
+        });
+        log("Packing List duplicate detail skipped within the same NO group.", {
+          runId: activeRun.runId,
+          no,
+          poNumber,
+          detailIdentity,
+          href: linkInfo.href || linkInfo.rawHref || "",
+        });
+        continue;
+      }
+      if (detailIdentity) {
+        attemptedDetailIdentities.add(detailIdentity);
+      }
       log("Packing List result link found.", {
         runId: activeRun.runId,
         no,
@@ -4665,7 +4692,7 @@ async function openPackingManifestDetail(page, resultLink, config, linkInfo = nu
   return detailPage;
 }
 
-async function openPackingManifestDetailByUrl(page, linkInfo, config) {
+async function openPackingManifestDetailByUrl(page, linkInfo, config, log = null) {
   const href = String(linkInfo?.href || linkInfo?.rawHref || "").trim();
   if (!href) {
     throw new Error("PackingManifest result link href is empty.");
@@ -4680,10 +4707,22 @@ async function openPackingManifestDetailByUrl(page, linkInfo, config) {
   }, detailUrl).catch(() => null);
   await urlChangePromise;
   if (isPackingManifestResultsUrl(page.url())) {
-    await page.goto(detailUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
-    });
+    try {
+      await page.goto(detailUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
+      });
+    } catch (error) {
+      const currentUrl = page.isClosed?.() ? "" : page.url();
+      if (!isCommittedPackingManifestDetailUrl(currentUrl, detailUrl)) {
+        throw error;
+      }
+      log?.("Packing List detail navigation timed out after the target URL committed; continuing on the loaded detail page.", {
+        detailUrl,
+        currentUrl,
+        message: error instanceof Error ? error.message : String(error || ""),
+      });
+    }
   }
   await page.waitForLoadState("domcontentloaded", {
     timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
@@ -4848,6 +4887,43 @@ async function isStillOnPackingManifestResultsPage(page, beforeUrl) {
 
 function isPackingManifestResultsUrl(value) {
   return String(value || "").includes("/PackingManifestView.jsp");
+}
+
+export function isCommittedPackingManifestDetailUrl(currentUrl, targetUrl) {
+  try {
+    const current = new URL(String(currentUrl || ""));
+    const target = new URL(String(targetUrl || ""));
+    const currentFolderId = current.searchParams.get("folderId") || "";
+    const targetFolderId = target.searchParams.get("folderId") || "";
+    return current.origin === target.origin
+      && current.pathname === target.pathname
+      && /\/PageResolver\.jsp$/i.test(current.pathname)
+      && current.searchParams.get("pageResolverType") === "OrdersViewDocumentResolver"
+      && current.searchParams.get("docType") === "PackingManifest"
+      && Boolean(currentFolderId)
+      && currentFolderId === targetFolderId;
+  } catch {
+    return false;
+  }
+}
+
+export function buildPackingManifestDetailIdentity(linkInfo) {
+  const value = String(linkInfo?.href || linkInfo?.rawHref || "").trim();
+  if (!value) {
+    return "";
+  }
+  try {
+    const url = new URL(value, "https://network.infornexus.com/en/trade/PackingManifestView.jsp");
+    const folderId = url.searchParams.get("folderId") || "";
+    if (folderId) {
+      return `folder:${folderId}`;
+    }
+    url.hash = "";
+    url.searchParams.sort();
+    return url.toString();
+  } catch {
+    return value.replace(/\s+/g, " ").trim().toLowerCase();
+  }
 }
 
 function isPackingManifestViewUrl(value) {
@@ -5074,7 +5150,7 @@ async function downloadPackingManifestPdfForGroup(options) {
       ...linkInfo,
       href: absoluteDetailUrl,
       rawHref: absoluteDetailUrl,
-    }, config);
+    }, config, log);
     context = downloadPage.context();
   }
 
