@@ -17,6 +17,8 @@ const GOODS_DISPATCH_VIEW_PATH = "/en/trade/GoodsDispatchView.jsp";
 const GOODS_DISPATCH_NAV_SELECTOR = "#navmenu__inprogressgoodsdispatch";
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
 const SEARCH_RESULT_TIMEOUT_MS = 8000;
+const GOODS_DISPATCH_APPROVE_TRANSITION_TIMEOUT_MS = 12000;
+const GOODS_DISPATCH_CONFIRMATION_TIMEOUT_MS = 6000;
 
 export async function runGoodsDispatchApprovalWorkflow(options) {
   const prepared = prepareGoodsDispatchApprovalRun(options);
@@ -883,41 +885,106 @@ async function runPreviewValidateApprove(page, config, identity) {
     previewOpened = true;
   }
 
-  await showPackingListAutomationBadge(page, "正在点击 Validate", {
-    phase: "validate",
-    no: identity.no,
-    poNumber: identity.poNumber,
-  });
+  return {
+    previewOpened,
+    ...await runGoodsDispatchApprovalActionSequence({
+      identity,
+      onPhase: async (phase) => {
+        await showPackingListAutomationBadge(page, phase === "validate" ? "正在点击 Validate" : "正在点击 Approve", {
+          phase,
+          no: identity.no,
+          poNumber: identity.poNumber,
+        });
+      },
+      findAction: (name, timeoutMs) => waitForNamedAction(page, name, timeoutMs),
+      clickAction: (locator, name) => clickNamedAction(page, locator, config, name),
+      confirmAction: (options) => clickApprovalConfirmation(page, config, options),
+      isApproved: () => pageHasApprovedState(page),
+    }),
+  };
+}
+
+export async function runGoodsDispatchApprovalActionSequence(options = {}) {
+  const {
+    identity = {},
+    findAction,
+    clickAction,
+    confirmAction,
+    isApproved,
+    onPhase = async () => {},
+  } = options;
+  if (
+    typeof findAction !== "function"
+    || typeof clickAction !== "function"
+    || typeof confirmAction !== "function"
+    || typeof isApproved !== "function"
+  ) {
+    throw new TypeError("Dispatch 审批动作序列缺少必要执行函数。");
+  }
+
+  let alreadyApproved = await isApproved();
+  if (alreadyApproved) {
+    return {
+      validateClicked: false,
+      approveClicked: false,
+      alreadyApproved: true,
+      error: "",
+    };
+  }
+
+  await onPhase("validate");
   let validateClicked = false;
   let approveClicked = false;
   let actionError = "";
-  let validate = await waitForNamedAction(page, "Validate", 2600);
+  let transitionError = "";
+  let transitionResult = null;
+  const validate = await findAction("Validate", 2600);
   if (validate) {
-    await clickNamedAction(page, validate, config, "Validate");
+    await clickAction(validate, "Validate");
     validateClicked = true;
+    try {
+      // Infor Nexus may show PasswordSignDoc after Validate. Approve is not
+      // rendered until this DOM confirmation is completed.
+      transitionResult = await confirmAction({
+        phase: "validate",
+        timeoutMs: GOODS_DISPATCH_APPROVE_TRANSITION_TIMEOUT_MS,
+        stopActionName: "Approve",
+        stopWhenApproved: true,
+      });
+    } catch (error) {
+      transitionError = error instanceof Error ? error.message : String(error || "Validate 确认失败。");
+    }
   }
 
-  await showPackingListAutomationBadge(page, "正在点击 Approve", {
-    phase: "approve",
-    no: identity.no,
-    poNumber: identity.poNumber,
-  });
-  const approve = await waitForNamedAction(page, "Approve", validateClicked ? 5000 : 2200);
-  if (approve) {
-    await clickNamedAction(page, approve, config, "Approve");
-    approveClicked = true;
-    await clickApprovalConfirmation(page, config).catch((error) => {
-      actionError = error instanceof Error ? error.message : String(error || "Approve 确认失败。");
-    });
+  await onPhase("approve");
+  alreadyApproved = await isApproved();
+  if (!alreadyApproved) {
+    const approve = transitionResult?.nextAction || await findAction(
+      "Approve",
+      validateClicked
+        ? (transitionResult?.clicked ? GOODS_DISPATCH_APPROVE_TRANSITION_TIMEOUT_MS : 1200)
+        : 2200,
+    );
+    if (approve) {
+      await clickAction(approve, "Approve");
+      approveClicked = true;
+      await confirmAction({
+        phase: "approve",
+        timeoutMs: GOODS_DISPATCH_CONFIRMATION_TIMEOUT_MS,
+        stopWhenApproved: true,
+      }).catch((error) => {
+        actionError = error instanceof Error ? error.message : String(error || "Approve 确认失败。");
+      });
+    }
   }
-  const alreadyApproved = await pageHasApprovedState(page);
+  alreadyApproved = await isApproved();
   if (!actionError && !validateClicked && !approveClicked && !alreadyApproved) {
     actionError = `单号 ${identity.no || "-"} 已进入 Preview，但未找到可点击的 Validate 或 Approve。`;
   } else if (!actionError && validateClicked && !approveClicked && !alreadyApproved) {
-    actionError = `单号 ${identity.no || "-"} 已点击 Validate，但未找到可点击的 Approve。`;
+    actionError = transitionError
+      || `单号 ${identity.no || "-"} 已点击 Validate 并等待确认完成，但未找到可点击的 Approve。`;
   }
   return {
-    previewOpened,
     validateClicked,
     approveClicked,
     alreadyApproved,
@@ -998,20 +1065,76 @@ async function clickNamedAction(page, locator, config, actionName) {
   }
 }
 
-async function clickApprovalConfirmation(page, config) {
-  const deadline = Date.now() + Math.min(getNavigationTimeout(config), 4200);
+async function clickApprovalConfirmation(page, config, options = {}) {
+  const timeoutMs = Math.min(
+    getNavigationTimeout(config),
+    Math.max(300, Number(options.timeoutMs) || GOODS_DISPATCH_CONFIRMATION_TIMEOUT_MS),
+  );
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    for (const root of pageRoots(page)) {
-      const candidates = [
-        root.locator("#MB_windowwrapper form#PasswordSignDoc input[type='button'][value='Ok' i], #MB_content input[type='button'][value='Ok' i][onclick*='doSignSubmit'], form#PasswordSignDoc input[type='button'][value='Ok' i]").first(),
-        root.locator("[role='dialog'] button, .modal button, .dialog button").filter({ hasText: /^\s*(OK|Yes|Confirm|Approve)\s*$/i }).first(),
-        root.locator("[role='dialog'] input[type='button'][value='OK' i], [role='dialog'] input[type='submit'][value='OK' i], [role='dialog'] input[type='button'][value='Yes' i], [role='dialog'] input[type='button'][value='Confirm' i], [role='dialog'] input[type='button'][value='Approve' i], .modal input[type='button'][value='OK' i], .modal input[type='button'][value='Yes' i], .modal input[type='button'][value='Confirm' i], .modal input[type='button'][value='Approve' i]").first(),
-      ];
-      for (const candidate of candidates) {
-        if (!await isLocatorUsable(candidate, 180)) continue;
-        await clickAndSettle(page, candidate, config);
-        return true;
+    if (options.stopWhenApproved && await pageHasApprovedState(page)) {
+      return {
+        clicked: false,
+        required: false,
+        settled: true,
+        source: "approval-state-ready",
+      };
+    }
+    const candidate = await findApprovalConfirmationAction(page, 180);
+    if (candidate) {
+      await clickAndSettle(page, candidate, config);
+      const settled = await waitForApprovalConfirmationSettled(page, config);
+      if (!settled) {
+        throw new Error(`${options.phase === "validate" ? "Validate" : "Approve"} 确认按钮已点击，但确认层未关闭。`);
       }
+      return {
+        clicked: true,
+        required: true,
+        settled: true,
+        source: `dom-confirmation:${options.phase || "approval"}`,
+      };
+    }
+    if (options.stopActionName) {
+      const nextAction = await findNamedAction(page, options.stopActionName, 120);
+      if (nextAction) {
+        return {
+          clicked: false,
+          required: false,
+          settled: true,
+          nextAction,
+          source: `next-action-ready:${options.stopActionName}`,
+        };
+      }
+    }
+    await page.waitForTimeout(120).catch(() => {});
+  }
+  return {
+    clicked: false,
+    required: false,
+    settled: true,
+    source: "dom-confirmation-not-required",
+  };
+}
+
+async function findApprovalConfirmationAction(page, probeTimeoutMs) {
+  for (const root of pageRoots(page)) {
+    const candidates = [
+      root.locator("#MB_windowwrapper form#PasswordSignDoc td.okButton input[type='button'][value='Ok' i], #MB_windowwrapper form#PasswordSignDoc input[type='button'][value='Ok' i], #MB_content input[type='button'][value='Ok' i][onclick*='doSignSubmit'], form#PasswordSignDoc input[type='button'][value='Ok' i]").first(),
+      root.locator("[role='dialog'] button, .modal button, .dialog button").filter({ hasText: /^\s*(OK|Yes|Confirm|Approve)\s*$/i }).first(),
+      root.locator("[role='dialog'] input[type='button'][value='OK' i], [role='dialog'] input[type='submit'][value='OK' i], [role='dialog'] input[type='button'][value='Yes' i], [role='dialog'] input[type='button'][value='Confirm' i], [role='dialog'] input[type='button'][value='Approve' i], .modal input[type='button'][value='OK' i], .modal input[type='button'][value='Yes' i], .modal input[type='button'][value='Confirm' i], .modal input[type='button'][value='Approve' i]").first(),
+    ];
+    for (const candidate of candidates) {
+      if (await isLocatorUsable(candidate, probeTimeoutMs)) return candidate;
+    }
+  }
+  return null;
+}
+
+async function waitForApprovalConfirmationSettled(page, config) {
+  const deadline = Date.now() + Math.min(getNavigationTimeout(config), GOODS_DISPATCH_CONFIRMATION_TIMEOUT_MS);
+  while (Date.now() < deadline) {
+    if (!await findApprovalConfirmationAction(page, 100)) {
+      return true;
     }
     await page.waitForTimeout(120).catch(() => {});
   }

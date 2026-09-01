@@ -13,6 +13,7 @@ import {
   GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN,
   mergeGoodsDispatchGroupResults,
   prepareGoodsDispatchApprovalRun,
+  runGoodsDispatchApprovalActionSequence,
 } from "./goods-dispatch-workflow.mjs";
 import {
   classifyInforNexusPageState,
@@ -120,6 +121,73 @@ const resumedClicks = mergeGoodsDispatchGroupResults(workbook.groups, [
 ]);
 assert.equal(resumedClicks[0].validateClicked, true);
 assert.equal(resumedClicks[0].approveClicked, true);
+
+const approvalSequenceEvents = [];
+let approveAvailable = false;
+let approved = false;
+const approvalSequenceResult = await runGoodsDispatchApprovalActionSequence({
+  identity: { no: "INV-VALIDATE-CONFIRM-APPROVE" },
+  onPhase: async (phase) => {
+    approvalSequenceEvents.push(`phase:${phase}`);
+  },
+  findAction: async (name) => {
+    approvalSequenceEvents.push(`find:${name}`);
+    if (name === "Validate") return { action: "Validate" };
+    if (name === "Approve" && approveAvailable) return { action: "Approve" };
+    return null;
+  },
+  clickAction: async (locator, name) => {
+    assert.equal(locator.action, name);
+    approvalSequenceEvents.push(`click:${name}`);
+  },
+  confirmAction: async ({ phase, stopActionName }) => {
+    approvalSequenceEvents.push(`confirm:${phase}`);
+    if (phase === "validate") {
+      assert.equal(stopActionName, "Approve");
+      approveAvailable = true;
+      return { clicked: true, required: true, settled: true };
+    }
+    approved = true;
+    return { clicked: true, required: true, settled: true };
+  },
+  isApproved: async () => approved,
+});
+assert.deepEqual(approvalSequenceEvents, [
+  "phase:validate",
+  "find:Validate",
+  "click:Validate",
+  "confirm:validate",
+  "phase:approve",
+  "find:Approve",
+  "click:Approve",
+  "confirm:approve",
+]);
+assert.equal(approvalSequenceResult.validateClicked, true);
+assert.equal(approvalSequenceResult.approveClicked, true);
+assert.equal(approvalSequenceResult.alreadyApproved, true);
+assert.equal(approvalSequenceResult.error, "");
+
+const alreadyApprovedEvents = [];
+const alreadyApprovedResult = await runGoodsDispatchApprovalActionSequence({
+  identity: { no: "INV-ALREADY-APPROVED" },
+  onPhase: async (phase) => alreadyApprovedEvents.push(`phase:${phase}`),
+  findAction: async (name) => {
+    alreadyApprovedEvents.push(`find:${name}`);
+    return null;
+  },
+  clickAction: async () => {
+    throw new Error("已审批单据不应再次点击动作。");
+  },
+  confirmAction: async () => {
+    throw new Error("已审批单据不应再次确认。");
+  },
+  isApproved: async () => true,
+});
+assert.deepEqual(alreadyApprovedEvents, []);
+assert.equal(alreadyApprovedResult.validateClicked, false);
+assert.equal(alreadyApprovedResult.approveClicked, false);
+assert.equal(alreadyApprovedResult.alreadyApproved, true);
+assert.equal(alreadyApprovedResult.error, "");
 
 const loginRun = { runId: "request-session-test" };
 const requestSession = await createPackingListDispatchAutomationRequestSession({
@@ -287,6 +355,9 @@ assert.doesNotMatch(
 assert.match(workflowSource, /acceptDownloads:\s*false/);
 assert.match(workflowSource, /"Validate"/);
 assert.match(workflowSource, /"Approve"/);
+assert.match(workflowSource, /form#PasswordSignDoc/);
+assert.match(workflowSource, /stopActionName:\s*"Approve"/);
+assert.match(workflowSource, /waitForApprovalConfirmationSettled/);
 assert.doesNotMatch(workflowSource, /waitForEvent\(["']download["']|\.pdf\b/i);
 assert.doesNotMatch(indexSource, /downloadDirectory|preparePackingListRunDownloadDirectory|\.pdf\b/i);
 assert.doesNotMatch(
