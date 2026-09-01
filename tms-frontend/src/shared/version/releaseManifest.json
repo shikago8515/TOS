@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.200",
-  "tag": "v1.0.0-beta.3.200",
-  "gitSha": "2814bf0977851b6682e7d00d78a5652ee05e16e8",
+  "version": "1.0.0-beta.3.201",
+  "tag": "v1.0.0-beta.3.201",
+  "gitSha": "953cc81a2867788641a813b460cee4256ce0aa32",
   "releaseDate": "2026-09-01",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.200",
+    "version": "1.0.0-beta.3.201",
     "date": "2026-09-01",
-    "noticeId": "2026-09-01-v1.0.0-beta.3.200",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
-    "fixed": [
-      "修复旧资源加载失败无响应"
+    "noticeId": "2026-09-01-v1.0.0-beta.3.201",
+    "showPopup": true,
+    "added": [
+      "支持 TC INV 多文件独立生成"
     ],
+    "improved": [],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.200",
-    "version": "1.0.0-beta.3.200",
+    "noticeId": "v1.0.0-beta.3.201",
+    "version": "1.0.0-beta.3.201",
     "releaseDate": "2026-09-01",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "修复旧资源加载失败无响应"
+          "支持 TC INV 多文件独立生成"
         ]
       }
     ]

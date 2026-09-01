@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.201](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.200...v1.0.0-beta.3.201) (2026-09-01)
+
+### 新增功能
+
+* **jessca:** 支持 TC INV 多文件独立生成 ([953cc81](http://172.16.48.208:3001/luenthai-ai/TOS/commit/953cc81a2867788641a813b460cee4256ce0aa32))
+
 ## [1.0.0-beta.3.200](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.199...v1.0.0-beta.3.200) (2026-09-01)
 
 ### 问题修复

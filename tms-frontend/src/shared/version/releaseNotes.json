@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.200",
+  "version": "1.0.0-beta.3.201",
   "date": "2026-09-01",
-  "noticeId": "2026-09-01-v1.0.0-beta.3.200",
-  "showPopup": false,
-  "added": [],
-  "improved": [],
-  "fixed": [
-    "修复旧资源加载失败无响应"
+  "noticeId": "2026-09-01-v1.0.0-beta.3.201",
+  "showPopup": true,
+  "added": [
+    "支持 TC INV 多文件独立生成"
   ],
+  "improved": [],
+  "fixed": [],
   "modules": [],
   "sections": []
 }
