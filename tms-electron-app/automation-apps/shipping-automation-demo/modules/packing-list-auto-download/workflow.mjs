@@ -5101,6 +5101,7 @@ async function downloadPackingManifestPdfForGroup(options) {
     detailUrl = "",
     groupNo,
     linkInfo = null,
+    log = () => {},
     page,
   } = options;
   await mkdir(downloadDirectory, { recursive: true });

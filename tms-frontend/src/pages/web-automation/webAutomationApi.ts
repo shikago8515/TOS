@@ -1124,6 +1124,22 @@ export async function getAutomationCheckpointStorageBackendBaseUrl(automationId:
   const baseUrl = await getBackendBaseUrl('default', `/api/automation/${encodeURIComponent(automationId)}/batches`)
   const normalizedBaseUrl = baseUrl.replace(/\/+$/, '')
   if (/^https?:\/\//i.test(normalizedBaseUrl)) {
+    const pageHref = typeof window !== 'undefined' ? String(window.location?.href || '') : ''
+    if (!pageHref) return normalizedBaseUrl
+
+    try {
+      const parsedBaseUrl = new URL(normalizedBaseUrl)
+      const pageUrl = new URL(pageHref)
+      const basePath = parsedBaseUrl.pathname.replace(/\/+$/, '')
+      if (parsedBaseUrl.origin === pageUrl.origin && !basePath && pageUrl.pathname.startsWith('/tos')) {
+        parsedBaseUrl.pathname = '/tos/desktop-api'
+        parsedBaseUrl.search = ''
+        parsedBaseUrl.hash = ''
+        return parsedBaseUrl.toString().replace(/\/+$/, '')
+      }
+    } catch {
+      return normalizedBaseUrl
+    }
     return normalizedBaseUrl
   }
 

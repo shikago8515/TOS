@@ -669,6 +669,17 @@ test('PDF download is request-first and browser fallback events stay bound to th
   assert.doesNotMatch(section, /context\.pages\(\)/)
 })
 
+test('Packing List detail fallback always receives a defined logger', () => {
+  const start = workflowSource.indexOf('function downloadPackingManifestPdfForGroup(')
+  const end = workflowSource.indexOf('function ensurePackingManifestApproval(', start)
+  assert.notEqual(start, -1)
+  assert.notEqual(end, -1)
+  const section = workflowSource.slice(start, end)
+
+  assert.match(section, /\blog\s*=\s*\(\)\s*=>\s*\{\}/)
+  assert.match(section, /openPackingManifestDetailByUrl\([\s\S]*?\},\s*config,\s*log\)/)
+})
+
 test('critical browser waits are capped before applying the shared wait extension', () => {
   assert.doesNotMatch(workflowSource, /timeout:\s*config\.navigationTimeoutMs/)
   assert.match(workflowSource, /PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = extendPackingListWait\(12000\)/)

@@ -1071,6 +1071,33 @@ describe('webAutomationApi', () => {
     }
   })
 
+  it('pins a same-origin root backend to the TOS desktop capability route', async () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    vi.stubEnv('VITE_BACKEND_URL', 'http://172.16.8.13/')
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: {
+          href: 'http://172.16.8.13/tos/#/web-automation/scenarios/packing-list-auto-download',
+          pathname: '/tos/',
+        },
+      },
+    })
+
+    try {
+      await expect(getPackingListAutoDownloadStorageBackendBaseUrl()).resolves.toBe(
+        'http://172.16.8.13/tos/desktop-api',
+      )
+    } finally {
+      vi.unstubAllEnvs()
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
   it('returns persisted MinIO run files when finishing a run record', async () => {
     const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
     const originalFetch = globalThis.fetch

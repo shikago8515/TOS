@@ -324,7 +324,7 @@ import {
   fetchAutomationTemplates,
   findLocalExecutorActiveRun,
   finishAutomationRunRecord,
-  getLocalAutomationBackendBaseUrl,
+  getAutomationCheckpointStorageBackendBaseUrl,
   getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
   hasElectronAutomationSupport,
@@ -1314,7 +1314,7 @@ async function preparePackingListBatchContext(input: {
   fileBase64: string
   fileName: string
 }> {
-  const backendBaseUrl = await getLocalAutomationBackendBaseUrl('/api/automation/packing-list-dispatch-automation/batches')
+  const backendBaseUrl = await getAutomationCheckpointStorageBackendBaseUrl('packing-list-dispatch-automation')
   const isResumeRun = input.resumeMode === 'continue' || input.resumeMode === 'retry-failed'
   let batch = isResumeRun ? input.batchToResume : null
   let fileName = input.file?.name || batch?.sourceFileName || 'dispatch-automation.xlsx'

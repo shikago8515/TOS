@@ -7,6 +7,7 @@ describe('packing list dispatch checkpoint capability forwarding', () => {
 
     expect(source).toContain("checkpointPath: batchContext.attempt.checkpointPath || ''")
     expect(source).toContain("checkpointToken: batchContext.attempt.checkpointToken || ''")
+    expect(source).toContain("getAutomationCheckpointStorageBackendBaseUrl('packing-list-dispatch-automation')")
     expect(source).toContain('backendBaseUrl,')
     expect(source).toContain('attempt: PackingListBatchAttempt')
   })
