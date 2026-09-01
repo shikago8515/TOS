@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  completeLocalTrustedDevicePairing,
   createLocalTrustedDevicePairing,
   fetchLocalTrustedDeviceStatus,
   TrustedDeviceHelperRequestError,
@@ -15,6 +16,7 @@ describe('trusted device local helper client', () => {
       bound: true,
       evidenceConnected: true,
       runObserverInstanceId: 'tos-helper-public-instance',
+      boundUserId: '4ee1235e-d97c-4be5-b751-6c093e343b2d',
       device: { deviceId: 'pc-1', deviceLabel: 'Office PC', platform: 'win32', appVersion: '1.2.3' },
     }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
@@ -24,6 +26,7 @@ describe('trusted device local helper client', () => {
       bound: true,
       evidenceConnected: true,
       runObserverInstanceId: 'tos-helper-public-instance',
+      boundUserId: '4ee1235e-d97c-4be5-b751-6c093e343b2d',
       device: { deviceId: 'pc-1', deviceLabel: 'Office PC', platform: 'win32', appVersion: '1.2.3' },
       pairing: null,
     })
@@ -51,6 +54,28 @@ describe('trusted device local helper client', () => {
     )
   })
 
+  it('asks the local helper to complete an approved pairing immediately', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      state: 'authorized',
+      bound: true,
+      evidenceConnected: false,
+      runObserverInstanceId: 'tos-helper-public-instance',
+      device: { deviceId: 'pc-1', deviceLabel: 'Office PC', platform: 'win32', appVersion: '1.2.3' },
+      pairing: null,
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(completeLocalTrustedDevicePairing()).resolves.toMatchObject({
+      state: 'AUTHORIZED',
+      bound: true,
+      device: { deviceId: 'pc-1' },
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:3210/api/trusted-device/pairing/complete',
+      expect.objectContaining({ method: 'POST', body: '{}', credentials: 'omit' }),
+    )
+  })
+
   it('maps a missing or old helper to a safe non-blocking instruction', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
     await expect(createLocalTrustedDevicePairing()).rejects.toMatchObject({
@@ -71,7 +96,7 @@ describe('trusted device local helper client', () => {
       code: 'HELPER_ALREADY_BOUND',
       status: 409,
       reason: '本机小助手已经绑定账号，请先在个人主页撤销后再重新连接。',
-      message: '本机小助手已绑定其他账号；请先用原账号撤销或执行安全换绑。',
+      message: '本机小助手仍在使用其他账号，请退出旧账号并重新启动小助手后再试。',
     } satisfies Partial<TrustedDeviceHelperRequestError>)
   })
 })

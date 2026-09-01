@@ -102,6 +102,7 @@ function createTrustedDeviceRuntime(options = {}) {
   return {
     getStatus,
     requestPairing,
+    completePairing,
     start,
     stop,
   }
@@ -127,15 +128,17 @@ function createTrustedDeviceRuntime(options = {}) {
 
   async function requestPairing() {
     if (!started) throw statusError(503, 'HELPER_IDENTITY_NOT_READY', '本机小助手身份服务尚未启动。')
-    const device = manager.getDeviceContext()
-    if (device.bindingId) {
-      throw statusError(409, 'HELPER_ALREADY_BOUND', '本机小助手已经绑定账号，请先在个人主页撤销后再重新连接。')
-    }
     const pairing = await manager.requestPairing()
     return {
       ...getStatus(),
       pairing: toPublicPairing(pairing),
     }
+  }
+
+  async function completePairing() {
+    if (!started) throw statusError(503, 'HELPER_IDENTITY_NOT_READY', '本机小助手身份服务尚未启动。')
+    await manager.completePairing()
+    return getStatus()
   }
 
   function getStatus() {
@@ -149,6 +152,7 @@ function createTrustedDeviceRuntime(options = {}) {
       installationId: device.installationId || '',
       bindingId: device.bindingId || '',
       deviceId: device.deviceId || '',
+      boundUserId: device.userId || '',
       bindingIssuedAt: device.bindingIssuedAt || '',
       device: device.deviceId ? { deviceId: device.deviceId, deviceLabel, platform, appVersion } : null,
       evidenceConnected: Boolean(evidenceConnected && device.bindingId),

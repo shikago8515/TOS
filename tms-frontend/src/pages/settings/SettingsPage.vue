@@ -148,7 +148,7 @@
               </div>
               <div class="settings-card__content">
                 <h3>{{ text('TOS 网页桥接小助手') }}</h3>
-                <p>{{ text('下载一次即可完整安装，安装阶段不再联网获取组件。') }}</p>
+                <p>{{ text('下载一次即可完整安装；安装并启动后自动绑定当前登录账号。') }}</p>
 
                 <div class="settings-card__specs">
                   <span class="settings-spec-pill">
@@ -161,6 +161,7 @@
                   <li><ElIcon><CircleCheck /></ElIcon><span>{{ text('完整内置：包含小助手运行组件') }}</span></li>
                   <li><ElIcon><CircleCheck /></ElIcon><span>{{ text('即开即用：网页与本机无缝桥接') }}</span></li>
                   <li><ElIcon><CircleCheck /></ElIcon><span>{{ text('离线安装：安装过程不再依赖公网下载') }}</span></li>
+                  <li><ElIcon><CircleCheck /></ElIcon><span>{{ text('自动绑定：无需再进入个人主页确认设备') }}</span></li>
                 </ul>
               </div>
               <div class="settings-card__image-box">

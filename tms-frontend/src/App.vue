@@ -34,6 +34,10 @@ import { setI18nLanguage } from './languages'
 import { koiLanguageToAppLanguage } from './languages/language'
 import { syncAppLanguageFromKoi } from './shared/i18n/appLanguage'
 import AppAlertDialog from './shared/ui/AppAlertDialog.vue'
+import {
+  cancelAutomaticTrustedDeviceBinding,
+  resumeAutomaticTrustedDeviceBinding,
+} from './shared/trusted-device/automaticTrustedDeviceBinding'
 
 const globalStore = useGlobalStore()
 const authStore = useAuthStore()
@@ -58,6 +62,18 @@ watch(
 watch(
   () => globalStore.isDark,
   (isDark) => applyTheme(isDark),
+  { immediate: true },
+)
+
+watch(
+  () => authStore.isAuthenticated ? authStore.user?.id || '' : '',
+  (userId) => {
+    if (userId) {
+      void resumeAutomaticTrustedDeviceBinding(userId)
+    } else {
+      cancelAutomaticTrustedDeviceBinding()
+    }
+  },
   { immediate: true },
 )
 </script>

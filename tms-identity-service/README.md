@@ -87,11 +87,11 @@ IdP 中登记的回调地址必须与用户实际访问身份服务时生成的�
 ### 可信设备与 Helper Token
 
 - `POST /api/v1/device-pairings`：helper 匿名提交 Ed25519 SPKI 公钥、设备元数据和 start proof，返回高熵 `deviceCode`、短 `userCode`、`verificationUri`、过期时间和轮询间隔。数据库只保存两个 code 的 SHA-256 摘要。
-- `GET /api/v1/device-pairings/authorization?userCode=...`、`POST /api/v1/device-pairings/approve|reject`：具备 `device.self.manage` 的已登录 Web 用户预览并确认本机 helper；账号密码、Cookie 和用户 Bearer 不进入 helper。
-- `POST /api/v1/device-pairings/token`：helper 使用 `deviceCode` 和每次新 nonce 的 Ed25519 签名轮询；批准后一次性创建用户设备绑定并返回 15 分钟 `Helper` opaque token。
+- `GET /api/v1/device-pairings/authorization?userCode=...`、`POST /api/v1/device-pairings/approve|reject`：已登录 Web 在用户点击下载安装包后，自动预览并批准本机 helper；没有独立配对页面，账号密码、Cookie 和用户 Bearer 不进入 helper。
+- `POST /api/v1/device-pairings/token`：helper 使用 `deviceCode` 和每次新 nonce 的 Ed25519 签名轮询；批准后一次性创建用户设备绑定并返回 15 分钟 `Helper` opaque token。若同账号已有另一台 helper，只有新 helper 持私钥实际领取令牌时才原子撤销旧绑定与旧 token，单纯下载或批准不会中断旧设备。
 - `POST /api/v1/helper-auth/challenges`、`POST /api/v1/helper-auth/tokens`：已绑定 helper 后续只凭设备私钥续取短期 token，挑战单次消费且绑定、设备、用户或组织撤销后立即失败。
 - `POST /api/v1/internal/helper-tokens/introspect`：TMS 后端以 `X-TOS-Helper-Introspection-Secret` 校验短期 token，返回可信 `tenantId,userId,username,bindingId,deviceId,scopes,expiresAt`。专用秘密来自 `TOS_IDENTITY_HELPER_INTROSPECTION_SECRET`，不得复用网关密钥或交给 helper。
-- `GET /api/v1/profile/devices`、`POST /api/v1/profile/devices/{bindingId}/revoke`：当前用户查看和撤销自己的绑定；`GET /api/v1/admin/devices`、`POST /api/v1/admin/devices/{deviceId}/revoke` 供 `iam.user.manage` 管理员全局撤销。
+- `GET /api/v1/profile/devices`、`POST /api/v1/profile/devices/{bindingId}/revoke`：保留为兼容 API，不再在个人主页暴露手动绑定界面；`GET /api/v1/admin/devices`、`POST /api/v1/admin/devices/{deviceId}/revoke` 供 `iam.user.manage` 管理员查看和应急撤销。
 - `POST /api/v1/devices/enrollment-challenges`、`POST /api/v1/devices/enroll`：保留给已有 Electron Bearer 客户端的兼容登录态绑定流程，仍必须完成 Ed25519 签名挑战。
 
 Helper token 固定只含 `run.monitor.helper.poll` 与 `run.monitor.evidence.submit` scope，不继承用户的管理权限。挑战、配对和 token 明文不进入数据库或审计；定时任务每 15 分钟按配置批量清理过保留期临时凭据，审计表不在自动删除范围。默认挑战/配对保留 7 天、Helper Token 历史保留 30 天，每表每轮最多 1000 行，可通过 `.env.example` 中的 `TOS_IDENTITY_*_RETENTION` 与批量配置覆盖。

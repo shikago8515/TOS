@@ -175,6 +175,11 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, status)
         return
       }
+      if (req.method === 'POST' && requestUrl.pathname === '/api/trusted-device/pairing/complete') {
+        const status = await trustedDeviceRuntime.completePairing()
+        sendJson(res, 200, status)
+        return
+      }
       sendJson(res, 404, { ok: false, code: 'TRUSTED_DEVICE_ROUTE_NOT_FOUND' })
       return
     }

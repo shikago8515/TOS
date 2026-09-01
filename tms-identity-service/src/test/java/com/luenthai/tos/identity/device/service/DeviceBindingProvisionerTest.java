@@ -91,15 +91,29 @@ class DeviceBindingProvisionerTest {
     }
 
     @Test
-    void pairingCheckAllowsTheAlreadyBoundPublicKey() {
+    void approvedPairingReplacesAnotherActiveHelperOnlyWhenCollectingTheToken() {
         DeviceMapper mapper = mock(DeviceMapper.class);
         DeviceBindingProvisioner provisioner = new DeviceBindingProvisioner(mapper);
         DeviceBindingRecord occupied = activeBinding("binding-1", "device-1");
-        occupied.setPublicKeyFingerprint("fingerprint-1");
+        DeviceBindingRecord replacement = activeBinding("binding-2", "device-2");
+        DeviceRecord candidate = activeDevice("device-2");
+        Instant collectedAt = Instant.parse("2026-09-01T00:00:00Z");
+        when(mapper.selectDeviceByFingerprintForUpdate("fingerprint")).thenReturn(candidate);
         when(mapper.lockUserForDeviceBinding("user-1")).thenReturn("user-1");
         when(mapper.selectActiveBindingByUserForUpdate("user-1")).thenReturn(occupied);
+        when(mapper.revokeOwnedBinding("binding-1", "tenant-1", "user-1", collectedAt)).thenReturn(1);
+        when(mapper.selectBindingByDeviceAndUserForUpdate("device-2", "user-1")).thenReturn(null);
+        when(mapper.selectBindingByIdForUpdate(any())).thenReturn(replacement);
 
-        assertDoesNotThrow(() -> provisioner.requirePairingAllowed("user-1", "fingerprint-1"));
+        DeviceBindingRecord result = provisioner.provisionApprovedPairing(
+                "tenant-1", "user-1", "spki", "fingerprint", "Jane desktop", "win32",
+                "1.2.3", "installation-2", collectedAt
+        );
+
+        assertSame(replacement, result);
+        verify(mapper).revokeOwnedBinding("binding-1", "tenant-1", "user-1", collectedAt);
+        verify(mapper).revokeHelperTokensByBinding("binding-1", collectedAt);
+        verify(mapper).insertBinding(any(DeviceBindingRecord.class));
     }
 
     @Test

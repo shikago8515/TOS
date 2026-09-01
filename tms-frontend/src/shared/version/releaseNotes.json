@@ -4,7 +4,8 @@
   "noticeId": "2026-08-31-v1.0.0-beta.3.197",
   "showPopup": true,
   "added": [
-    "完善智能监控与可信小助手链路"
+    "完善智能监控与可信小助手链路",
+    "下载并启动小助手后自动绑定当前登录账号，无需手动配对页面"
   ],
   "improved": [
     "make process history archive durable and asynchronous"
@@ -19,6 +20,7 @@
     "保留运行监控中继配置",
     "修复用户监控跨租户目录",
     "向所有登录用户开放小助手绑定",
+    "移除个人主页设备绑定区和手动配对入口",
     "注入共享群组运行配置",
     "separate server history from local pending results",
     "validate outputs and record failures consistently",

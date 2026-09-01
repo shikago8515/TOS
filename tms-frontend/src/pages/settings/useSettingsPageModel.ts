@@ -30,6 +30,11 @@ import {
   syncLocalAutomationModules,
 } from '../web-automation/webAutomationApi'
 import type { LocalAutomationModuleSyncResult } from '../web-automation/webAutomationApi'
+import { useAuthStore } from '../../app/stores/authStore'
+import {
+  armAutomaticTrustedDeviceBinding,
+  resumeAutomaticTrustedDeviceBinding,
+} from '../../shared/trusted-device/automaticTrustedDeviceBinding'
 
 type NoticeTone = 'info' | 'success' | 'warning' | 'error'
 type UpdateAction = '' | 'init' | 'check' | 'download' | 'install' | 'manual'
@@ -59,6 +64,7 @@ export function advanceHelperModuleSyncProgress(currentProgress: number, tick: n
 }
 
 export function useSettingsPageModel() {
+  const authStore = useAuthStore()
   const versionInfo = ref<AppVersionInfo>({
     version: fallbackAppVersion,
     isPackaged: false,
@@ -565,8 +571,24 @@ export function useSettingsPageModel() {
   
     try {
       await openAutomationHelperDownload()
+      const userId = authStore.user?.id?.trim() || ''
+      if (userId) {
+        armAutomaticTrustedDeviceBinding(userId)
+        const binding = resumeAutomaticTrustedDeviceBinding(userId)
+        void binding?.then((result) => {
+          if (result.status === 'bound') {
+            messageTone.value = 'success'
+            message.value = '小助手已自动绑定当前账号，可以直接使用。'
+          } else if (result.status === 'conflict') {
+            messageTone.value = 'warning'
+            message.value = result.message
+          }
+        })
+      }
       messageTone.value = 'info'
-      message.value = '已交给浏览器下载自动化助手安装包，右上角下载管理器会显示进度。'
+      message.value = userId
+        ? '已开始下载。安装并启动小助手后，将自动绑定当前登录账号，无需再次确认。'
+        : '已交给浏览器下载自动化助手安装包，右上角下载管理器会显示进度。'
     } catch (error) {
       messageTone.value = 'error'
       await showInstallerDownloadError(error, '自动化助手安装包下载失败')

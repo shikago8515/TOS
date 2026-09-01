@@ -722,15 +722,15 @@ class MySqlMapperTest {
                 ),
                 audit("second-device-pairing-start")
         );
-        BusinessException bindingConflict = assertThrows(BusinessException.class, () ->
-                devicePairingService.approve(
-                        principal,
-                        new DevicePairingAuthorizationRequest(secondPairing.userCode()),
-                        audit("second-device-pairing-approve")
-                )
+        devicePairingService.approve(
+                principal,
+                new DevicePairingAuthorizationRequest(secondPairing.userCode()),
+                audit("second-device-pairing-approve")
         );
-        assertEquals(HttpStatus.CONFLICT, bindingConflict.getStatus());
-        assertEquals(ErrorCode.DEVICE_BINDING_LIMIT_REACHED, bindingConflict.getErrorCode());
+        // 仅批准不会撤销正在使用的旧 helper；必须由新 helper 持私钥领取令牌后才替换。
+        assertTrue(helperTokenService.introspect(
+                "12345678901234567890123456789012", recoveredBinding.accessToken()
+        ).active());
 
         deviceManagementService.revokeOwnDevice(
                 principal, token.bindingId(), audit("device-binding-revoke")

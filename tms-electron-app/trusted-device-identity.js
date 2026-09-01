@@ -66,6 +66,7 @@ function createTrustedDeviceIdentityManager(options) {
     notifyAuthenticatedSession,
     notifySessionCleared,
     requestPairing,
+    completePairing,
     getHelperAuthorizationHeader,
     getDeviceContext,
     getPairingContext,
@@ -167,6 +168,15 @@ function createTrustedDeviceIdentityManager(options) {
     return getPairingContext()
   }
 
+  async function completePairing() {
+    if (stopped) {
+      throw new TrustedDeviceIdentityError('DEVICE_IDENTITY_STOPPED', 'The trusted-device manager is not running.')
+    }
+    if (!pairing) return getDeviceContext()
+    await pollPairing()
+    return getDeviceContext()
+  }
+
   async function getHelperAuthorizationHeader() {
     if (stopped) return ''
     if (activeUser && !keyStore.findBindingForUser(activeUser.userId)) return ''
@@ -191,6 +201,7 @@ function createTrustedDeviceIdentityManager(options) {
       installationId: record.installationId,
       bindingId: binding?.bindingId || '',
       deviceId: binding?.deviceId || '',
+      userId: binding?.userId || '',
       // This is public binding metadata, not a credential. Evidence collection
       // uses it as the lower time boundary for the currently active binding.
       bindingIssuedAt: binding?.boundAt || '',
@@ -287,6 +298,9 @@ function createTrustedDeviceIdentityManager(options) {
       })
       if (stopped || generation !== subjectGeneration || !isActiveBinding(binding.bindingId)) return null
       helperToken = normalizeHelperToken(payload, binding, now())
+      if (!binding.userId && helperToken.userId) {
+        keyStore.upsertBinding({ ...binding, userId: helperToken.userId }, true)
+      }
       setState('authorized')
       options.onTokenAvailable?.()
       return helperToken
@@ -439,7 +453,7 @@ function createTrustedDeviceIdentityManager(options) {
       schedulePairingPoll(pairingAttempt.pollIntervalSeconds * 1000)
       return
     }
-    const binding = normalizeBinding(response, '')
+    const binding = normalizeBinding(response, response?.userId)
     keyStore.upsertBinding(binding, true)
     helperToken = normalizeHelperToken(response, binding, now())
     pairing = null
@@ -783,7 +797,8 @@ function normalizeHelperToken(value, binding, nowMs = Date.now()) {
   if (value?.deviceId && requireUuid(value.deviceId, 'deviceId') !== binding.deviceId) {
     throw new TrustedDeviceIdentityError('DEVICE_HELPER_TOKEN_SCOPE_MISMATCH', 'The helper token device does not match the active device.')
   }
-  return { accessToken, expiresAt, bindingId: binding.bindingId, deviceId: binding.deviceId, userId: binding.userId || '' }
+  const userId = value?.userId ? requireUuid(value.userId, 'userId') : binding.userId || ''
+  return { accessToken, expiresAt, bindingId: binding.bindingId, deviceId: binding.deviceId, userId }
 }
 
 function normalizeAuthenticatedUser(context) {

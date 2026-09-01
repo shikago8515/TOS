@@ -39,7 +39,6 @@
             @password-form-closed="handlePasswordFormClosed"
           />
 
-          <ProfileTrustedDevicesPanel />
         </div>
 
         <ProfileActivityPanel :activities="activities" />
@@ -76,7 +75,6 @@ import ProfileFactoryNotificationPanel from './components/ProfileFactoryNotifica
 import ProfileOverviewPanel from './components/ProfileOverviewPanel.vue'
 import ProfileSecurityPanel from './components/ProfileSecurityPanel.vue'
 import ProfileSummaryCard from './components/ProfileSummaryCard.vue'
-import ProfileTrustedDevicesPanel from './components/ProfileTrustedDevicesPanel.vue'
 import { useProfilePage } from './composables/useProfilePage'
 import {
   consumeProfilePasswordFormRequest,

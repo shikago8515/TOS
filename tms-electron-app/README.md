@@ -26,11 +26,11 @@
 ### Run Observer 可信设备身份
 
 - 本机日志取证 helper 使用独立的 Ed25519 设备密钥。公钥以 SPKI DER Base64 绑定到账号，PKCS#8 私钥只允许经 Electron `safeStorage` 加密后写入 `userData/run-observer/trusted-device/device-identity.json`；Windows 由 DPAPI 提供系统级加密。系统加密不可用时 fail closed，不允许明文降级。
-- 首次启动且尚未绑定时，helper 通过匿名 device-code 流程生成一次性配对码并打开服务器返回的账号确认页；用户在已登录 Web 中确认。`deviceCode`、`userCode`、签名 challenge 和 Helper token 都不持久化，也不得进入诊断日志。
+- 用户在已登录 Web 中点击下载小助手后，网页保存不含秘密的短时自动绑定意图；安装并启动后，网页经受信任的 localhost 接口生成一次性设备码、以当前登录会话自动批准，并立即通知 helper 持设备私钥领取凭证。个人主页和独立手动配对页不再提供绑定按钮。`deviceCode`、`userCode`、签名 challenge 和 Helper token 都不持久化，也不得进入诊断日志。
 - 配对成功后，helper 用设备私钥签署服务端 challenge，换取短期 `Helper` token。该 token 仅用于 Run Observer 注册、取证轮询和取证响应，不复用用户 Bearer；网页关闭后可按设备绑定续期。
 - 每个远程取证请求必须带服务端持久化租约的 `leaseId`；helper 的 fulfilled、unavailable、denied、failed 响应原样回传该值，并按 `requestId + leaseId` 写本机有界 outbox，确保服务重启或续租后不会把旧响应误认成新租约结果。
-- 注销或用户切换会立即清除内存 Helper token，但不会删除设备私钥。切换账号后必须选择或创建该账号自己的 binding；设备被撤销后停止轮询并回到重新绑定状态。稳定 `instanceId` 只保留为运行 metadata，不参与授权判断。
-- Web 配对与设备管理只开放固定 Identity 路径：`/api/v1/device-pairings/authorization|approve|reject`、`/api/v1/profile/devices` 和单 binding 撤销路径；renderer 不能访问匿名配对启动、设备签名或 Helper token 兑换接口。
+- 注销或用户切换会立即清除内存 Helper token，但不会删除设备私钥。网页会按不可变 `userId` 校验本机当前绑定并自动选择或创建该账号自己的 binding；同账号换电脑时，仅在新 helper 真正领取凭证后替换旧绑定。稳定 `instanceId` 只保留为运行 metadata，不参与授权判断。
+- Web 自动配对只开放固定 Identity 路径 `/api/v1/device-pairings/authorization|approve`，并且 localhost 只接受受信任 TOS Origin；renderer 不能访问匿名配对启动、设备签名或 Helper token 兑换接口。
 
 ### 正式包端点配置
 

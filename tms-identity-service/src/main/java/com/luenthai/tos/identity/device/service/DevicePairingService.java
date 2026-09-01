@@ -114,6 +114,9 @@ public class DevicePairingService {
             DevicePairingAuthorizationRequest request,
             AuditContext context
     ) {
+        if (request.expectedUserId() != null && !principal.userId().equals(request.expectedUserId())) {
+            throw invalidPairing();
+        }
         String normalizedCode = normalizeUserCode(request.userCode());
         Instant now = Instant.now();
         DevicePairingRecord pairing = deviceMapper.selectPairingByUserCodeForUpdate(
@@ -126,7 +129,6 @@ public class DevicePairingService {
                 || !principal.userId().equals(pairing.getUserId()))) {
             throw invalidPairing();
         }
-        provisioner.requirePairingAllowed(principal.userId(), pairing.getPublicKeyFingerprint());
         if (pending) {
             if (deviceMapper.approvePairing(pairing.getPairingId(), principal.tenantId(), principal.userId(), now) != 1) {
                 throw invalidPairing();
@@ -219,14 +221,14 @@ public class DevicePairingService {
         );
         return new DevicePairingTokenResponse(
                 "AUTHORIZED", policy.pairingPollIntervalSeconds(), token.expiresAt(), token.accessToken(),
-                token.tokenType(), token.bindingId(), token.deviceId(), token.scopes()
+                token.tokenType(), token.bindingId(), token.deviceId(), token.userId(), token.scopes()
         );
     }
 
     private DevicePairingTokenResponse state(String status, Instant expiresAt) {
         return new DevicePairingTokenResponse(
                 status, policy.pairingPollIntervalSeconds(), expiresAt,
-                null, null, null, null, List.of()
+                null, null, null, null, null, List.of()
         );
     }
 

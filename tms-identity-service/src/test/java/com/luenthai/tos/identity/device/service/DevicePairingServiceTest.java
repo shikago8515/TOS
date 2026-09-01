@@ -117,7 +117,7 @@ class DevicePairingServiceTest {
         when(mapper.consumePairing(eq("pairing-1"), any())).thenReturn(1);
         when(tokenService.issueForBinding(any(), any(), any())).thenReturn(new HelperTokenResponse(
                 "helper-token", "Helper", Instant.now().plusSeconds(600),
-                "binding-1", "device-1", HelperTokenService.HELPER_SCOPES
+                "binding-1", "device-1", "user-1", HelperTokenService.HELPER_SCOPES
         ));
 
         DevicePairingTokenResponse response = service.pollToken(
@@ -146,22 +146,34 @@ class DevicePairingServiceTest {
     }
 
     @Test
-    void pendingApprovalRejectsAnotherActiveHelperImmediately() {
-        DevicePairingRecord pairing = pairing("PENDING");
-        when(mapper.selectPairingByUserCodeForUpdate(any())).thenReturn(pairing);
-        doThrow(new BusinessException(
-                HttpStatus.CONFLICT,
-                ErrorCode.DEVICE_BINDING_LIMIT_REACHED,
-                "当前账号已绑定另一台小助手，请先撤销后再连接"
-        )).when(provisioner).requirePairingAllowed("user-1", "fingerprint-1");
-
-        BusinessException exception = assertThrows(BusinessException.class, () -> service.approve(
-                principal(), new DevicePairingAuthorizationRequest("ABCD-EFGH"), audit()
+    void automaticApprovalRejectsAChangedAuthenticatedSubject() {
+        assertThrows(BusinessException.class, () -> service.approve(
+                principal(),
+                new DevicePairingAuthorizationRequest(
+                        "ABCD-EFGH",
+                        "99999999-9999-4999-8999-999999999999"
+                ),
+                audit()
         ));
 
-        assertEquals(HttpStatus.CONFLICT, exception.getStatus());
-        assertEquals(ErrorCode.DEVICE_BINDING_LIMIT_REACHED, exception.getErrorCode());
+        verify(mapper, never()).selectPairingByUserCodeForUpdate(any());
         verify(mapper, never()).approvePairing(any(), any(), any(), any());
+    }
+
+    @Test
+    void pendingApprovalDefersBindingChangesUntilTheNewHelperCollectsItsToken() {
+        DevicePairingRecord pairing = pairing("PENDING");
+        when(mapper.selectPairingByUserCodeForUpdate(any())).thenReturn(pairing);
+        when(mapper.approvePairing(any(), any(), any(), any())).thenReturn(1);
+
+        service.approve(
+                principal(), new DevicePairingAuthorizationRequest("ABCD-EFGH"), audit()
+        );
+
+        verify(mapper).approvePairing(any(), any(), any(), any());
+        verify(provisioner, never()).provisionApprovedPairing(
+                any(), any(), any(), any(), any(), any(), any(), any(), any()
+        );
     }
 
     @Test

@@ -17,7 +17,6 @@ const {
 } = require('./identity-transport');
 const {
   createTrustedDeviceIdentityManager,
-  resolveDevicePairingVerificationUrl,
 } = require('./trusted-device-identity');
 const { createBackendJsonTransport } = require('./backend-json-transport');
 const { createBackendBinaryTransport } = require('./backend-binary-transport');
@@ -1103,19 +1102,6 @@ async function initializeTrustedDeviceIdentity() {
       deviceLabel: `${os.hostname()} TOS Helper`.slice(0, 96),
       platform: process.platform,
       appVersion: readAutomationHelperVersion() || app.getVersion(),
-      onPairingRequired: ({ verificationUri, userCode }) => {
-        const targetUrl = resolveDevicePairingVerificationUrl(verificationUri, userCode, [
-          SECURE_REMOTE_BACKEND_URL,
-          trustedRendererEntryUrl,
-          IDENTITY_API_BASE_URL,
-        ]);
-        if (!targetUrl) return;
-        shell.openExternal(targetUrl).catch((error) => {
-          writeDiagnosticEvent('trusted-device', 'pairing-browser-open-failed', {
-            errorCode: error?.code || 'OPEN_EXTERNAL_FAILED',
-          });
-        });
-      },
       onStateChange: (state) => {
         writeDiagnosticEvent('trusted-device', 'state-changed', { state });
       },

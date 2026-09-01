@@ -1,4 +1,4 @@
-import { requestControlPlaneJson } from '../../shared/api/controlPlaneClient'
+import { requestControlPlaneJson } from './controlPlaneClient'
 
 export interface DevicePairingPreview {
   pairingId: string
@@ -28,12 +28,16 @@ export async function previewDevicePairing(userCode: string): Promise<DevicePair
 export async function decideDevicePairing(
   decision: 'approve' | 'reject',
   userCode: string,
+  expectedUserId = '',
 ): Promise<DevicePairingPreview> {
   const normalized = normalizeDeviceUserCode(userCode)
   if (!normalized) throw new Error('请输入小助手显示的 8 位配对码。')
   return requestControlPlaneJson<DevicePairingPreview>({
     method: 'POST',
     path: `/api/v1/device-pairings/${decision}`,
-    body: { userCode: normalized },
+    body: {
+      userCode: normalized,
+      ...(expectedUserId.trim() ? { expectedUserId: expectedUserId.trim() } : {}),
+    },
   })
 }

@@ -12,6 +12,7 @@ public record DevicePairingTokenResponse(
         String tokenType,
         String bindingId,
         String deviceId,
+        String userId,
         List<String> scopes
 ) {
 }
